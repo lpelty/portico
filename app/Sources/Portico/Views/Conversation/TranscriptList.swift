@@ -192,11 +192,7 @@ final class TranscriptRowCell: NSView {
     }
 
     func fit() {
-        var frame = bounds
-        if TranscriptListController.Testing.staleHostedHeights, controller.view.frame.height > 1 {
-            frame.size.height = controller.view.frame.height
-        }
-        if controller.view.frame != frame { controller.view.frame = frame }
+        if controller.view.frame != bounds { controller.view.frame = bounds }
     }
 }
 
@@ -307,16 +303,13 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     var onPhase: (ScrollPhaseName) -> Void = { _ in }
     var frames: TranscriptRowFrames?
 
-    /// Controls and counts for the tests, kept until the build is verified.
-    @MainActor enum Testing {
-        /// The measuring pass's share of each 16 ms, in milliseconds.
-        static var idleSliceMs: Double = 4
-        /// A row's hosted view keeps its first height instead of following its row
-        /// (the fault a stale hosted height would be), to show the check for it fails.
-        static var staleHostedHeights = false
-    }
+    /// The measuring pass's share of each 16 ms, in milliseconds: one conservative budget.
+    /// Nothing in the app changes it; the tests do (0 holds the pass still, 12 is the
+    /// speed at which the spike's stale hosted height went unseen).
+    static var passSliceMs: Double = 4
 
-    /// What the list has done: row measures, geometry commits, moves of the view.
+    /// What the list has done: row measures, geometry commits, moves of the view. Counted
+    /// for the tests (on unchanged input all three stay as they are).
     struct Counts: Equatable {
         var measures = 0
         var commits = 0
@@ -1008,7 +1001,7 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
             schedulePass()
             return
         }
-        let deadline = now + Testing.idleSliceMs / 1000
+        let deadline = now + Self.passSliceMs / 1000
         cycle {
             while Self.now < deadline,
                   let row = self.pass.next(

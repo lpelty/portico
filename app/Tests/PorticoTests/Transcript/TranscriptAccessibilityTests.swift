@@ -81,6 +81,10 @@ final class TranscriptAccessibilityTests: TranscriptHostedTestCase {
         print("PORT37 ax-long nodes=\(nodes.count) replies=\(answers.count) persons=\(questions.count)")
         XCTAssertEqual(answers, Array(1...248), "every reply, in order")
         XCTAssertEqual(questions, Array(1...248), "every person message, in order")
+        // A client comes in from the window, not from the scroll view: the same rows are there.
+        var fromWindow: [(Any, Node)] = []
+        Self.walk(hosted.host, into: &fromWindow)
+        XCTAssertEqual(Self.numbers("Answer ", in: fromWindow), Array(1...248), "every reply, from the window's content")
     }
 
     /// A reply, a person message and a tool row, as v0.28.2 gives them to a client.

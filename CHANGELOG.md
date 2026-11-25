@@ -1,5 +1,39 @@
 # Changelog
 
+## v0.29.0 (2026-11-25)
+
+The conversation keeps each message's height once it has measured it.
+
+- **The text holds still near the end of a long conversation.** In a long
+  conversation the scroll bar could jump up and down by itself and the end
+  could move away as you scrolled toward it, even with nothing happening in
+  the conversation. The app was guessing the height of everything off
+  screen again each time it redrew, and the guesses differed. Each
+  message's height is now measured once, for its text, the column's width
+  and the text size, and kept; the conversation gets longer or shorter only
+  when something in it changes, and by that much.
+- **The line between the conversation and the viewer drags without
+  stalling.** Dragging it beside a long conversation at its end could
+  freeze the app for a second at a time. It no longer does.
+- **The scroll bar's knob may settle once after opening.** After a long
+  conversation opens, or the column gets a width it has not had, the knob
+  can change size and move a little for a few seconds while the messages
+  not yet seen are measured (about six seconds for 800 of them). The text
+  you are reading does not move while it does.
+- **Where you are is kept exactly.** A jump from a marker, a place put back
+  when you return to a conversation, Page Up and Page Down, and a drag of
+  the scroll bar land where they say, also while messages are still being
+  measured.
+- **The page keys scroll at once** when the conversation itself has the
+  focus, rather than gliding.
+- For the deployment's maintainer agent: the diagnostics read the new
+  list. Scroll phases in a recording are `interacting`, `decelerating` and
+  `idle`; the trace's `read` line lost SwiftUI's `target`, `edge` and
+  `viewID`; a `settled` line says how long the measuring took. The README's
+  Diagnostics section has the list. The app no longer moves the view when
+  it finds it blank or past the end (v0.26.2, v0.26.4); it still logs the
+  `blank space under the conversation` line.
+
 ## v0.28.2 (2026-11-24)
 
 - **A sent message shows in the conversation that sent it.** When Main or

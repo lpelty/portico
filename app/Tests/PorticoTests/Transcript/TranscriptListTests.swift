@@ -102,9 +102,9 @@ final class TranscriptListTests: XCTestCase {
     /// in its slices), so only the rows the view needs are measured, until `finishPass`.
     private func host(_ heights: [Int], measuring: Bool = true) throws -> Hosted {
         _ = NSApplication.shared
-        let slice = TranscriptListController.Testing.idleSliceMs
-        addTeardownBlock { @MainActor in TranscriptListController.Testing.idleSliceMs = slice }
-        if !measuring { TranscriptListController.Testing.idleSliceMs = 0 }
+        let slice = TranscriptListController.passSliceMs
+        addTeardownBlock { @MainActor in TranscriptListController.passSliceMs = slice }
+        if !measuring { TranscriptListController.passSliceMs = 0 }
         let rows = Rows()
         rows.heights = heights.enumerated().map { ("r\($0.offset)", $0.element) }
         let list = TranscriptListController()
@@ -141,7 +141,7 @@ final class TranscriptListTests: XCTestCase {
     }
 
     private func finishPass(_ hosted: Hosted, limit: Double = 20) {
-        if TranscriptListController.Testing.idleSliceMs == 0 { TranscriptListController.Testing.idleSliceMs = 4 }
+        if TranscriptListController.passSliceMs == 0 { TranscriptListController.passSliceMs = 4 }
         let began = Date()
         while hosted.list.passLeft > 0, Date().timeIntervalSince(began) < limit { spin(0.02) }
         spin(0.05)
@@ -226,7 +226,7 @@ final class TranscriptListTests: XCTestCase {
         XCTAssertGreaterThan(hosted.list.passLeft, 0, "rows are still unmeasured")
         XCTAssertEqual(top(of: "r100", in: hosted), 24)
         var seen: Set<CGFloat> = []
-        TranscriptListController.Testing.idleSliceMs = 0.2
+        TranscriptListController.passSliceMs = 0.2
         while hosted.list.passLeft > 0 {
             spin(0.02)
             if let y = top(of: "r100", in: hosted) { seen.insert(y) }
@@ -462,7 +462,7 @@ final class TranscriptListTests: XCTestCase {
     func testThePassStopsWhenTheConversationIsHidden() throws {
         let hosted = try host(Self.varied, measuring: false)
         XCTAssertGreaterThan(hosted.list.passLeft, 0)
-        TranscriptListController.Testing.idleSliceMs = 4
+        TranscriptListController.passSliceMs = 4
         hosted.window.contentView = nil  // the conversation's view goes: hidden
         spin(0.05)
         let measures = hosted.list.counts.measures

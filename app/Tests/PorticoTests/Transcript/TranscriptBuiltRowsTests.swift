@@ -10,13 +10,15 @@ import XCTest
 /// and the width, that never reads the kept heights. Read while rows are still being
 /// measured after a cold open, through a jump, a scroll and a new width, and again once
 /// everything is measured; with the measuring pass at 4 ms of each 16 and at 12 (at 12 the
-/// spike's stale hosted height went unseen).
+/// spike's stale hosted height went unseen). While the build was being verified a switch
+/// left a row's hosted view at a stale height and this check failed on it; the switch
+/// and its test went with the other test-only controls.
 @MainActor
 final class TranscriptBuiltRowsTests: TranscriptHostedTestCase {
     private func everyBuiltRowIsAsTallAsAFreshMeasure(slice: Double) throws {
-        let was = TranscriptListController.Testing.idleSliceMs
-        TranscriptListController.Testing.idleSliceMs = slice
-        addTeardownBlock { @MainActor in TranscriptListController.Testing.idleSliceMs = was }
+        let was = TranscriptListController.passSliceMs
+        TranscriptListController.passSliceMs = slice
+        addTeardownBlock { @MainActor in TranscriptListController.passSliceMs = was }
         let model = try sample(turns: 248, longRun: 100)
         let hosted = try host(model, width: 737, wait: 0.2)
         defer { hosted.close() }
@@ -67,20 +69,5 @@ final class TranscriptBuiltRowsTests: TranscriptHostedTestCase {
 
     func testEveryBuiltRowIsAsTallAsAFreshMeasureWithThePassAt12ms() throws {
         try everyBuiltRowIsAsTallAsAFreshMeasure(slice: 12)
-    }
-
-    /// The check itself: with a row's hosted view left at a stale height (the fault the
-    /// spike had), it finds the rows. Kept while the switch for that fault is.
-    func testTheCheckSeesAHostedViewLeftAtAStaleHeight() throws {
-        let model = try sample(turns: 31)
-        let hosted = try host(model, width: 737)
-        defer { hosted.close() }
-        settle(hosted)
-        XCTAssertTrue(try builtRowMismatches(hosted, "before").bad.isEmpty)
-        TranscriptListController.Testing.staleHostedHeights = true
-        addTeardownBlock { @MainActor in TranscriptListController.Testing.staleHostedHeights = false }
-        resize(hosted, from: 737, to: 417)
-        spin(0.3)
-        XCTAssertFalse(try builtRowMismatches(hosted, "stale").bad.isEmpty, "rows re-wrapped at 417 and their hosted views kept the height they had at 737")
     }
 }
