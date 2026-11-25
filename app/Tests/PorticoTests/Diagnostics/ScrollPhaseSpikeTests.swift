@@ -81,6 +81,7 @@ final class ScrollPhaseSpikeTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = host
         PhaseProbe.spin()
+        TranscriptProbe.waitUntilMeasured(under: host)
         let scroll = try XCTUnwrap(Self.transcriptScroll(in: host), "the transcript's scroll view")
         return Hosted(window: window, host: host, scroll: scroll)
     }

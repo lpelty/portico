@@ -22,4 +22,25 @@ enum TranscriptProbe {
 
     /// Row measures made by the shown transcript.
     static func measures(_ scroll: NSScrollView) -> Int? { list(scroll)?.counts.measures }
+
+    /// Waits until the transcript under `view` has measured every row (its measuring pass
+    /// has nothing left). After an open or at a new width the rows not yet seen are measured
+    /// over a second or more; until then the document's height and the view's offset in it
+    /// change though nothing on screen moves. A test that reads either number, or a replay
+    /// whose invariants compare them, starts from a transcript that has finished.
+    @discardableResult
+    static func waitUntilMeasured(under view: NSView, limit: Double = 30) -> Bool {
+        func find(_ view: NSView) -> TranscriptScrollView? {
+            if let scroll = view as? TranscriptScrollView { return scroll }
+            for sub in view.subviews { if let found = find(sub) { return found } }
+            return nil
+        }
+        let began = Date()
+        while Date().timeIntervalSince(began) < limit {
+            // Found again each turn: another conversation may be shown by now.
+            if let list = find(view)?.list, list.passLeft == 0 { return true }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        return false
+    }
 }

@@ -89,6 +89,10 @@ final class ConversationRoundTripTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = host
         spin()
+        // v0.29: the rows not yet seen are measured over the first moments; these tests
+        // read the document's height and the view's offset in it, so they start once that
+        // is done (`TranscriptUnsettledTests` are the ones about the time before).
+        TranscriptProbe.waitUntilMeasured(under: host)
         let scroll = try XCTUnwrap(Self.transcriptScroll(in: host), "the transcript's scroll view")
         return Hosted(window: window, host: host, scroll: scroll)
     }
@@ -151,6 +155,7 @@ final class ConversationRoundTripTests: XCTestCase {
             spin(0.03)
         }
         spin()
+        TranscriptProbe.waitUntilMeasured(under: hosted.host)
     }
 
     func testASpaceAndBackLeavesAScrolledUpConversationWhereThePersonLeftIt() throws {

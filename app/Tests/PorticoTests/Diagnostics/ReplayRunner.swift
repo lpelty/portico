@@ -106,6 +106,7 @@ enum ReplayRunner {
         window.isReleasedWhenClosed = false
         window.contentView = host
         spin(1.0)
+        TranscriptProbe.waitUntilMeasured(under: host)
         guard let scroll = transcriptScroll(in: host) else {
             window.close()
             throw Failure.noScrollView
@@ -263,6 +264,11 @@ enum ReplayRunner {
     /// Spins 50 ms, then samples the document's height every 10 ms for 200 ms.
     private static func settle(_ hosted: Hosted) -> [Double] {
         spin(0.05)
+        // v0.29: after an open or at a new width the transcript measures the rows not yet
+        // seen, and until it has, the document's height and the offset in it change though
+        // nothing on screen moves. The invariants compare those two numbers between
+        // steps, so every reading is taken once the measuring has finished.
+        TranscriptProbe.waitUntilMeasured(under: hosted.host)
         var heights: [Double] = []
         for _ in 0..<20 {
             spin(0.01)
@@ -368,6 +374,12 @@ enum ReplayRunner {
 
     /// Replays every segment of the recording in order (I4), or segment `only`.
     static func run(recording: URL, images: URL, segment only: Int? = nil) throws -> Evaluation {
+        // v0.29: every reading waits for the transcript to finish measuring (`settle`), and
+        // nobody is scrolling this conversation by hand, so the measuring takes most of
+        // each turn of the run loop here instead of the app's 4 ms in 16.
+        let slice = TranscriptListController.passSliceMs
+        TranscriptListController.passSliceMs = 50
+        defer { TranscriptListController.passSliceMs = slice }
         let read = try Recorder.read(recording)
         let all = read.events
         let segments = Self.segments(all)
