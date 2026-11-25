@@ -1618,3 +1618,29 @@ extension ConversationRoundTripTests {
         XCTAssertTrue(hit === rail, "the pointer over the rail reaches it, not \(type(of: hit))")
     }
 }
+
+// MARK: - PORT-37: the document's height holds when nothing changed
+
+extension ConversationRoundTripTests {
+    /// Near the end of a conversation whose rows are very unlike, a redraw with nothing
+    /// changed must leave the document's height and the distance to the end alone.
+    func testNearTheEndARedrawWithNothingChangedLeavesTheHeightAlone() throws {
+        _ = NSApplication.shared
+        let model = try model(varied: true)
+        let hosted = try host(model, width: 737)
+        defer { hosted.window.close() }
+        let clip = hosted.scroll.contentView
+        func doc() -> Int { Int(hosted.scroll.documentView?.frame.height ?? 0) }
+        for _ in 0..<2 { try Self.phaselessWheel(hosted, pixels: 150); spin(0.05) }
+        spin(0.8)
+        var heights: [Int] = [], toEnd: [Int] = []
+        for _ in 0..<40 {
+            model.objectWillChange.send()  // a redraw, nothing in this chat changed
+            spin(0.03)
+            heights.append(doc())
+            toEnd.append(doc() - Int(clip.bounds.maxY))
+        }
+        XCTAssertLessThanOrEqual(heights.max()! - heights.min()!, 4, "the height held through 40 redraws: \(heights)")
+        XCTAssertLessThanOrEqual(toEnd.max()! - toEnd.min()!, 4, "the end stayed where it was: \(toEnd)")
+    }
+}
