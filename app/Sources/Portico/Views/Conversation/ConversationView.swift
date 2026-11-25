@@ -526,20 +526,6 @@ struct ConversationView: View {
                 hasRows: !drawn.isEmpty, rowFrames: frames, otherFrames: others, clip: clip,
                 documentHeight: document.frame.height)
             if watch.observe(blank: blank, scrolling: list.personScrolling, now: Date()) {
-                // v0.26.4: at the end, rows once laid out and now none (a field trace, 11-12): the view is
-                // moved a few points, as the wheel's first delta did when it brought the rows back in that
-                // trace. Not shown hosted, so a nudge that brought no row back is tried again after another
-                // grace, three times until the view has settled (rows shown for ten seconds). Only when the
-                // conversation was at its end: scrolled up, the place is the person's.
-                if !byPerson, list.atBottom, frames.isEmpty, rows.hasReported, watch.mayHeal {
-                    watch.healed(now: Date())
-                    let view = scroll.contentView
-                    let top = max(0, clip.origin.y - TranscriptBlankSpace.healNudge)
-                    ScrollTrace.note("move chat=\(chat) blank-heal \(watch.heals) nudge to=\(Int(top))")
-                    if ConversationProbe.enabled { ConversationProbe.blankHeals[chat, default: 0] += 1 }
-                    view.scroll(to: NSPoint(x: view.bounds.origin.x, y: top))
-                    scroll.reflectScrolledClipView(view)
-                }
                 let last = rows.frames.values.max { $0.minY < $1.minY }
                 TranscriptBlankSpace.log(
                     TranscriptBlankSpace.line(
@@ -1247,8 +1233,6 @@ enum ConversationProbe {
     static var inView: [Int: Set<String>] = [:]
     static var bottomCorrections: [Int: Int] = [:]
     static var geometryReadings: [Int: Int] = [:]
-    /// v0.26.4: times the blank-space watch nudged a view with no row laid out.
-    static var blankHeals: [Int: Int] = [:]
     static var phaseNames: [Int: [String]] = [:]
     /// v0.26.4: main-thread time of each recording diff on a follow-key change.
     static var recordingChangeNanos: [UInt64] = []

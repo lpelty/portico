@@ -937,41 +937,31 @@ final class ConversationRoundTripTests: XCTestCase {
         }
     }
 
-    /// v0.26.4: the heal's wiring. Every row's frame is forgotten, as the
-    /// lazy stack reported them all out in the field; past the grace, at the
-    /// end with no input, the watch nudges the view and the end stays in
-    /// view. (The rows here are still drawn, so this is the wiring, not the
-    /// fault: only the count can fail.)
-    func testAtTheEndWithNoRowReportedTheWatchHeals() throws {
+    /// v0.29: the blank-space watch reports and moves nothing (v0.26.4's nudge is gone).
+    /// With every row's note forgotten, as the lazy stack reported them all out in the
+    /// field, the watch sees a blank; at the end the end stays in view, and scrolled up
+    /// the view stays where the person left it.
+    func testWithNoRowReportedTheWatchMovesNothing() throws {
         probe()
-        ConversationProbe.blankHeals = [:]
         let hosted = try host(try model(varied: true), width: 900)
         defer { hosted.window.close() }
         spin(0.6)
-        let rows = try XCTUnwrap(ConversationProbe.rows[3])
+        var rows = try XCTUnwrap(ConversationProbe.rows[3])
         XCTAssertFalse(rows.frames.isEmpty)
+        let atTheEnd = hosted.scroll.contentView.bounds.minY
         for id in Array(rows.frames.keys) { rows.forget(id) }
         spin(2.2)
-        XCTAssertGreaterThan(ConversationProbe.blankHeals[3] ?? 0, 0, "healed")
-        assertTheEndIsInView(hosted, "after the heal")
-    }
-
-    /// Scrolled up, the place is the person's: no heal.
-    func testScrolledUpWithNoRowReportedNothingMoves() throws {
-        probe()
-        ConversationProbe.blankHeals = [:]
-        let hosted = try host(try model(varied: true), width: 900)
-        defer { hosted.window.close() }
-        spin(0.6)
+        XCTAssertEqual(hosted.scroll.contentView.bounds.minY, atTheEnd, accuracy: 1, "at the end, nothing moved")
+        assertTheEndIsInView(hosted, "with no row reported")
         for _ in 0..<3 { Self.wheel(hosted.scroll, pixels: 300); spin(0.05) }
         spin(1.2)  // the person's input is no longer recent
         XCTAssertFalse(atBottom(hosted), "scrolled up")
         let before = hosted.scroll.contentView.bounds.minY
-        let rows = try XCTUnwrap(ConversationProbe.rows[3])
+        rows = try XCTUnwrap(ConversationProbe.rows[3])
         for id in Array(rows.frames.keys) { rows.forget(id) }
         spin(2.2)
-        XCTAssertEqual(ConversationProbe.blankHeals[3] ?? 0, 0, "no heal away from the end")
-        XCTAssertEqual(hosted.scroll.contentView.bounds.minY, before, accuracy: 1, "the view stayed where it was")
+        XCTAssertEqual(hosted.scroll.contentView.bounds.minY, before, accuracy: 1, "scrolled up, the view stayed where it was")
+        XCTAssertNotNil(Self.topReply(in: hosted.scroll), "and a reply is on screen")
     }
 
     /// How far the visible area runs past the transcript's end (0 when it

@@ -6,7 +6,9 @@ import os
 /// a deployment's field report, 11-02 item 11): not reproduced hosted, so the app
 /// logs the one line that would show it when it happens on a person's
 /// screen. v0.29: it only reports. A view cannot rest past the content's end (the list
-/// places it inside the document on every change), so v0.26.2's send-back is gone.
+/// places it inside the document on every change), so v0.26.2's send-back is gone; and
+/// a row in view is always built at its measured height, so v0.26.4's nudge of a view
+/// with no row drawn is gone. Whether a blank is still seen is read from this line.
 enum TranscriptBlankSpace {
     /// How long the view must stay blank, with no scroll phase, before it is reported.
     static let grace: TimeInterval = 1
@@ -36,49 +38,19 @@ enum TranscriptBlankSpace {
         return clip.maxY > documentHeight + slack
     }
 
-    /// v0.26.4 (the same trace): how far the heal moves a view with no row laid out, toward the top. In the
-    /// trace the wheel's first delta, a few points, brought a row in and the content was measured again.
-    static let healNudge: CGFloat = 4
-
     /// Reports once per occurrence: after `grace` seconds of blank readings, and not
     /// again until a reading is not blank.
     struct Watch: Equatable {
         private(set) var blankSince: Date?
         private(set) var reported = false
-        /// v0.26.4: heals made since the view was last settled. A heal that brought no row back is tried
-        /// again after another grace, `maxHeals` times at most. The count starts again only once the view
-        /// has shown a row for `settle` seconds on end: a row that comes back for one reading and drops
-        /// again does not buy three more heals.
-        private(set) var heals = 0
-        static let maxHeals = 3
-        static let settle: TimeInterval = 10
-        private(set) var shownSince: Date?
-
-        var mayHeal: Bool { heals < Self.maxHeals }
-
-        /// The view was nudged at `now`: the grace runs again from here.
-        mutating func healed(now: Date) {
-            heals += 1
-            blankSince = now
-            reported = false
-        }
-
         /// One reading at `now`. Returns true when this reading is the one to log.
         mutating func observe(blank: Bool, scrolling: Bool, now: Date) -> Bool {
             guard blank, !scrolling else {
                 // A scroll phase, or a view that is not blank, ends the occurrence.
                 blankSince = nil
                 reported = false
-                if blank {
-                    shownSince = nil
-                } else {
-                    let since = shownSince ?? now
-                    shownSince = since
-                    if now.timeIntervalSince(since) >= Self.settle { heals = 0 }
-                }
                 return false
             }
-            shownSince = nil
             guard let since = blankSince else {
                 blankSince = now
                 return false

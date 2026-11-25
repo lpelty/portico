@@ -992,6 +992,13 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         liveCells().map { ($0.id, $0.cell.frame, $0.cell.controller.view.frame) }
     }
 
+    /// Rows the layout places in view that have no view: none, once a cycle has run.
+    var rowsInViewWithoutAView: [String] {
+        guard let clip, layout.stack.count == count else { return [] }
+        let built = Set(liveCells().map(\.id))
+        return layout.stack.rows(from: clip.bounds.minY, to: clip.bounds.maxY).map { id($0) }.filter { !built.contains($0) }
+    }
+
     /// The view the list builds for a row, at a width: for a measure made apart from the
     /// list's own. Nothing kept is read to build it.
     func rowView(_ id: String, width: CGFloat) -> AnyView? {
