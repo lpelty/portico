@@ -163,20 +163,27 @@ final class TranscriptHeightsTests: XCTestCase {
     func testAContentChangeOfTheSameLengthIsAChange() {
         let found = changes([("a", "running"), ("b", "y")], [("a", "failed!"), ("b", "y")])
         XCTAssertEqual(found.changed, [0])
-        XCTAssertNil(found.appended)
-        XCTAssertFalse(found.reordered)
+        XCTAssertNil(found.replaced)
     }
 
     func testRowsAddedAtTheEnd() {
         let found = changes([("a", "x")], [("a", "x"), ("b", "y"), ("c", "z")])
-        XCTAssertEqual(found.appended, 1..<3)
+        XCTAssertEqual(found.replaced, .init(old: 1..<1, new: 1..<3))
         XCTAssertTrue(found.changed.isEmpty)
     }
 
-    func testARowRemovedOrInsertedIsReadAfresh() {
-        XCTAssertTrue(changes([("a", "x"), ("b", "y")], [("b", "y")]).reordered)
-        XCTAssertTrue(changes([("a", "x"), ("b", "y")], [("a", "x"), ("n", "n"), ("b", "y")]).reordered)
-        XCTAssertTrue(changes([("a", "x"), ("b", "y")], [("a", "x")]).reordered)
+    func testARowRemovedInsertedOrReplacedIsOneStretchAndTheRowsRoundItStay() {
+        XCTAssertEqual(changes([("a", "x"), ("b", "y")], [("b", "y")]).replaced, .init(old: 0..<1, new: 0..<0))
+        XCTAssertEqual(
+            changes([("a", "x"), ("b", "y")], [("a", "x"), ("n", "n"), ("b", "y")]).replaced, .init(old: 1..<1, new: 1..<2))
+        XCTAssertEqual(changes([("a", "x"), ("b", "y")], [("a", "x")]).replaced, .init(old: 1..<2, new: 1..<1))
+        // Two tool rows fold into a run while the reply after them grows.
+        let folded = changes(
+            [("q", "q"), ("t1", "1"), ("t2", "2"), ("r", "short")], [("q", "q"), ("run", "3"), ("r", "longer")])
+        XCTAssertEqual(folded.replaced, .init(old: 1..<3, new: 1..<2))
+        XCTAssertEqual(folded.changed, [2], "the reply after the stretch, by its new position")
+        // Everything different.
+        XCTAssertEqual(changes([("a", "x")], [("b", "y"), ("c", "z")]).replaced, .init(old: 0..<1, new: 0..<2))
     }
 
     // MARK: The stack

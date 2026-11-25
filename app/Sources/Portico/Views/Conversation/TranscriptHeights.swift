@@ -156,25 +156,36 @@ struct TranscriptHeights: Sendable {
 
 /// What changed between the rows the list holds and the rows it is handed.
 struct TranscriptRowChanges: Equatable, Sendable {
-    /// Rows still in their place whose content or gap differs, by position.
+    /// Rows that are still there whose content or gap differs, by position in the new rows.
     var changed: [Int] = []
-    /// Rows added after the old ones, by position in the new rows.
-    var appended: Range<Int>?
-    /// Anything else (a row removed, inserted or moved): the list reads the rows afresh.
-    var reordered = false
+    /// The one stretch that was taken out (`old`, positions in the old rows) and what
+    /// stands there now (`new`, positions in the new rows). Rows added at the end are an
+    /// empty `old` stretch at the end. The rows before and after it are the same rows.
+    var replaced: Replaced?
 
-    var isEmpty: Bool { changed.isEmpty && appended == nil && !reordered }
+    struct Replaced: Equatable, Sendable {
+        var old: Range<Int>
+        var new: Range<Int>
+    }
+
+    var isEmpty: Bool { changed.isEmpty && replaced == nil }
 
     /// `same(old, new)` says whether row `old` of the old rows and row `new` of the new
-    /// draw the same thing with the same gap.
+    /// draw the same thing with the same gap. Rows are matched by id from both ends;
+    /// what is left in the middle was replaced.
     static func between(old: [String], new: [String], same: (Int, Int) -> Bool) -> TranscriptRowChanges {
         var changes = TranscriptRowChanges()
-        guard new.count >= old.count, new.starts(with: old) else {
-            changes.reordered = true
-            return changes
+        let shortest = min(old.count, new.count)
+        var prefix = 0
+        while prefix < shortest, old[prefix] == new[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < shortest - prefix, old[old.count - 1 - suffix] == new[new.count - 1 - suffix] { suffix += 1 }
+        if prefix + suffix < old.count || prefix + suffix < new.count {
+            changes.replaced = Replaced(old: prefix..<(old.count - suffix), new: prefix..<(new.count - suffix))
         }
-        for index in old.indices where !same(index, index) { changes.changed.append(index) }
-        if new.count > old.count { changes.appended = old.count..<new.count }
+        for index in 0..<prefix where !same(index, index) { changes.changed.append(index) }
+        let shift = new.count - old.count
+        for index in (new.count - suffix)..<new.count where !same(index - shift, index) { changes.changed.append(index) }
         return changes
     }
 }
