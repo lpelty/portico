@@ -229,10 +229,49 @@ private final class TranscriptRowItem: NSCollectionViewItem {
     override func loadView() { view = TranscriptRowCell() }
 }
 
+/// What an assistive client is given for a row that has no view yet: what the row says
+/// first, where it is, and a way to bring it into view (which builds the row; the client
+/// is then told). v0.28.2 got this from SwiftUI's lazy stack; the list keeps it itself.
+/// A session with VoiceOver has not been run on it (portico/PORT-90).
+final class TranscriptRowStandIn: NSAccessibilityElement, @unchecked Sendable {
+    nonisolated(unsafe) weak var list: TranscriptListController?
+    nonisolated(unsafe) var rowID = ""
+
+    private func reveal() {
+        let list = list, id = rowID
+        MainActor.assumeIsolated { list?.reveal(id) }
+    }
+
+    override func accessibilityFrame() -> NSRect {
+        let list = list, id = rowID
+        return MainActor.assumeIsolated { list?.screenFrame(ofRow: id) ?? .zero }
+    }
+
+    @objc func accessibilityPerformScrollToVisible() -> Bool {
+        reveal()
+        return true
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        reveal()
+        return true
+    }
+
+    override func setAccessibilityFocused(_ focused: Bool) {
+        if focused { reveal() }
+    }
+}
+
 final class TranscriptCollectionView: NSCollectionView {
     weak var list: TranscriptListController?
 
     override var isFlipped: Bool { true }
+
+    /// Every row in reading order, built or not. AppKit's own answer is the rows that
+    /// have a view, each inside a section and an item group.
+    override func accessibilityChildren() -> [Any]? {
+        list?.accessibilityRows(parent: self) ?? super.accessibilityChildren()
+    }
 
     // The collection view keeps the page keys for its selection, and there is none: they
     // scroll. (With the focus in a row's text, the text view pages the scroll view itself.)
@@ -1006,6 +1045,66 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         if let window = note.object as? NSWindow, window === scroll?.window {
             closed = true
             pass.stop()
+        }
+    }
+
+    // MARK: Assistive clients
+
+    private var standIns: [String: TranscriptRowStandIn] = [:]
+
+    /// What a row says first, for a client that cannot ask its view.
+    private func spokenSummary(_ row: Int) -> String {
+        switch rows[row - 1].entry {
+        case .toolRun(_, let steps): return ToolRunPresentation.title(kind: .any, running: false, count: steps.count)
+        case .item(let item):
+            switch item {
+            case .assistantText(_, let text, _): return String(text.prefix(300))
+            case .userText(let user): return String(user.text.prefix(300))
+            case .tool(let tool): return tool.tool
+            default: return ""
+            }
+        }
+    }
+
+    /// Every row in reading order: a built row's own hosted view, else its stand-in.
+    fileprivate func accessibilityRows(parent: NSView) -> [Any] {
+        var out: [Any] = []
+        out.reserveCapacity(count)
+        let live = Dictionary(liveCells().map { ($0.id, $0.cell) }, uniquingKeysWith: { first, _ in first })
+        if standIns.count > rows.count { standIns = standIns.filter { index[$0.key] != nil } }
+        for row in 0..<count {
+            let id = id(row)
+            if let cell = live[id] {
+                out.append(cell.controller.view)
+            } else if row > 0, row < count - 1 {
+                let standIn = standIns[id] ?? {
+                    let made = TranscriptRowStandIn()
+                    made.list = self
+                    made.rowID = id
+                    made.setAccessibilityRole(.group)
+                    standIns[id] = made
+                    return made
+                }()
+                standIn.setAccessibilityParent(parent)
+                standIn.setAccessibilityLabel(spokenSummary(row))
+                out.append(standIn)
+            }
+        }
+        return out
+    }
+
+    fileprivate func screenFrame(ofRow id: String) -> NSRect {
+        guard let row = row(of: id), layout.stack.count == count, let window = collection.window else { return .zero }
+        return window.convertToScreen(collection.convert(layout.stack.rect(row, width: width), to: nil))
+    }
+
+    /// Brings a row into view for an assistive client and tells it the row is there now.
+    fileprivate func reveal(_ id: String) {
+        guard row(of: id) != nil else { return }
+        scroll(to: id, topAt: ConversationView.topInset)
+        collection.layoutSubtreeIfNeeded()
+        if let cell = liveCell(id) {
+            NSAccessibility.post(element: cell.controller.view, notification: .layoutChanged)
         }
     }
 
