@@ -131,6 +131,11 @@ struct TranscriptList: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        // Fix I-1: the scroll bar keeps clear of the viewer divider's grip.
+        let clearance = context.environment.viewerGripClearance
+        if scroll.scrollerInsets.right != clearance {
+            scroll.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: clearance)
+        }
         controller.frames = frames
         controller.onRead = onRead
         var environment = rowEnvironment
@@ -349,7 +354,7 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         let probe = TranscriptScrollViewProbe.Probe()
         probe.input = input
         probe.isHidden = true
-        scroll.addSubview(probe)  // its `enclosingScrollView` is this one
+        scroll.contentView.addSubview(probe)  // beside the document, so its `enclosingScrollView` is this one
         input.scrollView = scroll
         self.scroll = scroll
         dismantled = false
@@ -394,6 +399,9 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
         scroll.reflectScrolledClipView(clip)
     }
+
+    /// A place was asked for and the list has not had its width yet to go there.
+    var isPlacePending: Bool { pending != nil }
 
     /// The row at the top of the view (the first whose bottom is below the view's top)
     /// and its top's distance from the view's top: the place a conversation keeps.
@@ -495,8 +503,9 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     /// The row's SwiftUI view: the row in the reading column, as tall as its content asks.
     /// A live row reports its content's size when it changes by itself (a fold opening,
     /// an image loading, the model), with the ticket it was built for.
-    private func content(_ row: Int, live: Bool) -> AnyView {
+    private func content(_ row: Int, live: Bool, width given: CGFloat? = nil) -> AnyView {
         let id = id(row)
+        let width = given ?? self.width
         let inner: AnyView
         if row == 0 {
             inner = head.view
@@ -977,6 +986,17 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
 
     /// Rows the measuring pass has still to go through.
     var passLeft: Int { pass.left }
+
+    /// Each row that has a view: its frame in the document and its hosted view's frame in it.
+    var builtRows: [(id: String, item: CGRect, hosted: CGRect)] {
+        liveCells().map { ($0.id, $0.cell.frame, $0.cell.controller.view.frame) }
+    }
+
+    /// The view the list builds for a row, at a width: for a measure made apart from the
+    /// list's own. Nothing kept is read to build it.
+    func rowView(_ id: String, width: CGFloat) -> AnyView? {
+        row(of: id).map { content($0, live: false, width: width) }
+    }
 
     /// Each row's height as the list has it now, by id (the first and last rows left out).
     var rowHeights: [String: CGFloat] {
