@@ -74,6 +74,21 @@ private struct RowEnvironment: ViewModifier {
     }
 }
 
+private struct TranscriptMeasuringKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The row is built off screen only to be measured. Measuring makes a row's platform
+    /// views (it runs no `onAppear` or `task`), so a row that would take hold of something
+    /// live when its view is made (an app card: its page belongs to the one view showing
+    /// it) draws that thing's place at its size instead.
+    var transcriptMeasuring: Bool {
+        get { self[TranscriptMeasuringKey.self] }
+        set { self[TranscriptMeasuringKey.self] = newValue }
+    }
+}
+
 /// What a row draws from the model beyond its entry: when it changes, the row's kept
 /// height is no longer valid, whether or not any text changed.
 enum TranscriptRowExtras: Equatable {
@@ -592,6 +607,7 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
                 .environment(\.conversationColumn, column)
                 .environment(\.highlightedMessage, context.highlighted)
                 .environment(\.textScale, scale)
+                .environment(\.transcriptMeasuring, !live)
                 .modifier(RowEnvironment(environment: environment)))
     }
 
