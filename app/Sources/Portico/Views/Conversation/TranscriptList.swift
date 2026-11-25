@@ -22,6 +22,58 @@ struct TranscriptRowContext: Equatable {
     var brief: String?
 }
 
+/// What a row is given of the conversation's environment. A row is hosted in a view of
+/// its own and inherits nothing from the conversation's, so everything a row reads is
+/// named here and handed to it; a row is handed it again when one of them changes.
+/// (The reading column, the text scale and the highlighted message are the list's own:
+/// `TranscriptRowContext` and the rows' width.)
+struct TranscriptRowEnvironment {
+    var model: AppModel
+    var settings: Settings
+    var reader: ReadAloud
+    /// The deployment's accent.
+    var tint: Color?
+    var colorScheme: ColorScheme = .light
+    var isEnabled = true
+    var openURL: OpenURLAction?
+
+    /// Whether a row drawn with `other` would draw the same.
+    func draws(like other: TranscriptRowEnvironment?) -> Bool {
+        guard let other else { return false }
+        return model === other.model && settings === other.settings && reader === other.reader && tint == other.tint
+            && colorScheme == other.colorScheme && isEnabled == other.isEnabled
+    }
+}
+
+private struct RowEnvironment: ViewModifier {
+    let environment: TranscriptRowEnvironment?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let environment {
+            given(content, environment)
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private func given(_ content: Content, _ environment: TranscriptRowEnvironment) -> some View {
+        let given = content
+            .environment(\.colorScheme, environment.colorScheme)
+            .environment(\.isEnabled, environment.isEnabled)
+            .tint(environment.tint)
+            .environmentObject(environment.model)
+            .environmentObject(environment.settings)
+            .environmentObject(environment.reader)
+        if let openURL = environment.openURL {
+            given.environment(\.openURL, openURL)
+        } else {
+            given
+        }
+    }
+}
+
 /// What a row draws from the model beyond its entry: when it changes, the row's kept
 /// height is no longer valid, whether or not any text changed.
 enum TranscriptRowExtras: Equatable {
@@ -65,6 +117,8 @@ struct TranscriptList: NSViewRepresentable {
     let head: TranscriptEdgeRow
     let tail: TranscriptEdgeRow
     let row: (TranscriptEntry) -> AnyView
+    /// The conversation's objects and accent, for the rows (`TranscriptRowEnvironment`).
+    let rowEnvironment: TranscriptRowEnvironment
     /// Where the rows in view are noted (the place a conversation keeps, the markers).
     let frames: TranscriptRowFrames
     let input: TranscriptPersonInput
@@ -79,8 +133,12 @@ struct TranscriptList: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         controller.frames = frames
         controller.onRead = onRead
+        var environment = rowEnvironment
+        environment.colorScheme = context.environment.colorScheme
+        environment.isEnabled = context.environment.isEnabled
+        environment.openURL = context.environment.openURL
         controller.update(
-            conversation: conversation, rows: rows, context: rowContext, environment: context.environment,
+            conversation: conversation, rows: rows, context: rowContext, environment: environment,
             head: head, tail: tail, row: row)
     }
 
@@ -217,7 +275,7 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     private var ids: [String] = []
     private var index: [String: Int] = [:]
     private var context = TranscriptRowContext(textScale: 1, highlighted: nil, brief: nil)
-    private var environment = EnvironmentValues()
+    private var environment: TranscriptRowEnvironment?
     private var head = TranscriptEdgeRow.empty
     private var tail = TranscriptEdgeRow.empty
     private var rowView: (TranscriptEntry) -> AnyView = { _ in AnyView(EmptyView()) }
@@ -354,15 +412,17 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
 
     func update(
         conversation: Int, rows new: [TranscriptListRow], context newContext: TranscriptRowContext,
-        environment: EnvironmentValues, head newHead: TranscriptEdgeRow, tail newTail: TranscriptEdgeRow,
+        environment newEnvironment: TranscriptRowEnvironment, head newHead: TranscriptEdgeRow, tail newTail: TranscriptEdgeRow,
         row: @escaping (TranscriptEntry) -> AnyView
     ) {
-        self.environment = environment
+        // A row is handed its environment again when a value in it changed.
+        let environmentChanged = !newEnvironment.draws(like: environment)
+        environment = newEnvironment
         rowView = row
         let headChanged = newHead.key != head.key, tailChanged = newTail.key != tail.key
         head = newHead
         tail = newTail
-        let contextChanged = newContext != context
+        let contextChanged = newContext != context || environmentChanged
         let scaleChanged = newContext.textScale != context.textScale
         let conversationChanged = conversation != heights.conversation
         let old = rows
@@ -468,7 +528,8 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
                 .id(id)
                 .environment(\.conversationColumn, column)
                 .environment(\.highlightedMessage, context.highlighted)
-                .environment(\.self, environment))
+                .environment(\.textScale, scale)
+                .modifier(RowEnvironment(environment: environment)))
     }
 
     /// The rows that have a view now, by id.

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 
@@ -14,6 +15,28 @@ final class TranscriptListTests: XCTestCase {
         @Published var heights: [(id: String, height: Int)] = []
         @Published var redraws = 0
         @Published var scale: CGFloat = 1
+        @Published var scheme: ColorScheme = .light
+        @Published var enabled = true
+        /// What a row last read from its environment.
+        var seen: (scheme: ColorScheme, scale: CGFloat, enabled: Bool, column: CGFloat?, objects: Bool)?
+    }
+
+    /// A row that reads what rows read from their environment.
+    private struct Reads: View {
+        let rows: Rows
+        let height: CGFloat
+        @Environment(\.colorScheme) private var scheme
+        @Environment(\.textScale) private var scale
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.conversationColumn) private var column
+        @EnvironmentObject private var model: AppModel
+        @EnvironmentObject private var settings: Portico.Settings
+        @EnvironmentObject private var reader: ReadAloud
+
+        var body: some View {
+            let _ = rows.seen = (scheme, scale, enabled, column, model.transcripts.isEmpty && settings.textScale > 0 && reader.objectWillChange is ObservableObjectPublisher)
+            Color.clear.frame(height: height)
+        }
     }
 
     private struct Hosting: View {
@@ -21,6 +44,7 @@ final class TranscriptListTests: XCTestCase {
         let controller: TranscriptListController
         let frames: TranscriptRowFrames
         let input: TranscriptPersonInput
+        let environment: TranscriptRowEnvironment
 
         var body: some View {
             TranscriptList(
@@ -31,11 +55,13 @@ final class TranscriptListTests: XCTestCase {
                 rowContext: TranscriptRowContext(textScale: rows.scale, highlighted: nil, brief: nil),
                 head: TranscriptEdgeRow(key: 0, view: AnyView(Color.clear.frame(height: 10))),
                 tail: TranscriptEdgeRow(key: 0, view: AnyView(Color.clear.frame(height: 20))),
-                row: { entry in
+                row: { [rows] entry in
                     guard case .item(.notice(_, let text)) = entry else { return AnyView(EmptyView()) }
-                    return AnyView(Color.clear.frame(height: CGFloat(Int(text) ?? 1)))
+                    return AnyView(Reads(rows: rows, height: CGFloat(Int(text) ?? 1)))
                 },
-                frames: frames, input: input, onRead: { _ in })
+                rowEnvironment: environment, frames: frames, input: input, onRead: { _ in })
+                .environment(\.colorScheme, rows.scheme)
+                .disabled(!rows.enabled)
         }
     }
 
@@ -63,7 +89,14 @@ final class TranscriptListTests: XCTestCase {
         rows.heights = heights.enumerated().map { ("r\($0.offset)", $0.element) }
         let list = TranscriptListController()
         let frames = TranscriptRowFrames()
-        let view = NSHostingView(rootView: Hosting(rows: rows, controller: list, frames: frames, input: TranscriptPersonInput()))
+        let suite = "portico-list-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let settings = Portico.Settings(defaults: defaults)
+        let environment = TranscriptRowEnvironment(
+            model: AppModel(settings: settings), settings: settings, reader: ReadAloud(settings: settings), tint: nil)
+        let view = NSHostingView(rootView: Hosting(
+            rows: rows, controller: list, frames: frames, input: TranscriptPersonInput(), environment: environment))
         let frame = NSRect(x: 0, y: 0, width: 500, height: Self.viewHeight)
         view.frame = frame
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -266,6 +299,47 @@ final class TranscriptListTests: XCTestCase {
         hosted.list.page(up: true)
         spin(0.05)
         XCTAssertEqual(try position(ofRow: 150, in: hosted) - 40, moved, "the page straight after opening is the page of a settled list")
+    }
+
+    // MARK: What a row is given of the environment
+
+    func testARowIsGivenItsObjectsTheReadingColumnAndTheEnvironmentsValues() throws {
+        let hosted = try host(Self.varied)
+        let seen = try XCTUnwrap(hosted.rows.seen, "a row was drawn")
+        XCTAssertEqual(seen.scheme, .light)
+        XCTAssertEqual(seen.scale, 1)
+        XCTAssertTrue(seen.enabled)
+        XCTAssertTrue(seen.objects, "the model, the settings and the reader reached the row")
+        XCTAssertEqual(seen.column, ConversationColumn.width(available: 500, sideInset: ConversationView.sideInset, scale: 1))
+    }
+
+    func testAColourSchemeChangeReachesTheRowsOnScreenAndMeasuresNothing() throws {
+        let hosted = try host(Self.varied)
+        finishPass(hosted)
+        let before = hosted.list.counts
+        hosted.rows.seen = nil
+        hosted.rows.scheme = .dark
+        spin(0.1)
+        XCTAssertEqual(hosted.rows.seen?.scheme, .dark, "the rows on screen were drawn again in the dark scheme")
+        XCTAssertEqual(hosted.list.counts.measures, before.measures, "a colour changes no height: nothing is measured")
+        // A row that comes on screen later is given the scheme as it is then.
+        hosted.rows.seen = nil
+        hosted.list.scroll(to: "notice:r10", topAt: 0)
+        spin(0.1)
+        XCTAssertEqual(hosted.rows.seen?.scheme, .dark)
+        hosted.rows.enabled = false
+        spin(0.1)
+        XCTAssertEqual(hosted.rows.seen?.enabled, false, "and whether the conversation is enabled")
+    }
+
+    func testATextScaleChangeReachesTheRowsAndTheirColumn() throws {
+        let hosted = try host(Self.varied)
+        finishPass(hosted)
+        hosted.rows.seen = nil
+        hosted.rows.scale = 1.3
+        spin(0.1)
+        XCTAssertEqual(hosted.rows.seen?.scale, 1.3)
+        XCTAssertEqual(hosted.rows.seen?.column, ConversationColumn.width(available: 500, sideInset: ConversationView.sideInset, scale: 1.3))
     }
 
     // MARK: What is stale, and whose the pass is
