@@ -10,23 +10,9 @@ struct ConversationView: View {
     /// For the rows, each hosted in a view of its own (`TranscriptRowEnvironment`).
     @EnvironmentObject private var settings: Settings
     @EnvironmentObject private var reader: ReadAloud
-    /// Where the transcript is scrolled (v0.16 §5): the app's own scrolls
-    /// set it; the person's scroll moves it to the message at the top,
-    /// which the scroll view keeps, and the point in it, when the width
-    /// changes (v0.11, item 67).
-    @State private var position = ScrollPosition(idType: String.self)
-    /// Where each drawn row sits in the view, for the place the
-    /// conversation keeps while another is shown (v0.16 §5).
+    /// Where each drawn row sits in the view, as the list notes it: the markers in
+    /// view, the scroll trace's row lines and the blank-space diagnostic read it.
     @State private var rows = TranscriptRowFrames()
-    /// The row a restore scrolled to, while that target is still the
-    /// position (fix round 1): a move by any recent person input (a key,
-    /// the wheel or VoiceOver) clears it; AppKit's own scroll does not.
-    @State private var restoredTop: String?
-    /// Whether the transcript was seen at its bottom, kept there when its width changes (v0.11, item 67).
-    @State private var scrollMemory = ConversationScrollMemory()
-    /// Whether the person is scrolling the transcript (v0.15 task 2b fix
-    /// round 1): only its readings move the scroll memory.
-    @State private var personScrolling = false
     /// The scroll view's phase, named, for the blank-space diagnostic's line.
     @State private var scrollPhaseName = "idle"
     /// The person's scroll keys, plain wheels and VoiceOver page scrolls,
@@ -569,77 +555,6 @@ struct ConversationView: View {
             || model.shareCard(forToolUse: row.toolUseId) != nil
     }
 
-    /// To the bottom, and twice: once now, once after the rows are laid out.
-    /// Recorded as at the bottom (v0.15 fix round 1): the jump's own
-    /// reading is the layout's, so the memory would not see it.
-    private func scrollToBottom() {
-        ScrollTrace.note("move chat=\(chat) scrollToBottom")
-        scrollMemory.followed()
-        toBottom()
-        Task { @MainActor in
-            await Task.yield()
-            toBottom()
-        }
-    }
-
-    /// The app's own scroll to the end (v0.16 §5): the bottom edge, which
-    /// SwiftUI keeps as the content and the column change, and drops when
-    /// the person scrolls. Not the last row's id: SwiftUI put an id target
-    /// back once after the person's first scroll (v0.15 R10, found again
-    /// hosted here).
-    private func toBottom() {
-        ScrollTrace.note("move chat=\(chat) toBottom (edge)")
-        position.scrollTo(edge: .bottom)
-    }
-
-    /// Back to the end after the column's width changed or the layout moved
-    /// it (v0.19 fix): to the last row by its id first, then the bottom edge.
-    /// The edge is the lazy stack's estimated content height, and with tool
-    /// rows folded the rows not laid out are few and very unlike (a 50 pt
-    /// group, a 1000 pt reply): found hosted, narrowing 900 to 640 left the
-    /// content at 32053 pt with the rows it drew placed below that end, so
-    /// the view at the edge showed none of them. Scrolling to an id lays
-    /// that row out where the view is; the edge after it keeps v0.16's
-    /// target, which SwiftUI drops when the person scrolls.
-    private func toBottomThroughLastRow() {
-        ScrollTrace.note("move chat=\(chat) toBottomThroughLastRow")
-        position.scrollTo(id: "bottom", anchor: .bottom)
-        Task { @MainActor in
-            await Task.yield()
-            toBottom()
-        }
-    }
-
-    /// Back to the place this conversation was left at (v0.16 §5): the row
-    /// that was at the top, then the point in it, once that row is laid out.
-    private func restore(top: String, at offset: CGFloat) {
-        ScrollTrace.note("move chat=\(chat) restore top=\(top) at=\(Int(offset))")
-        scrollMemory.restored(atBottom: false)
-        position.scrollTo(id: top, anchor: .top)
-        restoredTop = top
-        settle(top: top, at: offset)
-    }
-
-    /// Once `top`'s row is laid out, moves the view so its top sits `offset`
-    /// below the view's top (a restore, a marker's jump).
-    private func settle(top: String, at offset: CGFloat) {
-        Task { @MainActor in
-            for _ in 0..<10 {
-                try? await Task.sleep(for: .milliseconds(16))
-                // The person scrolling meanwhile has the last word.
-                if byPerson { return }
-                guard let frame = rows.frames[top] else { continue }
-                let off = frame.minY - offset
-                if abs(off) < 0.5 { return }
-                guard let scroll = personInput.scrollView else { continue }
-                let clip = scroll.contentView
-                ScrollTrace.note("move chat=\(chat) settle top=\(top) by=\(Int(off))")
-                clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: clip.bounds.origin.y + off))
-                scroll.reflectScrolledClipView(clip)
-            }
-        }
-    }
-
     /// The chat's open forms, pinned above the input until answered or
     /// cancelled. The answer goes through the model, which unpins the card
     /// and marks the inline copy. Questions and permission cards dock.
@@ -713,19 +628,6 @@ struct ConversationView: View {
                 .foregroundStyle(Theme.text2)
         }
     }
-}
-
-/// The transcript's width and whether it is at its end, as its scroll
-/// geometry changes (v0.11, item 67). v0.15 fix: and the content's height
-/// and offset, so the layout moving the end (the rows resolving at a new
-/// width, a streamed line) is a reading of its own: the end moved while
-/// `atBottom` read false throughout, and nothing followed it.
-private struct TranscriptGeometry: Equatable {
-    var width: CGFloat
-    var content: CGFloat
-    var offset: CGFloat
-    var atBottom: Bool
-    var visible: CGFloat = 0
 }
 
 /// One transcript item, by kind.
@@ -1231,8 +1133,6 @@ enum ConversationProbe {
     static var rows: [Int: TranscriptRowFrames] = [:]
     static var railShown: [Int: Bool] = [:]
     static var inView: [Int: Set<String>] = [:]
-    static var bottomCorrections: [Int: Int] = [:]
-    static var geometryReadings: [Int: Int] = [:]
     static var phaseNames: [Int: [String]] = [:]
     /// v0.26.4: main-thread time of each recording diff on a follow-key change.
     static var recordingChangeNanos: [UInt64] = []
