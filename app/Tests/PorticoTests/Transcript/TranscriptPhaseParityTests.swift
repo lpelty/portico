@@ -31,7 +31,7 @@ final class TranscriptPhaseParityTests: TranscriptHostedTestCase {
         return Array(names().dropFirst(had))
     }
 
-    func testThePhasesForTheSameWheelsAreThoseOfV0282() throws {
+    func testTheSameWheelsGiveThePhasesV0282Gives() throws {
         probe()
         ConversationProbe.phaseNames = [:]
         addTeardownBlock { @MainActor in ConversationProbe.phaseNames = [:] }
