@@ -639,7 +639,7 @@ First, on a new build, a baseline and the phase spike:
 1. `bin/portico-gateway diagnostics on`
 2. Open a short chat, scroll a little, quit.
 3. Replay that recording (step 3 below). The baseline must be `verdict: green`.
-4. `swift test --filter ScrollPhaseSpikeTests` from `app/`, and post its `PHASE-SPIKE` and `ENVELOPE-SPIKE` lines.
+4. `swift test --filter ScrollPhaseSpikeTests` from `app/`, and post its `ENVELOPE-SPIKE` line. (Before v0.29 it also printed a `PHASE-SPIKE` line, which asked whether SwiftUI's scroll view reported phases for synthesized wheels; the transcript is no longer on SwiftUI's scroll view.)
 
 To replay a failure:
 
@@ -657,6 +657,15 @@ To replay a failure:
 The evaluation holds counts and ids only: the verdict, the app and macOS versions, whether scroll phases fire and move, whether the envelope's phases fired around each gesture run, the text scale and whether it was applied, any half-written last line dropped (`truncated`), the segments and steps, the keys stepped and how many moved, the recorded event kinds the replay skipped, the entries by kind, a histogram of row heights, the violations (`alternation`, `wheelMoves`, `rowsInView`, `pastEnd`, `estimateDrift`) per segment and per rule, each with its `segment.step` (the first 20 listed), and the failing window's steps with each input's fields and each row's recorded metrics.
 
 The replay starts each segment where the recording did (at the bottom, or scrolled up with the same row at the top) in a view of the recorded height, and draws at the recorded text scale. A line wheel is sent as that many lines of the view's line height. A trackpad gesture is fed at its recorded spacing, inside a zero-delta began/ended pair of phased wheels (the envelope) so the view treats it as the person scrolling.
+
+Since v0.29 the transcript's rows are on a list that keeps each row's height, and the diagnostics read that list. What changed for a reader of a trace or a recording:
+
+- **Scroll phases.** A recording's `phase` events are `interacting` (the person scrolling: a trackpad gesture, the scroll bar's knob, or a plain wheel for the moment it scrolls), `decelerating` (a gesture's momentum) and `idle`. They come from the scroll view's own live-scroll notices and the wheels over the transcript. `tracking` and `animating` appear only in recordings made before v0.29.
+- **The trace's `read` line** is written after each move or change, with `offset`, `content`, `visible`, `width`, `atBottom`, `scrolling`, `marked` and `memoryAtBottom`. `target`, `edge` and `viewID` (SwiftUI's scroll position) are gone. The `position` line is gone.
+- **The trace's `row` lines** name the rows in view: `in` when a row comes into view, `height` when it changes height while in view, `out` when it leaves. A row not yet in view is not listed. A row's height is measured once for its content, width and text scale, so a `height` line for an unchanged row at an unchanged width is a fault.
+- **A `settled` line** (`settled chat=… rows=… width=… ms=…`) is written when every row has been measured after an open or at a new width, with how long that took.
+- **The `blank space under the conversation` log line** is still written when the view shows no row for over a second. The app no longer moves the view when it sees that (v0.26.2 sent a view past the end back; v0.26.4 nudged it): the line is the record of whether a blank is still seen.
+- **The replay's envelope.** The began and ended wheels round a gesture run are no longer handed to the scroll view (AppKit's own scroll view waits for a gesture's next event from the system, which a synthesized gesture never sends). The replay posts the scroll view's live-scroll notices instead, which is what the app reads of a gesture. The evaluation's `phases` and `envelope` lines mean what they did.
 
 Two limits. Hosted key replays are not reliable, so a key step that did not move the view makes the verdict inconclusive. A replay runs at about three inputs per second, so a long recording takes minutes.
 

@@ -171,8 +171,37 @@ enum ReplayRunner {
         // person-input mark); the window is never shown or key, so it routes the event no
         // further, and only `scrollWheel(with:)` scrolls.
         NSApp.sendEvent(event)
-        hosted.scroll.scrollWheel(with: event)
+        guard let phase else {
+            hosted.scroll.scrollWheel(with: event)
+            return true
+        }
+        // v0.29: a gesture's wheel is not handed to the scroll view. The transcript is on
+        // AppKit's own scroll view now, which follows a gesture it is handed by waiting
+        // for the gesture's next event from the system, and a synthesized one never comes.
+        // What the app reads of a gesture is the scroll view's live-scroll notices and the
+        // view moving, so those are what the gesture is fed as.
+        gesture(hosted.scroll, phase: phase, pixels: pixels)
         return true
+    }
+
+    /// One wheel of a trackpad gesture, as the app sees it: the live scroll begins, the
+    /// view moves inside it (positive pixels toward the top), the live scroll ends.
+    static func gesture(_ scroll: NSScrollView, phase: NSEvent.Phase, pixels: Double) {
+        let center = NotificationCenter.default
+        if phase.contains(.began) || phase.contains(.mayBegin) {
+            center.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        }
+        if pixels != 0 {
+            let clip = scroll.contentView
+            let end = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
+            let y = min(max(0, clip.bounds.origin.y - CGFloat(pixels)), end)
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+            scroll.reflectScrolledClipView(clip)
+            center.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        }
+        if phase.contains(.ended) || phase.contains(.cancelled) {
+            center.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        }
     }
 
     /// A recorded wheel, sent as `pixels(deltaY:precise:lineHeight:)` says (Ruling 15).

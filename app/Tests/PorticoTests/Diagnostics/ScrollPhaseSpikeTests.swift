@@ -4,9 +4,9 @@ import XCTest
 
 @testable import Portico
 
-/// D12: does SwiftUI's `onScrollPhaseChange` fire when a test feeds CGEvent
-/// wheels with scroll-phase fields set? Passes on either answer; prints one
-/// `PHASE-SPIKE` line recording it for this machine.
+/// The replay's envelope round a gesture run (Ruling 16). v0.29: the question D12 asked
+/// (does SwiftUI's `onScrollPhaseChange` fire for synthesized wheels?) went with SwiftUI's
+/// scroll view; what the transcript's own phases are is `TranscriptPhaseTests`'.
 @MainActor
 final class ScrollPhaseSpikeTests: XCTestCase {
     private var defaults: UserDefaults!
@@ -92,22 +92,10 @@ final class ScrollPhaseSpikeTests: XCTestCase {
         return nil
     }
 
-    func testSynthesizedPhasedWheelsReachOnScrollPhaseChange() throws {
-        _ = NSApplication.shared
-        let hosted = try host(try model(varied: true), width: 900)
-        defer { hosted.window.close() }
-        let result = PhaseProbe.run(scroll: hosted.scroll, chat: 3)
-        let names = ConversationProbe.phaseNames[3] ?? []
-        let offsets = result.offsets.map { Int($0.rounded()) }
-        print("PHASE-SPIKE phased=\(result.phased) names=\(names) moved=\(result.moved) atBottomBefore=\(result.atBottomBefore) offsets=\(offsets)")
-        print("PHASE-SPIKE macOS=\(ProcessInfo.processInfo.operatingSystemVersionString)")
-        XCTAssertTrue(abs(result.moved) >= 40 || !names.isEmpty, "the probe ran: the view moved or reported a phase")
-    }
-
     /// I3b (Ruling 16): the replay's envelope. A zero-delta wheel with scroll phase began,
-    /// before a gesture run, and one with ended after it (momentum 0) put SwiftUI's phase
-    /// into a non-idle one, so the view's `personScrolling` path runs (the `.sizeChanges`
-    /// anchor off) while content streams mid-gesture, and the scrolled-up view holds.
+    /// before a gesture run, and one with ended after it (momentum 0) put the scroll's
+    /// phase into a non-idle one and back, so the transcript reads the person as
+    /// scrolling while content streams mid-gesture, and the scrolled-up view holds.
     func testAZeroDeltaPhasedEnvelopeKeepsThePersonScrollingThroughADelta() throws {
         let shapes = (1...20).flatMap { turn in [
             EntryShape(id: "user:\(turn)", kind: .person, paragraphs: [48]),

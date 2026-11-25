@@ -4,10 +4,10 @@ import XCTest
 @testable import Portico
 
 /// D12: feeds two began / changed x3 / ended wheel gestures, with scroll-phase
-/// fields set, into a hosted transcript scroll view and reports whether
-/// SwiftUI's `onScrollPhaseChange` saw a non-idle phase and whether the offset
-/// moved. Two gestures because SwiftUI puts the first scroll after the app's
-/// scroll to the bottom back once. Reusable by the replay runner.
+/// fields set, to a hosted transcript and reports whether the transcript saw a
+/// non-idle scroll phase and whether the offset moved. (Two gestures: on v0.28.2
+/// SwiftUI put the first scroll after the app's scroll to the bottom back once.)
+/// Reusable by the replay runner.
 @MainActor
 enum PhaseProbe {
     struct Result {
@@ -67,7 +67,8 @@ enum PhaseProbe {
         cg.location = CGPoint(x: screen.x, y: top - screen.y)
         guard let event = NSEvent(cgEvent: cg) else { return false }
         NSApp.sendEvent(event)
-        scroll.scrollWheel(with: event)
+        // v0.29: fed as the app sees a gesture (`ReplayRunner.gesture`), not handed to the scroll view.
+        ReplayRunner.gesture(scroll, phase: phase, pixels: Double(pixels))
         return true
     }
 

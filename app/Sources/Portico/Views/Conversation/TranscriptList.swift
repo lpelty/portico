@@ -109,6 +109,19 @@ struct TranscriptEdgeRow {
     @MainActor static var empty: TranscriptEdgeRow { TranscriptEdgeRow(key: 0, view: AnyView(EmptyView())) }
 }
 
+/// Where the transcript is, read after it moved or changed: for the markers in view and
+/// the scroll trace.
+struct TranscriptReading: Equatable {
+    var offset: CGFloat
+    var content: CGFloat
+    var visible: CGFloat
+    var width: CGFloat
+    /// The view shows the end of the transcript (within the slack).
+    var atEnd: Bool
+    /// The person is scrolling (`TranscriptListController.phase` is not idle).
+    var scrolling: Bool
+}
+
 struct TranscriptList: NSViewRepresentable {
     let controller: TranscriptListController
     let conversation: Int
@@ -122,8 +135,10 @@ struct TranscriptList: NSViewRepresentable {
     /// Where the rows in view are noted (the place a conversation keeps, the markers).
     let frames: TranscriptRowFrames
     let input: TranscriptPersonInput
-    /// A reading after the view moved or changed: the visible height.
-    let onRead: (CGFloat) -> Void
+    /// A reading after the view moved or changed.
+    let onRead: (TranscriptReading) -> Void
+    /// The scroll's phase changed.
+    var onPhase: (ScrollPhaseName) -> Void = { _ in }
 
     func makeNSView(context: Context) -> NSScrollView {
         controller.frames = frames
@@ -138,6 +153,7 @@ struct TranscriptList: NSViewRepresentable {
         }
         controller.frames = frames
         controller.onRead = onRead
+        controller.onPhase = onPhase
         var environment = rowEnvironment
         environment.colorScheme = context.environment.colorScheme
         environment.isEnabled = context.environment.isEnabled
@@ -242,9 +258,14 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     /// `scrollToBottom` sets it. At the end, the end stays in view through every change;
     /// scrolled up, the row at the top keeps its place.
     private(set) var atBottom = true
-    /// Inside a live scroll (a trackpad, a wheel, the scroll bar's knob).
-    private(set) var personScrolling = false
-    var onRead: (CGFloat) -> Void = { _ in }
+    /// The scroll's phase, from the scroll view's own notices and the wheels over it:
+    /// `interacting` inside a live scroll (a trackpad gesture, the scroll bar's knob) and
+    /// for a plain wheel; `decelerating` while a gesture's momentum runs; else `idle`.
+    private(set) var phase = ScrollPhaseName.idle
+    /// The person is scrolling: the phase is not idle.
+    var personScrolling: Bool { phase != .idle }
+    var onRead: (TranscriptReading) -> Void = { _ in }
+    var onPhase: (ScrollPhaseName) -> Void = { _ in }
     var frames: TranscriptRowFrames?
 
     /// Controls and counts for the tests, kept until the build is verified.
@@ -356,6 +377,7 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         probe.isHidden = true
         scroll.contentView.addSubview(probe)  // beside the document, so its `enclosingScrollView` is this one
         input.scrollView = scroll
+        input.onWheel = { [weak self] event in self?.wheel(event) }
         self.scroll = scroll
         dismantled = false
         let clip = scroll.contentView
@@ -868,8 +890,47 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         scheduleReadings()
     }
 
-    @objc private func liveScrollBegan() { personScrolling = true }
-    @objc private func liveScrollEnded() { personScrolling = false }
+    // MARK: The scroll's phase
+
+    private var liveScroll = false
+    private var plainWheels = 0
+
+    private func setPhase(_ now: ScrollPhaseName) {
+        guard now != phase else { return }
+        phase = now
+        onPhase(now)
+    }
+
+    @objc private func liveScrollBegan() {
+        liveScroll = true
+        setPhase(.interacting)
+    }
+
+    @objc private func liveScrollEnded() {
+        liveScroll = false
+        setPhase(.idle)
+    }
+
+    /// A wheel over the transcript, as the person-input monitor sees it, before it
+    /// scrolls. A gesture's own phases are the live scroll's (the notices above); its
+    /// momentum is told from them here. A plain wheel (a mouse) has no live scroll: it is
+    /// the person's for the turn of the run loop it scrolls in.
+    private func wheel(_ event: NSEvent) {
+        if !event.momentumPhase.isEmpty {
+            if liveScroll, !event.momentumPhase.contains(.ended), !event.momentumPhase.contains(.cancelled) {
+                setPhase(.decelerating)
+            }
+            return
+        }
+        guard event.phase.isEmpty, !liveScroll else { return }
+        plainWheels += 1
+        let mine = plainWheels
+        setPhase(.interacting)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.plainWheels == mine, !self.liveScroll else { return }
+            self.setPhase(.idle)
+        }
+    }
 
     // MARK: The measuring pass
 
@@ -962,7 +1023,9 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
             self.readScheduled = false
             guard !self.dismantled, let clip = self.clip else { return }
             self.noteFrames()
-            self.onRead(clip.bounds.height)
+            self.onRead(TranscriptReading(
+                offset: clip.bounds.minY, content: self.collection.frame.height, visible: clip.bounds.height,
+                width: clip.bounds.width, atEnd: self.isAtBottom(), scrolling: self.personScrolling))
         }
     }
 
@@ -980,6 +1043,13 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         }
         for id in noted.subtracting(now) { frames.forget(id) }
         noted = now
+        // What is drawn under the rows (cards, the working line, the bottom marker): the last row.
+        let tail = stack.rect(count - 1, width: width)
+        if tail.maxY > top, tail.minY < top + clip.bounds.height {
+            frames.noteOther(CGRect(x: tail.minX, y: tail.minY - top, width: tail.width, height: tail.height), id: "tail")
+        } else {
+            frames.forgetOther("tail")
+        }
     }
 
     // MARK: For the tests

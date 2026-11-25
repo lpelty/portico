@@ -13,8 +13,6 @@ struct ConversationView: View {
     /// Where each drawn row sits in the view, as the list notes it: the markers in
     /// view, the scroll trace's row lines and the blank-space diagnostic read it.
     @State private var rows = TranscriptRowFrames()
-    /// The scroll view's phase, named, for the blank-space diagnostic's line.
-    @State private var scrollPhaseName = "idle"
     /// The person's scroll keys, plain wheels and VoiceOver page scrolls,
     /// which may report no scroll phase (v0.15 task 2b fix round 2).
     @State private var personInput = TranscriptPersonInput()
@@ -196,7 +194,16 @@ struct ConversationView: View {
             },
             rowEnvironment: TranscriptRowEnvironment(model: model, settings: settings, reader: reader, tint: model.brand.accent),
             frames: rows, input: personInput,
-            onRead: { visible in noteMarkersInView(visible: visible) })
+            onRead: { reading in
+                if ConversationProbe.enabled { ConversationProbe.readings[chat, default: 0] += 1 }
+                noteMarkersInView(visible: reading.visible)
+                ScrollTrace.note("read chat=\(chat) offset=\(Int(reading.offset)) content=\(Int(reading.content)) visible=\(Int(reading.visible)) width=\(Int(reading.width)) atBottom=\(reading.atEnd) scrolling=\(reading.scrolling) marked=\(String(describing: personInput.recent)) memoryAtBottom=\(list.atBottom)")
+            },
+            onPhase: { phase in
+                ScrollTrace.note("phase chat=\(chat) \(phase.rawValue)")
+                if ConversationProbe.enabled { ConversationProbe.phaseNames[chat, default: []].append(phase.rawValue) }
+                if Diagnostics.isOn { recording.note(.phase(phase)) }
+            })
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             ScrollTrace.note("width chat=\(chat) from=\(transcriptWidth.map { Int($0) } ?? -1) to=\(Int(width))")
             transcriptWidth = width
@@ -503,7 +510,7 @@ struct ConversationView: View {
             let frames = Array(rows.frames.values)
             let others = Array(rows.others.values)
             // 0.43.3: what is on screen, when it changes (the blank-until-scrolled report).
-            if ScrollTrace.enabled, let paint = ScrollTrace.paint(scroll: scroll, rowFrames: frames, phase: scrollPhaseName),
+            if ScrollTrace.enabled, let paint = ScrollTrace.paint(scroll: scroll, rowFrames: frames, phase: list.phase.rawValue),
                paint != lastPaint {
                 ScrollTrace.note(paint.line(chat: chat))
                 lastPaint = paint
@@ -516,7 +523,7 @@ struct ConversationView: View {
                 TranscriptBlankSpace.log(
                     TranscriptBlankSpace.line(
                         chat: chat, documentHeight: document.frame.height, clip: clip, lastRow: last,
-                        phase: scrollPhaseName, atBottomEdge: list.atBottom))
+                        phase: list.phase.rawValue, atBottomEdge: list.atBottom))
             }
         }
     }
@@ -1134,6 +1141,8 @@ enum ConversationProbe {
     static var railShown: [Int: Bool] = [:]
     static var inView: [Int: Set<String>] = [:]
     static var phaseNames: [Int: [String]] = [:]
+    /// v0.29: readings the list handed over (after a move or a change).
+    static var readings: [Int: Int] = [:]
     /// v0.26.4: main-thread time of each recording diff on a follow-key change.
     static var recordingChangeNanos: [UInt64] = []
 }

@@ -330,17 +330,3 @@ final class ConversationRecording {
         return [width, height]
     }
 }
-
-extension ScrollPhaseName {
-    /// SwiftUI's scroll phase, by name.
-    init?(_ phase: ScrollPhase) {
-        switch phase {
-        case .idle: self = .idle
-        case .tracking: self = .tracking
-        case .interacting: self = .interacting
-        case .decelerating: self = .decelerating
-        case .animating: self = .animating
-        @unknown default: return nil
-        }
-    }
-}
