@@ -17,8 +17,25 @@ final class TranscriptListTests: XCTestCase {
         @Published var scale: CGFloat = 1
         @Published var scheme: ColorScheme = .light
         @Published var enabled = true
+        let fold = Fold()
         /// What a row last read from its environment.
         var seen: (scheme: ColorScheme, scale: CGFloat, enabled: Bool, column: CGFloat?, objects: Bool)?
+    }
+
+    /// A fold a row keeps for itself: nothing the list is handed changes when it opens.
+    private final class Fold: ObservableObject {
+        @Published var open: Set<String> = []
+    }
+
+    /// A row as tall as its text says, and 300 pt taller while its own fold is open.
+    private struct Folds: View {
+        @ObservedObject var fold: Fold
+        let id: String
+        let height: CGFloat
+
+        var body: some View {
+            Color.clear.frame(height: height + (fold.open.contains(id) ? 300 : 0))
+        }
     }
 
     /// A row that reads what rows read from their environment.
@@ -57,7 +74,10 @@ final class TranscriptListTests: XCTestCase {
                 tail: TranscriptEdgeRow(key: 0, view: AnyView(Color.clear.frame(height: 20))),
                 row: { [rows] entry in
                     guard case .item(.notice(_, let text)) = entry else { return AnyView(EmptyView()) }
-                    return AnyView(Reads(rows: rows, height: CGFloat(Int(text) ?? 1)))
+                    return AnyView(VStack(spacing: 0) {
+                        Reads(rows: rows, height: 0)
+                        Folds(fold: rows.fold, id: entry.id, height: CGFloat(Int(text) ?? 1))
+                    })
                 },
                 rowEnvironment: environment, frames: frames, input: input, onRead: { _ in })
                 .environment(\.colorScheme, rows.scheme)
@@ -320,6 +340,59 @@ final class TranscriptListTests: XCTestCase {
         spin(0.1)
         XCTAssertEqual(hosted.top, 0, "a document shorter than the view is at the top")
         XCTAssertLessThan(hosted.document, Self.viewHeight)
+    }
+
+    // MARK: A row that changes height by itself (a fold it keeps)
+
+    func testARowOpeningAFoldOfItsOwnIsTakenInAndThePlaceIsKept() throws {
+        let hosted = try host(Self.varied)
+        finishPass(hosted)
+        hosted.list.scroll(to: "notice:r150", topAt: 100)
+        spin(0.1)
+        let before = hosted.list.rowHeights
+        let document = hosted.document
+        // Row 149 is partly above the view and has a view; row 151 is below row 150.
+        XCTAssertNotNil(top(of: "r149", in: hosted))
+        hosted.rows.fold.open.insert("notice:r149")
+        spin(0.15)
+        XCTAssertEqual(hosted.list.rowHeights["notice:r149"], (before["notice:r149"] ?? 0) + 300, "the row is as tall as it now draws")
+        XCTAssertEqual(hosted.document, document + 300)
+        XCTAssertEqual(top(of: "r150", in: hosted), 100, "the row at the top kept its place while the one above it grew")
+        hosted.rows.fold.open.insert("notice:r151")
+        spin(0.15)
+        XCTAssertEqual(top(of: "r150", in: hosted), 100, "and while the one below it grew")
+        XCTAssertEqual(hosted.document, document + 600)
+        hosted.rows.fold.open = []
+        spin(0.15)
+        XCTAssertEqual(hosted.document, document, "folded again: the heights are what they were")
+        XCTAssertEqual(top(of: "r150", in: hosted), 100)
+        XCTAssertEqual(hosted.list.rowHeights, before)
+    }
+
+    func testAtTheEndARowOpeningAFoldKeepsTheEndInView() throws {
+        let hosted = try host(Self.varied)
+        finishPass(hosted)
+        XCTAssertEqual(hosted.clip.bounds.maxY, hosted.document, accuracy: 1)
+        hosted.rows.fold.open.insert("notice:r298")
+        spin(0.15)
+        XCTAssertEqual(hosted.list.rowHeights["notice:r298"], CGFloat(Self.varied[298] + 300))
+        XCTAssertEqual(hosted.clip.bounds.maxY, hosted.document, accuracy: 1, "the end stays in view")
+    }
+
+    /// A row's report of its own size is for the row as it was built: a row that has
+    /// changed since is measured for what it is now, never set to what it was.
+    func testARowsOwnReportIsDroppedWhenTheRowHasChangedSince() throws {
+        let hosted = try host(Self.varied)
+        finishPass(hosted)
+        // The fold opens (the row will report 300 pt more) and, before that report is
+        // taken in, the row itself changes to another height.
+        hosted.rows.fold.open.insert("notice:r299")
+        hosted.rows.heights[299].height = 500
+        spin(0.2)
+        XCTAssertEqual(hosted.list.rowHeights["notice:r299"], 800, "the row as it is now, with its fold open")
+        hosted.rows.fold.open = []
+        spin(0.2)
+        XCTAssertEqual(hosted.list.rowHeights["notice:r299"], 500)
     }
 
     // MARK: What a row is given of the environment

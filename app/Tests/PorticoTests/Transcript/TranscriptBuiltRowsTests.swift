@@ -13,31 +13,6 @@ import XCTest
 /// spike's stale hosted height went unseen).
 @MainActor
 final class TranscriptBuiltRowsTests: TranscriptHostedTestCase {
-    /// Each built row whose frame or hosted view is not what a fresh measure says, and how many were checked.
-    private func mismatches(_ hosted: Hosted, _ when: String) throws -> (checked: Int, bad: [String]) {
-        let scroll = hosted.scroll
-        let list = try XCTUnwrap(TranscriptProbe.list(scroll), "the transcript's list")
-        let width = scroll.contentView.bounds.width
-        var bad: [String] = []
-        let rows = list.builtRows
-        // What v0.26.4's nudge was for: rows that should be on screen and are not drawn.
-        scroll.documentView?.layoutSubtreeIfNeeded()
-        for id in list.rowsInViewWithoutAView { bad.append("\(when): \(id) is in view and has no view") }
-        for row in rows {
-            guard let view = list.rowView(row.id, width: width) else {
-                bad.append("\(when): \(row.id) has a view and no row")
-                continue
-            }
-            let fresh = NSHostingController(rootView: view)
-            fresh.sizingOptions = []
-            let measured = fresh.sizeThatFits(in: CGSize(width: width, height: 1_000_000)).height.rounded(.up)
-            if abs(row.item.height - measured) > 1 || abs(row.hosted.height - measured) > 1 || abs(row.hosted.width - row.item.width) > 1 {
-                bad.append("\(when): \(row.id) row \(Int(row.item.height)) hosted \(Int(row.hosted.height)) fresh \(Int(measured))")
-            }
-        }
-        return (rows.count, bad)
-    }
-
     private func everyBuiltRowIsAsTallAsAFreshMeasure(slice: Double) throws {
         let was = TranscriptListController.Testing.idleSliceMs
         TranscriptListController.Testing.idleSliceMs = slice
@@ -49,7 +24,7 @@ final class TranscriptBuiltRowsTests: TranscriptHostedTestCase {
         var bad: [String] = []
         func check(_ when: String) throws {
             let left = TranscriptProbe.passLeft(hosted.scroll) ?? 0
-            let found = try mismatches(hosted, "\(when), \(left) rows to measure")
+            let found = try builtRowMismatches(hosted, "\(when), \(left) rows to measure")
             checked += found.checked
             if left > 0 { unsettled += found.checked }
             bad += found.bad
@@ -101,11 +76,11 @@ final class TranscriptBuiltRowsTests: TranscriptHostedTestCase {
         let hosted = try host(model, width: 737)
         defer { hosted.close() }
         settle(hosted)
-        XCTAssertTrue(try mismatches(hosted, "before").bad.isEmpty)
+        XCTAssertTrue(try builtRowMismatches(hosted, "before").bad.isEmpty)
         TranscriptListController.Testing.staleHostedHeights = true
         addTeardownBlock { @MainActor in TranscriptListController.Testing.staleHostedHeights = false }
         resize(hosted, from: 737, to: 417)
         spin(0.3)
-        XCTAssertFalse(try mismatches(hosted, "stale").bad.isEmpty, "rows re-wrapped at 417 and their hosted views kept the height they had at 737")
+        XCTAssertFalse(try builtRowMismatches(hosted, "stale").bad.isEmpty, "rows re-wrapped at 417 and their hosted views kept the height they had at 737")
     }
 }

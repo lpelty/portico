@@ -399,6 +399,31 @@ class TranscriptHostedTestCase: XCTestCase {
         }, "the reply of turn \(turn)").id
     }
 
+    /// Each built row whose frame or hosted view is not what a fresh measure says, and how many were checked.
+    func builtRowMismatches(_ hosted: Hosted, _ when: String) throws -> (checked: Int, bad: [String]) {
+        let scroll = hosted.scroll
+        let list = try XCTUnwrap(TranscriptProbe.list(scroll), "the transcript's list")
+        let width = scroll.contentView.bounds.width
+        var bad: [String] = []
+        let rows = list.builtRows
+        // What v0.26.4's nudge was for: rows that should be on screen and are not drawn.
+        scroll.documentView?.layoutSubtreeIfNeeded()
+        for id in list.rowsInViewWithoutAView { bad.append("\(when): \(id) is in view and has no view") }
+        for row in rows {
+            guard let view = list.rowView(row.id, width: width) else {
+                bad.append("\(when): \(row.id) has a view and no row")
+                continue
+            }
+            let fresh = NSHostingController(rootView: view)
+            fresh.sizingOptions = []
+            let measured = fresh.sizeThatFits(in: CGSize(width: width, height: 1_000_000)).height.rounded(.up)
+            if abs(row.item.height - measured) > 1 || abs(row.hosted.height - measured) > 1 || abs(row.hosted.width - row.item.width) > 1 {
+                bad.append("\(when): \(row.id) row \(Int(row.item.height)) hosted \(Int(row.hosted.height)) fresh \(Int(measured))")
+            }
+        }
+        return (rows.count, bad)
+    }
+
     /// How many times a series of heights turns round (up then down, or down then up).
     static func reversals(_ heights: [Int]) -> Int {
         var direction = 0, turns = 0
