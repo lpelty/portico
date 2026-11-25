@@ -30,7 +30,7 @@ final class TranscriptUnsettledTests: TranscriptHostedTestCase {
         probe()
         let model = try sample(turns: 248)
         let hosted = try host(model, width: 737)
-        defer { hosted.window.close() }
+        defer { hosted.close() }
         let target = try personMessage(turn: 120, in: model)
         model.jumpToMessage(target, chat: 3)
         spin(0.3)
@@ -49,7 +49,7 @@ final class TranscriptUnsettledTests: TranscriptHostedTestCase {
         let saved = try reply(turn: 100, in: model)
         model.notePlace(ConversationPlace(atBottom: false, topItem: saved, topOffset: -30), chat: 3)
         let hosted = try host(model, width: 737, wait: 0.2)
-        defer { hosted.window.close() }
+        defer { hosted.close() }
         model.selected = 3
         spin(0.4)
         let row = try XCTUnwrap(frame(saved), "the saved row is on screen")
@@ -61,32 +61,45 @@ final class TranscriptUnsettledTests: TranscriptHostedTestCase {
         XCTAssertEqual(range.max, -30, accuracy: 1, "it never moves down")
     }
 
+    /// The conversation opens at a place in its middle, where nothing round it has been
+    /// measured yet (the pass starts at the end). Page Up moves what is on screen down by
+    /// the page and Page Down moves it back, exactly: the page is the one the same keys
+    /// move a settled conversation by.
     func testStraightAfterAColdOpenPageUpAndPageDownMoveWhatIsOnScreenByThePage() throws {
-        let model = try sample(turns: 248)
-        let hosted = try host(model, width: 737)
-        defer { hosted.window.close() }
-        let scroll = hosted.scroll
-        let visible = scroll.contentView.bounds.height
-        // AppKit's page: the view's height less what it keeps in view from the last page.
-        let page = visible - scroll.verticalPageScroll
-        let before = Self.replies(in: scroll)
+        probe()
+        let model = try sample(turns: 248, chats: [5, 3])
+        let saved = try reply(turn: 100, in: model)
+        model.notePlace(ConversationPlace(atBottom: false, topItem: saved, topOffset: -30), chat: 3)
+        let hosted = try host(model, width: 737, wait: 0.2)
+        defer { hosted.close() }
+        model.selected = 3
+        spin(0.3)
+        let unmeasured = TranscriptProbe.passLeft(hosted.scroll)
+        let was = try XCTUnwrap(frame(saved), "the saved row is on screen").minY
+        XCTAssertEqual(was, -30, accuracy: 1)
         try pageUp(hosted)
-        spin(0.6)
-        let up = Self.replies(in: scroll)
-        let pairs = before.compactMap { old in up.first { $0.text == old.text }.map { (old, $0) } }
-        let (was, now) = try XCTUnwrap(pairs.first, "a reply on screen before and after Page Up (before \(before), after \(up))")
-        print("PORT37 unsettled page page=\(page) before=\(was) afterUp=\(now)")
-        XCTAssertEqual(Double(now.dy - was.dy), Double(page), accuracy: 1, "Page Up moved what was on screen down by the page")
+        spin(0.4)
+        let up = try XCTUnwrap(frame(saved), "the same row after Page Up").minY
         try pageDown(hosted)
-        spin(0.6)
-        let down = try XCTUnwrap(Self.replies(in: hosted.scroll).first { $0.text == was.text }, "the same reply after Page Down")
-        XCTAssertEqual(Double(down.dy), Double(was.dy), accuracy: 1, "Page Down moved it back by the page")
+        spin(0.4)
+        let down = try XCTUnwrap(frame(saved), "the same row after Page Down").minY
+        // The same keys once every row is measured: the page.
+        settle(hosted)
+        let settledWas = try XCTUnwrap(frame(saved), "the saved row, settled").minY
+        try pageUp(hosted)
+        spin(0.4)
+        let page = try XCTUnwrap(frame(saved), "the same row after a settled Page Up").minY - settledWas
+        print("PORT37 unsettled page unmeasured=\(String(describing: unmeasured)) before=\(was) afterUp=\(up) afterDown=\(down) settledPage=\(page)")
+        if let unmeasured { XCTAssertGreaterThan(unmeasured, 300, "most rows were still unmeasured when the keys were pressed") }
+        XCTAssertGreaterThan(page, 300, "a page is most of the view")
+        XCTAssertEqual(Double(up - was), Double(page), accuracy: 1, "Page Up moved what was on screen down by the page")
+        XCTAssertEqual(Double(down), Double(was), accuracy: 1, "Page Down moved it back by the page")
     }
 
     func testStraightAfterAColdOpenAScrollBarDragKeepsTheRowItLandedOn() throws {
         let model = try sample(turns: 248)
         let hosted = try host(model, width: 737)
-        defer { hosted.window.close() }
+        defer { hosted.close() }
         let clip = hosted.scroll.contentView
         // The knob is dragged to three tenths of the way down, in a few moves.
         let center = NotificationCenter.default
@@ -127,7 +140,7 @@ final class TranscriptUnsettledTests: TranscriptHostedTestCase {
     private func freshHeight(of id: String, jumpingTo turn: Int, model: AppModel, width: CGFloat, scale: CGFloat = 1) throws -> CGFloat {
         ConversationProbe.rows = [:]
         let other = try host(model, width: width)
-        defer { other.window.close(); ConversationProbe.rows = [:] }
+        defer { other.close(); ConversationProbe.rows = [:] }
         other.scale.value = scale
         spin(0.3)
         model.jumpToMessage(try personMessage(turn: turn, in: model), chat: 3)
@@ -135,37 +148,38 @@ final class TranscriptUnsettledTests: TranscriptHostedTestCase {
         return try XCTUnwrap(frame(id), "the row in the fresh conversation").height
     }
 
-    /// A tool row far above the view fails: a line of why is drawn under it, and no text
-    /// of the conversation changed length. Its height is measured again: a jump to the
-    /// message above it lands exactly, and the row is as tall as a fresh conversation draws it.
+    /// A background workflow started early in the conversation finishes while its row is
+    /// far above the view: the row's one line becomes its record, and no text of the
+    /// conversation changed length. Its height is measured again: a jump to the message
+    /// above it lands exactly, and the row is as tall as a fresh conversation draws it.
     func testAnOffScreenRowChangingWithNoTextChangeIsMeasuredAgainAndAJumpLandsThere() throws {
         probe()
-        let model = try sample(turns: 248, openTool: 60)
+        let model = try sample(turns: 248, openWorkflow: 60)
         let hosted = try host(model, width: 737)
-        defer { hosted.window.close() }
+        defer { hosted.close() }
         settle(hosted)
-        let toolItem = try XCTUnwrap((model.transcripts[3] ?? []).first { $0.id.contains(TranscriptSample.openToolID(turn: 60)) }, "the open tool row").id
+        let row = try XCTUnwrap((model.transcripts[3] ?? []).first {
+            if case .agents(let group) = $0 { group.turn == 60 } else { false }
+        }, "the workflow's row").id
         let question = try personMessage(turn: 60, in: model)
         model.jumpToMessage(question, chat: 3)
         spin(0.5)
-        let running = try XCTUnwrap(frame(toolItem), "the tool row is on screen after the jump").height
+        let running = try XCTUnwrap(frame(row), "the workflow's row is on screen after the jump").height
         // Back to the end; the row is far above the view again.
         personScroll(hosted, to: Self.doc(hosted))
         settle(hosted)
-        XCTAssertNil(frame(toolItem), "the tool row is off screen")
-        model.apply(.toolFinished(ToolFinished(
-            chat: 3, turn: 60, toolUseId: TranscriptSample.openToolID(turn: 60), ok: false,
-            summary: "The file could not be read: no such file in the folder.", seq: 300_000)))
+        XCTAssertNil(frame(row), "the workflow's row is off screen")
+        for event in TranscriptSample.finishWorkflow(chat: 3, turn: 60, seq: 300_000) { model.apply(event) }
         spin(0.3)
         model.jumpToMessage(question, chat: 3)
         spin(0.5)
         let landed = try XCTUnwrap(frame(question), "the message's row is on screen").minY
-        let failed = try XCTUnwrap(frame(toolItem), "the tool row is on screen after the second jump").height
+        let finished = try XCTUnwrap(frame(row), "the workflow's row is on screen after the second jump").height
         let stays = watch(question, in: hosted)
-        let fresh = try freshHeight(of: toolItem, jumpingTo: 60, model: model, width: 737)
-        print("PORT37 offscreen-change running=\(running) failed=\(failed) fresh=\(fresh) landed=\(landed) stays=\(stays)")
-        XCTAssertGreaterThan(fresh, running + 5, "the failed row is taller than the running one (the change was drawn)")
-        XCTAssertEqual(failed, fresh, accuracy: 1, "the changed row is as tall as a fresh conversation draws it")
+        let fresh = try freshHeight(of: row, jumpingTo: 60, model: model, width: 737)
+        print("PORT37 offscreen-change running=\(running) finished=\(finished) fresh=\(fresh) landed=\(landed) stays=\(stays)")
+        XCTAssertGreaterThan(fresh, running + 5, "the record is taller than the running line (the change was drawn)")
+        XCTAssertEqual(finished, fresh, accuracy: 1, "the changed row is as tall as a fresh conversation draws it")
         XCTAssertEqual(landed, ConversationView.topInset, accuracy: 1, "the jump lands on the message")
         XCTAssertEqual(stays.min, ConversationView.topInset, accuracy: 1)
         XCTAssertEqual(stays.max, ConversationView.topInset, accuracy: 1)
@@ -178,7 +192,7 @@ final class TranscriptUnsettledTests: TranscriptHostedTestCase {
         probe()
         let model = try sample(turns: 93)
         let hosted = try host(model, width: 737)
-        defer { hosted.window.close() }
+        defer { hosted.close() }
         settle(hosted)
         let question = try personMessage(turn: 42, in: model)
         let answer = try reply(turn: 42, in: model)
@@ -212,7 +226,7 @@ final class TranscriptUnsettledTests: TranscriptHostedTestCase {
         func alone(_ chat: Int) throws -> Int {
             model.selected = chat
             let hosted = try host(model, width: 737)
-            defer { hosted.window.close() }
+            defer { hosted.close() }
             settle(hosted)
             return Int(Self.doc(hosted))
         }
@@ -221,7 +235,7 @@ final class TranscriptUnsettledTests: TranscriptHostedTestCase {
         XCTAssertNotEqual(three, five, "the two conversations differ")
         model.selected = 3
         let hosted = try host(model, width: 737, wait: 0.25)
-        defer { hosted.window.close() }
+        defer { hosted.close() }
         model.selected = 5
         spin(0.25)
         // While chat 5 is shown: every measure made is its own.
@@ -244,71 +258,36 @@ final class TranscriptUnsettledTests: TranscriptHostedTestCase {
         XCTAssertEqual(Double(fiveAfter), Double(five), accuracy: 1, "chat 5 settles at its own height")
     }
 
-    // MARK: The anchored row shrinking, and going
+    // MARK: The anchored row shrinking
 
-    private func history(_ model: AppModel, turns: Int, change: (Int, String) -> String?) {
-        var events: [ServerMessage] = []
-        var seq = 0
-        for turn in 1...turns {
-            seq += 1
-            events.append(.userText(UserText(chat: 3, turn: turn, text: "Question \(turn) from Jordan", seq: seq)))
-            let text = "Answer \(turn). " + (0..<(turn % 4 == 0 ? 8 : 1)).map { TranscriptSample.paragraph(turn + $0, sentences: 6) }.joined(separator: "\n\n")
-            if let text = change(turn, text) {
-                seq += 1
-                events.append(.textDelta(TextDelta(chat: 3, turn: turn, text: text, seq: seq)))
-            }
-        }
-        model.apply(.chatHistory(ChatHistory(chat: 3, events: events, truncated: false)))
-        model.apply(.chatLive(ChatLive(chat: 3)))
-    }
-
-    /// The view's top is 300 pt inside a long reply (reply 20) of a transcript read from the
-    /// gateway, and no other row starts in the upper half of the view: the view is held by
-    /// the point in that reply.
-    private func deepInsideReply20(_ model: AppModel) throws -> Hosted {
-        history(model, turns: 40) { _, text in text }
-        let hosted = try host(model, width: 737)
-        settle(hosted)
-        let long = try reply(turn: 20, in: model)
-        model.jumpToMessage(try personMessage(turn: 20, in: model), chat: 3)
-        spin(0.5)
-        let top = try XCTUnwrap(frame(long), "reply 20 is on screen").minY
-        XCTAssertGreaterThan(try XCTUnwrap(frame(long)).height, 700, "reply 20 is long")
-        personScroll(hosted, to: hosted.scroll.contentView.bounds.origin.y + top + 300)
-        spin(0.3)
-        let inside = try XCTUnwrap(frame(long), "reply 20 is still on screen")
-        XCTAssertEqual(inside.minY, -300, accuracy: 1, "the view's top is 300 pt inside reply 20")
-        XCTAssertGreaterThan(inside.maxY, hosted.scroll.contentView.bounds.height / 2, "and reply 20 fills the upper half of the view")
-        return hosted
-    }
-
-    /// The row the view is anchored in shrinks so the point in it no longer exists (the
-    /// transcript is read again with that reply one line long): the view's top goes to
-    /// the row's new end, so the next row starts at the top.
+    /// The view's top is 300 pt inside an open run of thirty tool rows (about a thousand
+    /// points) and no other row starts in the upper half of the view: the view is held by
+    /// the point in that row. The run folds to its one line, so the point no longer
+    /// exists: the view's top goes to the row's new end, and the next row starts there.
+    /// (A removed anchored row is `TranscriptListTests`': the conversation's rows are
+    /// only ever removed at its end.)
     func testTheAnchoredRowShrinkingPutsTheViewAtItsNewEnd() throws {
         probe()
-        let model = try sample(turns: 2)
-        let hosted = try deepInsideReply20(model)
-        defer { hosted.window.close() }
-        history(model, turns: 40) { turn, text in turn == 20 ? "Answer 20. Short now." : text }
+        let model = try sample(turns: 93, longRun: 40)
+        ToolRunFolds.shared.toggle(TranscriptSample.longRunKey(turn: 40))
+        let hosted = try host(model, width: 737)
+        defer { hosted.close() }
+        settle(hosted)
+        let run = TranscriptSample.longRunID(turn: 40)
+        let after = try reply(turn: 40, in: model)
+        model.jumpToMessage(try personMessage(turn: 40, in: model), chat: 3)
         spin(0.5)
-        let next = try XCTUnwrap(frame(try personMessage(turn: 21, in: model)), "the row after reply 20 is on screen").minY
-        let short = frame(try reply(turn: 20, in: model))
-        print("PORT37 anchor-shrinks nextTop=\(next) reply20=\(String(describing: short))")
-        XCTAssertEqual(next, 0, accuracy: 1, "the view's top is at the shrunken row's end: the next row starts there")
-    }
-
-    /// The row the view is anchored in is removed (the transcript is read again without
-    /// it): the next row below it is at the view's top.
-    func testTheAnchoredRowRemovedPutsTheNextRowAtTheTop() throws {
-        probe()
-        let model = try sample(turns: 2)
-        let hosted = try deepInsideReply20(model)
-        defer { hosted.window.close() }
-        history(model, turns: 40) { turn, text in turn == 20 ? nil : text }
+        let top = try XCTUnwrap(frame(run), "the open run is on screen").minY
+        personScroll(hosted, to: hosted.scroll.contentView.bounds.origin.y + top + 300)
+        spin(0.3)
+        let inside = try XCTUnwrap(frame(run), "the run is still on screen")
+        XCTAssertEqual(inside.minY, -300, accuracy: 1, "the view's top is 300 pt inside the run")
+        XCTAssertGreaterThan(inside.maxY, hosted.scroll.contentView.bounds.height / 2, "and the run fills the upper half of the view")
+        ToolRunFolds.shared.toggle(TranscriptSample.longRunKey(turn: 40))
         spin(0.5)
-        let next = try XCTUnwrap(frame(try personMessage(turn: 21, in: model)), "the row after the removed one is on screen").minY
-        print("PORT37 anchor-removed nextTop=\(next)")
-        XCTAssertEqual(next, 0, accuracy: 1, "the next row below the removed one is at the view's top")
+        let next = try XCTUnwrap(frame(after), "the row after the run is on screen").minY
+        let folded = frame(run)
+        print("PORT37 anchor-shrinks open=\(inside.height) folded=\(String(describing: folded)) nextTop=\(next)")
+        XCTAssertEqual(next, 0, accuracy: 1, "the view's top is at the folded row's end: the next row starts there")
     }
 }

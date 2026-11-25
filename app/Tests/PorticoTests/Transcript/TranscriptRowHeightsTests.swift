@@ -20,7 +20,7 @@ final class TranscriptRowHeightsTests: TranscriptHostedTestCase {
         probe()
         let model = try sample(turns: 31)
         let hosted = try host(model, width: 737)
-        defer { hosted.window.close() }
+        defer { hosted.close() }
         model.apply(.textDelta(TextDelta(chat: 3, turn: 32, text: "Answer 32. It begins.", seq: 100_000)))
         settle(hosted)
         let last = try reply(turn: 32, in: model)
@@ -73,7 +73,7 @@ final class TranscriptRowHeightsTests: TranscriptHostedTestCase {
     func testAWidthStepSettlesWithinTheDeadlineThenHoldsAndComingBackGivesTheSameHeight() throws {
         let model = try sample(turns: 248)
         let hosted = try host(model, width: 737)
-        defer { hosted.window.close() }
+        defer { hosted.close() }
         for _ in 0..<2 { try phaselessWheel(hosted, pixels: 150); spin(0.05) }
         var settled: [Int] = []
         var report: [String] = []

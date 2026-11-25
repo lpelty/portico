@@ -31,6 +31,12 @@ class TranscriptHostedTestCase: XCTestCase {
             self.scale = scale
         }
 
+        /// The window closes and its views go with it, as a closed window's do in the app.
+        @MainActor func close() {
+            window.contentView = nil
+            window.close()
+        }
+
         /// The shown conversation's scroll view (another one after a switch of chats).
         @MainActor var scroll: NSScrollView {
             if let found, found.window != nil { return found }
@@ -53,12 +59,16 @@ class TranscriptHostedTestCase: XCTestCase {
 
     static let height: CGFloat = 800
 
-    func sample(turns: Int, chats: [Int] = [3], openTool: Int? = nil) throws -> AppModel {
+    func sample(turns: Int, chats: [Int] = [3], openWorkflow: Int? = nil, longRun: Int? = nil) throws -> AppModel {
         let suite = "portico-transcript-\(UUID().uuidString)"
         defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         addTeardownBlock { [defaults] in defaults?.removePersistentDomain(forName: suite) }
         let model = AppModel(settings: Settings(defaults: defaults))
-        TranscriptSample.fill(model, chats: chats, turns: turns, openTool: openTool)
+        TranscriptSample.fill(model, chats: chats, turns: turns, openWorkflow: openWorkflow, longRun: longRun)
+        // The open tool runs are kept app-wide: each test starts and ends with none.
+        let folds = ToolRunFolds.shared
+        for key in folds.open { folds.toggle(key) }
+        addTeardownBlock { @MainActor in for key in folds.open { folds.toggle(key) } }
         return model
     }
 
@@ -195,7 +205,7 @@ class TranscriptHostedTestCase: XCTestCase {
         var steps = 0
         var stepMs: [Double] = []
         var heights: [Int] = []
-        /// Steps on which the reply at the top was another one, or more than 4 pt from where it was.
+        /// Steps on which the row at the top was off screen, or more than 4 pt from where it was.
         var topLost = 0
         var worstTopDrift: CGFloat = 0
         /// Steps on which the end was more than 4 pt out of view.
@@ -215,10 +225,11 @@ class TranscriptHostedTestCase: XCTestCase {
     }
 
     /// A person dragging the viewer divider: every 16 ms the transcript's width moves 1 to
-    /// 8 pt, `from` down to `to` and back, `trips` times. `top`: the reply that must stay
-    /// at the top (scrolled up); nil: the end must stay in view. `each` runs after every step.
+    /// 8 pt, `from` down to `to` and back, `trips` times. `top`: the row that must stay
+    /// at the top (scrolled up; `rowAtTheTop`); nil: the end must stay in view. `each`
+    /// runs after every step.
     func drag(
-        _ hosted: Hosted, from: CGFloat, to: CGFloat, trips: Int, top: (text: String, dy: CGFloat)?,
+        _ hosted: Hosted, from: CGFloat, to: CGFloat, trips: Int, top: (id: String, y: CGFloat)?,
         each: (Int) -> Void = { _ in }
     ) -> Drag {
         var result = Drag()
@@ -245,8 +256,7 @@ class TranscriptHostedTestCase: XCTestCase {
                 result.steps += 1
                 result.heights.append(Int(Self.doc(hosted)))
                 if let top {
-                    let now = Self.replies(in: hosted.scroll).first { $0.text == top.text }
-                    let drift = now.map { abs($0.dy - top.dy) } ?? .infinity
+                    let drift = frame(top.id).map { abs($0.minY - top.y) } ?? .infinity
                     if drift > 4 { result.topLost += 1 }
                     if drift.isFinite { result.worstTopDrift = max(result.worstTopDrift, drift) }
                 } else if Self.toEnd(hosted) > 4 {
@@ -361,6 +371,19 @@ class TranscriptHostedTestCase: XCTestCase {
 
     /// A row's frame in the view (its top against the view's top), while it is on screen.
     func frame(_ id: String, chat: Int = 3) -> CGRect? { ConversationProbe.rows[chat]?.frames[id] }
+
+    /// The row at the top of the view and where its top is against the view's top: the
+    /// first row that starts in the upper half of the view; with none (one long row fills
+    /// it), the row the view's top is in. Needs `probe()`.
+    func rowAtTheTop(_ hosted: Hosted, chat: Int = 3) -> (id: String, y: CGFloat)? {
+        let frames = ConversationProbe.rows[chat]?.frames ?? [:]
+        let half = hosted.scroll.contentView.bounds.height / 2
+        if let starts = frames.filter({ $0.value.minY >= 0 && $0.value.minY < half }).min(by: { $0.value.minY < $1.value.minY }) {
+            return (starts.key, starts.value.minY)
+        }
+        return frames.filter { $0.value.minY < 0 && $0.value.maxY > 0 }.min { $0.value.minY < $1.value.minY }
+            .map { ($0.key, $0.value.minY) }
+    }
 
     /// The id of the person's message of `turn`.
     func personMessage(turn: Int, in model: AppModel, chat: Int = 3) throws -> String {

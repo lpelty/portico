@@ -41,12 +41,37 @@ enum TranscriptSample {
         }
     }
 
-    /// The tool row that `openTool` leaves running in the turn it names.
-    static func openToolID(turn: Int) -> String { "open-tool-\(turn)" }
+    /// The entry id of `longRun`'s run of tool rows, and the key its open state is kept under.
+    static func longRunID(turn: Int) -> String { "tool-run:tool-\(turn)-0" }
+    static func longRunKey(chat: Int = 3, turn: Int) -> String { ToolRunFolds.key(chat: chat, id: longRunID(turn: turn)) }
 
-    /// The gateway's events for `turns` turns of one chat. `openTool`: that turn holds one
-    /// tool row left running (a row whose state can change later with no text changing).
-    static func events(chat: Int, turns: Int, seed: Int = 0, openTool: Int? = nil) -> [ServerMessage] {
+    /// The workflow `openWorkflow` leaves running in the background in the turn it names.
+    static func workflowID(turn: Int) -> String { "workflow-\(turn)" }
+    static func workflowAgents(turn: Int) -> [String] { (0..<3).map { "wf-agent-\(turn)-\($0)" } }
+
+    /// The gateway's events that finish `openWorkflow`'s workflow: its row in the
+    /// transcript, one line while it runs, becomes its record (a block for each phase).
+    /// No text of the conversation changes.
+    static func finishWorkflow(chat: Int, turn: Int, seq: Int) -> [ServerMessage] {
+        var seq = seq
+        func next() -> Int { seq += 1; return seq }
+        var events: [ServerMessage] = workflowAgents(turn: turn).map {
+            .agentFinished(AgentFinished(chat: chat, id: $0, outcome: .done, summary: "Done.", seq: next()))
+        }
+        for index in 0..<3 {
+            events.append(.workflowPhase(WorkflowPhase(chat: chat, id: workflowID(turn: turn), index: index, state: .done, seq: next())))
+        }
+        events.append(.workflowFinished(WorkflowFinished(
+            chat: chat, id: workflowID(turn: turn), outcome: .done, summary: "Reviewed.", seq: next())))
+        return events
+    }
+
+    /// The gateway's events for `turns` turns of one chat. `openWorkflow`: that turn starts
+    /// a background workflow that is still running when the history ends (a row whose
+    /// state can change later with no text changing).
+    /// `longRun`: that turn runs thirty tools in a row, which fold into one run (`longRunID`):
+    /// one line folded, about a thousand points open.
+    static func events(chat: Int, turns: Int, seed: Int = 0, openWorkflow: Int? = nil, longRun: Int? = nil) -> [ServerMessage] {
         var events: [ServerMessage] = []
         var seq = 0
         func next() -> Int { seq += 1; return seq }
@@ -56,15 +81,22 @@ enum TranscriptSample {
                 ? "Question \(turn) from Jordan: " + paragraph(pick, sentences: 2)
                 : "Question \(turn) from Jordan"
             events.append(.userText(UserText(chat: chat, turn: turn, text: question, seq: next())))
-            let tools = [0, 1, 3, 0, 2, 5, 1][pick % 7]
+            let tools = turn == longRun ? 30 : [0, 1, 3, 0, 2, 5, 1][pick % 7]
             if tools > 0, pick % 2 == 0 {
                 events.append(.textDelta(TextDelta(chat: chat, turn: turn, text: "Let me look at that. " + paragraph(pick, sentences: 1), seq: next())))
             }
-            if turn == openTool {
-                events.append(.toolStarted(ToolStarted(
-                    chat: chat, turn: turn, toolUseId: openToolID(turn: turn), tool: "Read", summary: "/tmp/demo/open-\(turn).md",
-                    input: [:], seq: next())))
-                events.append(.textDelta(TextDelta(chat: chat, turn: turn, text: "Reading it now.", seq: next())))
+            if turn == openWorkflow {
+                let workflow = workflowID(turn: turn)
+                events.append(.workflowStarted(WorkflowStarted(
+                    chat: chat, turn: turn, id: workflow, name: "Acme review", phases: ["Review", "Verify", "Report"], seq: next())))
+                events.append(.workflowPhase(WorkflowPhase(chat: chat, id: workflow, index: 0, state: .running, seq: next())))
+                for (index, id) in workflowAgents(turn: turn).enumerated() {
+                    events.append(.toolStarted(ToolStarted(
+                        chat: chat, turn: turn, toolUseId: "t-\(id)", tool: "Task", summary: "Agent \(id)", input: [:], seq: next())))
+                    events.append(.agentStarted(AgentStarted(
+                        chat: chat, turn: turn, id: id, toolUseId: "t-\(id)", description: "Checking the Acme notes, part \(index + 1)",
+                        kind: "subagent", workflowId: workflow, phase: .index(index), background: true, seq: next())))
+                }
             }
             for tool in 0..<tools {
                 let id = "tool-\(turn)-\(tool)"
@@ -83,7 +115,7 @@ enum TranscriptSample {
 
     /// A connected model with no gateway behind it, holding the sample in each of `chats`
     /// (each chat's rows differ: its number seeds them). The first chat is selected.
-    static func fill(_ model: AppModel, chats: [Int] = [3], turns: Int, openTool: Int? = nil) {
+    static func fill(_ model: AppModel, chats: [Int] = [3], turns: Int, openWorkflow: Int? = nil, longRun: Int? = nil) {
         model.outbound = { _ in }
         model.relistDelay = .zero
         model.setConnection(.connected)
@@ -97,7 +129,7 @@ enum TranscriptSample {
         for chat in chats {
             let seed = chat == chats[0] ? 0 : chat
             model.apply(.chatHistory(ChatHistory(
-                chat: chat, events: events(chat: chat, turns: turns, seed: seed, openTool: openTool), truncated: false)))
+                chat: chat, events: events(chat: chat, turns: turns, seed: seed, openWorkflow: openWorkflow, longRun: longRun), truncated: false)))
             model.apply(.chatLive(ChatLive(chat: chat)))
         }
     }
