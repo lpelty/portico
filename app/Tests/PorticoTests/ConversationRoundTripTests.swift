@@ -89,10 +89,6 @@ final class ConversationRoundTripTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = host
         spin()
-        // v0.29: the rows not yet seen are measured over the first moments; these tests
-        // read the document's height and the view's offset in it, so they start once that
-        // is done (`TranscriptUnsettledTests` are the ones about the time before).
-        TranscriptProbe.waitUntilMeasured(under: host)
         let scroll = try XCTUnwrap(Self.transcriptScroll(in: host), "the transcript's scroll view")
         return Hosted(window: window, host: host, scroll: scroll)
     }
@@ -155,7 +151,6 @@ final class ConversationRoundTripTests: XCTestCase {
             spin(0.03)
         }
         spin()
-        TranscriptProbe.waitUntilMeasured(under: hosted.host)
     }
 
     func testASpaceAndBackLeavesAScrolledUpConversationWhereThePersonLeftIt() throws {
@@ -433,7 +428,13 @@ final class ConversationRoundTripTests: XCTestCase {
             spin(0.3)
         }
         spin(0.6)
-        XCTAssertLessThan(clip.bounds.origin.y, before - 100, "paged up")
+        // v0.29: how far the view is from the end, read at one moment. (It was the offset
+        // now against the offset before the keys; the document's height above the view
+        // changes between the two while rows not yet seen are measured, so the two
+        // offsets are not of the same document.)
+        _ = before
+        let fromTheEnd = (hosted.scroll.documentView?.frame.height ?? 0) - clip.bounds.maxY
+        XCTAssertGreaterThan(fromTheEnd, 100, "paged up")
         XCTAssertFalse(atBottom(), "still scrolled up")
     }
 

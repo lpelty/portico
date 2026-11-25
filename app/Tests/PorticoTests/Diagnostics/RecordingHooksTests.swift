@@ -98,7 +98,6 @@ final class RecordingHooksTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = host
         spin(1.0)
-        TranscriptProbe.waitUntilMeasured(under: host)
         return Hosted(window: window, host: host)
     }
 

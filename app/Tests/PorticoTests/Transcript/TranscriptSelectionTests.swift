@@ -6,9 +6,10 @@ import XCTest
 
 /// PORT-37: selecting text in a reply works on the list as it does on v0.28.2 (the same
 /// test passes there). The window here is not key (the test process is not the active
-/// app), so ⌘C itself, and pressing a reply's Copy or Read aloud, are not run: what is
-/// run is the drag that selects, which view the click reaches, and that the selection is
-/// what a copy would take.
+/// app), so the key Command-C is not pressed: what is run is the drag that selects, which
+/// view the click reaches, and the copy command on that view, which is what Command-C
+/// sends to the text view with the focus. (A reply's Copy and Read aloud buttons are
+/// `TranscriptRowStateTests`'.)
 @MainActor
 final class TranscriptSelectionTests: TranscriptHostedTestCase {
     /// The replies wholly in view, top first.
@@ -83,6 +84,23 @@ final class TranscriptSelectionTests: TranscriptHostedTestCase {
         XCTAssertTrue(a.string.contains(text), "text of the reply: \(text.debugDescription)")
         XCTAssertTrue(a.isSelectable)
         XCTAssertFalse(a.isEditable)
+
+        // The copy command, which Command-C sends to the text view with the focus, puts
+        // the selection on the pasteboard. (The person's pasteboard is put back.)
+        let board = NSPasteboard.general
+        let kept: [[(NSPasteboard.PasteboardType, Data)]] = (board.pasteboardItems ?? []).map { item in
+            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+        }
+        a.copy(nil)
+        let copied = board.string(forType: .string)
+        board.clearContents()
+        let items = kept.map { pairs -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            for (type, data) in pairs { item.setData(data, forType: type) }
+            return item
+        }
+        if !items.isEmpty { board.writeObjects(items) }
+        XCTAssertEqual(copied, text, "the copy command on the reply takes its selection")
 
         // From one reply into the next: the selection stays in the first, as on v0.28.2.
         dragMouse(in: hosted.window, from: Self.point(a, x: 6, y: 10), to: Self.point(b, x: 120, y: 10))

@@ -106,7 +106,6 @@ enum ReplayRunner {
         window.isReleasedWhenClosed = false
         window.contentView = host
         spin(1.0)
-        TranscriptProbe.waitUntilMeasured(under: host)
         guard let scroll = transcriptScroll(in: host) else {
             window.close()
             throw Failure.noScrollView
@@ -172,37 +171,8 @@ enum ReplayRunner {
         // person-input mark); the window is never shown or key, so it routes the event no
         // further, and only `scrollWheel(with:)` scrolls.
         NSApp.sendEvent(event)
-        guard let phase else {
-            hosted.scroll.scrollWheel(with: event)
-            return true
-        }
-        // v0.29: a gesture's wheel is not handed to the scroll view. The transcript is on
-        // AppKit's own scroll view now, which follows a gesture it is handed by waiting
-        // for the gesture's next event from the system, and a synthesized one never comes.
-        // What the app reads of a gesture is the scroll view's live-scroll notices and the
-        // view moving, so those are what the gesture is fed as.
-        gesture(hosted.scroll, phase: phase, pixels: pixels)
+        hosted.scroll.scrollWheel(with: event)
         return true
-    }
-
-    /// One wheel of a trackpad gesture, as the app sees it: the live scroll begins, the
-    /// view moves inside it (positive pixels toward the top), the live scroll ends.
-    static func gesture(_ scroll: NSScrollView, phase: NSEvent.Phase, pixels: Double) {
-        let center = NotificationCenter.default
-        if phase.contains(.began) || phase.contains(.mayBegin) {
-            center.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
-        }
-        if pixels != 0 {
-            let clip = scroll.contentView
-            let end = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
-            let y = min(max(0, clip.bounds.origin.y - CGFloat(pixels)), end)
-            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
-            scroll.reflectScrolledClipView(clip)
-            center.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
-        }
-        if phase.contains(.ended) || phase.contains(.cancelled) {
-            center.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
-        }
     }
 
     /// A recorded wheel, sent as `pixels(deltaY:precise:lineHeight:)` says (Ruling 15).
@@ -264,11 +234,6 @@ enum ReplayRunner {
     /// Spins 50 ms, then samples the document's height every 10 ms for 200 ms.
     private static func settle(_ hosted: Hosted) -> [Double] {
         spin(0.05)
-        // v0.29: after an open or at a new width the transcript measures the rows not yet
-        // seen, and until it has, the document's height and the offset in it change though
-        // nothing on screen moves. The invariants compare those two numbers between
-        // steps, so every reading is taken once the measuring has finished.
-        TranscriptProbe.waitUntilMeasured(under: hosted.host)
         var heights: [Double] = []
         for _ in 0..<20 {
             spin(0.01)
@@ -374,12 +339,6 @@ enum ReplayRunner {
 
     /// Replays every segment of the recording in order (I4), or segment `only`.
     static func run(recording: URL, images: URL, segment only: Int? = nil) throws -> Evaluation {
-        // v0.29: every reading waits for the transcript to finish measuring (`settle`), and
-        // nobody is scrolling this conversation by hand, so the measuring takes most of
-        // each turn of the run loop here instead of the app's 4 ms in 16.
-        let slice = TranscriptListController.passSliceMs
-        TranscriptListController.passSliceMs = 50
-        defer { TranscriptListController.passSliceMs = slice }
         let read = try Recorder.read(recording)
         let all = read.events
         let segments = Self.segments(all)

@@ -72,7 +72,7 @@ enum Invariants {
             if let previous, case .wheel(let deltaY, let precise, _, _) = r.input, !pushesIntoItsEnd(previous, deltaY: deltaY) {
                 // Ruling 19: an unsettled reading (mid-gesture) may sit in AppKit's rubber band past an
                 // end; clamped to the document, its direction and amount are still checked.
-                let moved = clamped(r) - clamped(previous)
+                let moved = movement(from: previous, to: r)
                 if precise {
                     // I1: the movement the document allows (a wheel past an end stops at it).
                     let expected = min(max(clamped(previous) - deltaY, 0), maxOffset(previous)) - clamped(previous)
@@ -110,6 +110,25 @@ enum Invariants {
             if run >= alternationLength, run > (best?.2 ?? 0) { best = (h[start], h[start + 1], run) }
         }
         return best
+    }
+
+    /// How far the view moved between two readings: the change of its offset. v0.29: when
+    /// the document's height changed between the two, the change of its offset against a
+    /// row that is on screen in both. Since v0.29 the transcript measures the rows it has
+    /// not shown for a while after an open or at a new width; rows above the view then
+    /// take their measured heights, the document grows or shrinks there, and the offset
+    /// changes with it though nothing on screen moves. A row on screen moves in the
+    /// document by the same amount, so the offset against that row is what the input
+    /// moved on screen. (A document whose height changed and whose rows did jump on
+    /// screen, as v0.28.2's did, is still reported: the row moved against the view.)
+    private static func movement(from p: Reading, to r: Reading) -> Double {
+        let raw = clamped(r) - clamped(p)
+        guard abs(r.documentHeight - p.documentHeight) >= 1 else { return raw }
+        for row in r.rowsInView where r.rowsInView.filter({ $0.id == row.id }).count == 1 {
+            let before = p.rowsInView.filter { $0.id == row.id }
+            if before.count == 1 { return raw - (row.minY - before[0].minY) }
+        }
+        return raw
     }
 
     private static func maxOffset(_ p: Reading) -> Double { max(p.documentHeight - Double(p.clip.height), 0) }

@@ -7,7 +7,10 @@ import XCTest
 /// PORT-37: the scroll's phase, which the diagnostics record and the trace names, comes
 /// from the scroll view's own live-scroll notices and the wheels over the transcript:
 /// `interacting` while the person scrolls, `decelerating` while a gesture's momentum
-/// runs, `idle` otherwise. (On v0.28.2 it was SwiftUI's `onScrollPhaseChange`.)
+/// runs, `idle` otherwise. That the names are v0.28.2's for the same synthesized wheels
+/// is `TranscriptPhaseParityTests`'; these are what synthesized wheels cannot show: a
+/// gesture's momentum inside its live scroll (the live-scroll notices are posted by the
+/// test, standing for AppKit's), and the measuring pass waiting for the person.
 @MainActor
 final class TranscriptPhaseTests: TranscriptHostedTestCase {
     private func phases() -> [String] { ConversationProbe.phaseNames[3] ?? [] }
@@ -18,7 +21,8 @@ final class TranscriptPhaseTests: TranscriptHostedTestCase {
         addTeardownBlock { @MainActor in ConversationProbe.phaseNames = [:] }
         let hosted = try host(try sample(turns: 31), width: 737)
         settle(hosted)
-        XCTAssertEqual(phases(), [], "nothing scrolled yet")
+        XCTAssertEqual(phases(), ["idle"], "the open's idle, and nothing scrolled yet")
+        ConversationProbe.phaseNames = [:]
         return hosted
     }
 
@@ -50,19 +54,20 @@ final class TranscriptPhaseTests: TranscriptHostedTestCase {
         XCTAssertEqual(TranscriptProbe.list(hosted.scroll)?.personScrolling, false)
     }
 
-    func testAPlainWheelIsInteractingForTheTurnItScrollsIn() throws {
+    func testAPlainWheelIsThePersonsWhileItScrolls() throws {
         let hosted = try hostWithPhases()
         defer { hosted.close() }
         let before = hosted.scroll.contentView.bounds.minY
         try phaselessWheel(hosted, pixels: 40)
-        XCTAssertEqual(phases(), ["interacting"], "the person's while it scrolls")
-        spin(0.05)
-        XCTAssertEqual(phases(), ["interacting", "idle"])
-        XCTAssertEqual(hosted.scroll.contentView.bounds.minY, before - 40, accuracy: 1, "and it scrolled")
-        // Three wheels in one turn of the run loop are one stretch of scrolling.
+        XCTAssertEqual(phases(), ["interacting"], "the person's from the moment the wheel turns")
+        spin(0.3)
+        XCTAssertEqual(phases(), ["interacting", "idle"], "and idle once it has scrolled")
+        XCTAssertEqual(hosted.scroll.contentView.bounds.minY, before - 40, accuracy: 1, "it scrolled")
+        // Three wheels one after another are one stretch of scrolling.
         for _ in 0..<3 { try phaselessWheel(hosted, pixels: 40) }
-        spin(0.05)
+        spin(0.3)
         XCTAssertEqual(phases(), ["interacting", "idle", "interacting", "idle"])
+        XCTAssertEqual(hosted.scroll.contentView.bounds.minY, before - 160, accuracy: 1)
     }
 
     /// The measuring pass waits while the person scrolls, and goes on when they stop.

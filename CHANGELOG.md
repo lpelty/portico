@@ -27,12 +27,14 @@ The conversation keeps each message's height once it has measured it.
 - **The page keys scroll at once** when the conversation itself has the
   focus, rather than gliding.
 - For the deployment's maintainer agent: the diagnostics read the new
-  list. Scroll phases in a recording are `interacting`, `decelerating` and
-  `idle`; the trace's `read` line lost SwiftUI's `target`, `edge` and
-  `viewID`; a `settled` line says how long the measuring took. The README's
-  Diagnostics section has the list. The app no longer moves the view when
-  it finds it blank or past the end (v0.26.2, v0.26.4); it still logs the
-  `blank space under the conversation` line.
+  list. A recording's scroll phases are the ones v0.28.2 wrote for the same
+  wheels; the trace's `read` line lost SwiftUI's `target`, `edge` and
+  `viewID`; a `settled` line says how long the measuring took; the replay's
+  `wheelMoves` check counts a wheel against a row on screen when the
+  document's height changed under it. The README's Diagnostics section has
+  the list. The app no longer moves the view when it finds it blank or past
+  the end (v0.26.2, v0.26.4); it still logs the `blank space under the
+  conversation` line.
 
 ## v0.28.2 (2026-11-24)
 

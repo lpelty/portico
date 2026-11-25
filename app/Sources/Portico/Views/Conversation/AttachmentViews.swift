@@ -40,8 +40,23 @@ final class AttachmentImageCache: @unchecked Sendable {
             return .missing
         }
         cache.setObject(image, forKey: key)
+        latest.setObject(image, forKey: path as NSString)
         return .image(image)
     }
+
+    /// The picture last loaded from `path`, at once and without touching the file: what
+    /// a thumbnail draws until its own load says whether the file has changed. v0.29: a
+    /// thumbnail that comes back into view (the transcript builds its row again) starts
+    /// at the picture's size, not at the placeholder's, so its row keeps its height.
+    func latest(path: String) -> NSImage? {
+        latest.object(forKey: path as NSString)
+    }
+
+    private let latest: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64
+        return cache
+    }()
 }
 
 /// One image attachment as a thumbnail. In the composer a 64-pt rounded
@@ -89,6 +104,12 @@ struct AttachmentThumbnail: View {
 
     private var name: String { URL(fileURLWithPath: path).lastPathComponent }
 
+    /// What is drawn: this view's own load, or until it answers, the picture last loaded
+    /// from this path.
+    private var shown: AttachmentImage? {
+        loaded ?? AttachmentImageCache.shared.latest(path: path).map { .image($0) }
+    }
+
     var body: some View {
         Button { onOpen(path) } label: { face }
             .buttonStyle(.plain)
@@ -119,7 +140,7 @@ struct AttachmentThumbnail: View {
     private var face: some View {
         let shape = RoundedRectangle(cornerRadius: size == .composer ? 8 : 10, style: .continuous)
         Group {
-            if case .image(let image) = loaded {
+            if case .image(let image) = shown {
                 switch size {
                 case .composer:
                     Image(nsImage: image)
@@ -133,7 +154,7 @@ struct AttachmentThumbnail: View {
                         .frame(maxWidth: Self.bubbleMaxWidth, maxHeight: Self.bubbleMaxHeight)
                 }
             } else {
-                Image(systemName: Self.placeholderSymbol(for: loaded) ?? Self.loadingSymbol)
+                Image(systemName: Self.placeholderSymbol(for: shown) ?? Self.loadingSymbol)
                     .font(Theme.iconFont(size == .composer ? 18 : 22))
                     .foregroundStyle(Theme.text3)
                     .frame(

@@ -59,12 +59,14 @@ class TranscriptHostedTestCase: XCTestCase {
 
     static let height: CGFloat = 800
 
-    func sample(turns: Int, chats: [Int] = [3], openWorkflow: Int? = nil, longRun: Int? = nil) throws -> AppModel {
+    func sample(
+        turns: Int, chats: [Int] = [3], openWorkflow: Int? = nil, longRun: Int? = nil, image: (turn: Int, path: String)? = nil
+    ) throws -> AppModel {
         let suite = "portico-transcript-\(UUID().uuidString)"
         defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         addTeardownBlock { [defaults] in defaults?.removePersistentDomain(forName: suite) }
         let model = AppModel(settings: Settings(defaults: defaults))
-        TranscriptSample.fill(model, chats: chats, turns: turns, openWorkflow: openWorkflow, longRun: longRun)
+        TranscriptSample.fill(model, chats: chats, turns: turns, openWorkflow: openWorkflow, longRun: longRun, image: image)
         // The open tool runs are kept app-wide: each test starts and ends with none.
         let folds = ToolRunFolds.shared
         for key in folds.open { folds.toggle(key) }
@@ -74,15 +76,17 @@ class TranscriptHostedTestCase: XCTestCase {
 
     /// Hosts the model's selected conversation. `wait` is how long the run loop turns
     /// before the test goes on: 0.4 s shows the rows in view and leaves the rest unmeasured.
-    func host(_ model: AppModel, width: CGFloat, wait: Double = 0.4) throws -> Hosted {
+    func host(
+        _ model: AppModel, width: CGFloat, wait: Double = 0.4, settings given: Portico.Settings? = nil, reader: ReadAloud? = nil
+    ) throws -> Hosted {
         _ = NSApplication.shared
-        let settings = Settings(defaults: defaults)
+        let settings = given ?? Settings(defaults: defaults)
         let scale = Scale()
         let host = NSHostingView(rootView:
             Selected(scale: scale)
                 .environmentObject(model)
                 .environmentObject(settings)
-                .environmentObject(ReadAloud(settings: settings))
+                .environmentObject(reader ?? ReadAloud(settings: settings))
                 .environmentObject(Dictation(settings: settings)))
         let frame = NSRect(x: 0, y: 0, width: width, height: Self.height)
         host.frame = frame
@@ -422,6 +426,53 @@ class TranscriptHostedTestCase: XCTestCase {
             }
         }
         return (rows.count, bad)
+    }
+
+    /// What an assistive client is given under `root`, depth first in the order children
+    /// are given: each element with its role, label and value. SwiftUI builds its elements
+    /// only once a client has said it is there (in a test, this attribute set in process)
+    /// and has asked once, so the first walks are thrown away.
+    func accessibilityElements(_ hosted: Hosted) -> [(element: AnyObject, role: String, label: String, value: String)] {
+        let attribute = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+        NSApplication.shared.accessibilitySetValue(true, forAttribute: attribute)
+        addTeardownBlock { @MainActor in NSApplication.shared.accessibilitySetValue(false, forAttribute: attribute) }
+        func walk(_ root: Any, depth: Int, into found: inout [(element: AnyObject, role: String, label: String, value: String)]) {
+            guard found.count < 20000, depth < 40 else { return }
+            let object = root as AnyObject
+            let value: String
+            switch object.accessibilityValue?() as Any? {
+            case let text as String: value = text
+            case let text as NSAttributedString: value = text.string
+            default: value = ""
+            }
+            found.append((
+                object, (object.accessibilityRole?() as NSAccessibility.Role?)?.rawValue ?? "?",
+                (object.accessibilityLabel?() as String?) ?? "", value))
+            for child in (object.accessibilityChildren?() as [Any]?) ?? [] { walk(child, depth: depth + 1, into: &found) }
+        }
+        var found: [(element: AnyObject, role: String, label: String, value: String)] = []
+        spin(0.3)
+        walk(hosted.host, depth: 0, into: &found)
+        spin(0.3)
+        found = []
+        walk(hosted.scroll, depth: 0, into: &found)
+        spin(0.3)
+        found = []
+        walk(hosted.scroll, depth: 0, into: &found)
+        return found
+    }
+
+    /// A PNG of the given pixel size in a folder that goes with the test.
+    func png(width: Int, height: Int) throws -> String {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("portico-transcript-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let url = folder.appendingPathComponent("photo.png")
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+        return url.path
     }
 
     /// How many times a series of heights turns round (up then down, or down then up).

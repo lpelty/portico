@@ -71,7 +71,11 @@ enum TranscriptSample {
     /// state can change later with no text changing).
     /// `longRun`: that turn runs thirty tools in a row, which fold into one run (`longRunID`):
     /// one line folded, about a thousand points open.
-    static func events(chat: Int, turns: Int, seed: Int = 0, openWorkflow: Int? = nil, longRun: Int? = nil) -> [ServerMessage] {
+    /// `image`: that turn's question carries an image attachment at the path.
+    static func events(
+        chat: Int, turns: Int, seed: Int = 0, openWorkflow: Int? = nil, longRun: Int? = nil,
+        image: (turn: Int, path: String)? = nil
+    ) -> [ServerMessage] {
         var events: [ServerMessage] = []
         var seq = 0
         func next() -> Int { seq += 1; return seq }
@@ -80,7 +84,8 @@ enum TranscriptSample {
             let question = pick % 5 == 0
                 ? "Question \(turn) from Jordan: " + paragraph(pick, sentences: 2)
                 : "Question \(turn) from Jordan"
-            events.append(.userText(UserText(chat: chat, turn: turn, text: question, seq: next())))
+            events.append(.userText(UserText(
+                chat: chat, turn: turn, text: question, attachments: turn == image?.turn ? [image!.path] : nil, seq: next())))
             let tools = turn == longRun ? 30 : [0, 1, 3, 0, 2, 5, 1][pick % 7]
             if tools > 0, pick % 2 == 0 {
                 events.append(.textDelta(TextDelta(chat: chat, turn: turn, text: "Let me look at that. " + paragraph(pick, sentences: 1), seq: next())))
@@ -115,7 +120,10 @@ enum TranscriptSample {
 
     /// A connected model with no gateway behind it, holding the sample in each of `chats`
     /// (each chat's rows differ: its number seeds them). The first chat is selected.
-    static func fill(_ model: AppModel, chats: [Int] = [3], turns: Int, openWorkflow: Int? = nil, longRun: Int? = nil) {
+    static func fill(
+        _ model: AppModel, chats: [Int] = [3], turns: Int, openWorkflow: Int? = nil, longRun: Int? = nil,
+        image: (turn: Int, path: String)? = nil
+    ) {
         model.outbound = { _ in }
         model.relistDelay = .zero
         model.setConnection(.connected)
@@ -129,7 +137,7 @@ enum TranscriptSample {
         for chat in chats {
             let seed = chat == chats[0] ? 0 : chat
             model.apply(.chatHistory(ChatHistory(
-                chat: chat, events: events(chat: chat, turns: turns, seed: seed, openWorkflow: openWorkflow, longRun: longRun), truncated: false)))
+                chat: chat, events: events(chat: chat, turns: turns, seed: seed, openWorkflow: openWorkflow, longRun: longRun, image: image), truncated: false)))
             model.apply(.chatLive(ChatLive(chat: chat)))
         }
     }

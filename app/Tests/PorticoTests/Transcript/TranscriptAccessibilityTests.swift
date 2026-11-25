@@ -121,6 +121,16 @@ final class TranscriptAccessibilityTests: TranscriptHostedTestCase {
         XCTAssertEqual(standIn.1.role, "AXGroup")
         let frame = (standIn.0 as AnyObject).accessibilityFrame?() as NSRect?
         XCTAssertGreaterThan(frame?.height ?? 0, 10, "it says where the row is")
+        // Looking at it or putting the focus on it moves nothing: the person stays at the
+        // end, and the conversation goes on following. (It offers no press.)
+        let atTheEnd = hosted.scroll.contentView.bounds.minY
+        (standIn.0 as AnyObject).setAccessibilityFocused?(true)
+        spin(0.3)
+        XCTAssertEqual(hosted.scroll.contentView.bounds.minY, atTheEnd, "a client's focus on a stand-in does not move the view")
+        XCTAssertEqual(TranscriptProbe.list(hosted.scroll)?.atBottom, true)
+        model.apply(.textDelta(TextDelta(chat: 3, turn: 94, text: "Answer 94. It begins.", seq: 400_000)))
+        spin(0.3)
+        XCTAssertLessThanOrEqual(Self.toEnd(hosted), 1, "and a reply that arrives is still followed")
         let selector = NSSelectorFromString("accessibilityPerformScrollToVisible")
         let object = try XCTUnwrap(standIn.0 as? NSObject)
         XCTAssertTrue(object.responds(to: selector))
@@ -128,6 +138,7 @@ final class TranscriptAccessibilityTests: TranscriptHostedTestCase {
         spin(0.6)
         var after: [(Any, Node)] = []
         Self.walk(hosted.scroll, into: &after)
+        XCTAssertGreaterThan(Self.toEnd(hosted), 1000, "asked to scroll it into view, the view went to it")
         XCTAssertTrue(after.contains { $0.1.role == "AXTextArea" && $0.1.value.hasPrefix("Answer 20.") }, "the real reply is in the tree now")
         XCTAssertFalse(after.contains { $0.1.kind.contains("StandIn") && $0.1.label.hasPrefix("Answer 20.") }, "and its stand-in is not")
     }

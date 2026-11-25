@@ -241,8 +241,8 @@ private final class TranscriptRowItem: NSCollectionViewItem {
 }
 
 /// What an assistive client is given for a row that has no view yet: what the row says
-/// first, where it is, and a way to bring it into view (which builds the row; the client
-/// is then told). v0.28.2 got this from SwiftUI's lazy stack; the list keeps it itself.
+/// first, where it is, and a way to ask for it to be scrolled into view (which builds the
+/// row; the client is then told). v0.28.2 got this from SwiftUI's lazy stack; the list keeps it itself.
 /// A session with VoiceOver has not been run on it (portico/PORT-90).
 final class TranscriptRowStandIn: NSAccessibilityElement, @unchecked Sendable {
     nonisolated(unsafe) weak var list: TranscriptListController?
@@ -258,18 +258,12 @@ final class TranscriptRowStandIn: NSAccessibilityElement, @unchecked Sendable {
         return MainActor.assumeIsolated { list?.screenFrame(ofRow: id) ?? .zero }
     }
 
+    /// The one way a client moves the person's view through a stand-in: by asking for the
+    /// row to be scrolled into view. Looking at a stand-in, or putting the focus on it,
+    /// moves nothing.
     @objc func accessibilityPerformScrollToVisible() -> Bool {
         reveal()
         return true
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        reveal()
-        return true
-    }
-
-    override func setAccessibilityFocused(_ focused: Bool) {
-        if focused { reveal() }
     }
 }
 
@@ -294,6 +288,14 @@ final class TranscriptCollectionView: NSCollectionView {
 
 final class TranscriptScrollView: NSScrollView {
     weak var list: TranscriptListController?
+
+    /// The transcript scrolls on the main thread, a wheel at a time, as SwiftUI's scroll
+    /// view did on v0.28.2. AppKit's concurrent scrolling follows a gesture in a loop of
+    /// its own that waits for the gesture's next event: the list would hear of a scroll
+    /// only after it, and a gesture fed by the diagnostics replay never returned from it.
+    /// With it off, the scroll view posts its live-scroll notices for the same wheels as
+    /// on v0.28.2, and the phases the diagnostics record are the same.
+    override class var isCompatibleWithResponsiveScrolling: Bool { false }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -364,9 +366,11 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     private var pending: TranscriptAnchor?
     private var inCycle = false
     private var readsAfresh = false
+    /// Rows whose kept height came from their own view (a fold the row opened, an image
+    /// it loaded): what such a view keeps for itself goes when the view does.
+    private var sizedByItself: Set<String> = []
     /// The stretch of rows (list positions) the change in hand replaced, for the commit.
     private var replaced: TranscriptRowChanges.Replaced?
-    private var resizedInCycle = false
     private var lastClipSize = CGSize.zero
     /// Where the view's top was after the last cycle.
     private var lastTop: CGFloat = 0
@@ -414,6 +418,10 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         let scroll = TranscriptScrollView()
         scroll.list = self
         scroll.hasVerticalScroller = true
+        // The app's scroll bars are overlays (`OverlayScrollers`): the scroll bar coming or
+        // going never changes the rows' width, so no change of the document's height can
+        // change the view's size under the cycle that made it.
+        scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
@@ -654,6 +662,14 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         forRepresentedObjectAt indexPath: IndexPath
     ) {
         guard let cell = item.view as? TranscriptRowCell else { return }
+        // A row that sized itself (it opened a fold of its own) loses that with its view:
+        // the next view of it starts afresh, so the height kept for it is no longer what
+        // it draws. It is measured again as a new view draws it, before it is next shown.
+        if sizedByItself.remove(cell.rowID) != nil, row(of: cell.rowID) != nil {
+            heights.contentChanged(cell.rowID)
+            pass.changed(cell.rowID)
+            DispatchQueue.main.async { [weak self] in self?.startPass() }
+        }
         cell.rowID = ""
         cell.controller.rootView = AnyView(EmptyView())
     }
@@ -781,6 +797,7 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
             let height = max(1, report.size.height.rounded(.up))
             if heights.measured(id) != height {
                 heights.keep(height, for: report.ticket)
+                sizedByItself.insert(id)
                 taken = true
             }
         }
@@ -871,12 +888,6 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         lastClipSize = clip.bounds.size
         lastTop = clip.bounds.minY
         inCycle = false
-        // The view changed size inside the cycle (the scroll bar came or went with the
-        // document's new height): that is an input of its own.
-        if resizedInCycle {
-            resizedInCycle = false
-            resized()
-        }
     }
 
     private func isAtBottom() -> Bool {
@@ -916,8 +927,7 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     }
 
     @objc private func resized() {
-        guard let clip else { return }
-        guard !inCycle else { resizedInCycle = true; return }
+        guard let clip, !inCycle else { return }
         let now = clip.bounds.width
         guard now > 0 else { return }
         if abs(now - width) >= 0.5 {
@@ -947,6 +957,16 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         guard now != phase else { return }
         phase = now
         onPhase(now)
+    }
+
+    /// The phase is told once when the conversation is first shown (`idle`), as SwiftUI's
+    /// scroll view told it on v0.28.2: a recording starts with it.
+    private var toldFirstPhase = false
+
+    private func tellFirstPhase() {
+        guard !toldFirstPhase else { return }
+        toldFirstPhase = true
+        onPhase(phase)
     }
 
     @objc private func liveScrollBegan() {
@@ -1130,6 +1150,7 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
             guard let self else { return }
             self.readScheduled = false
             guard !self.dismantled, let clip = self.clip else { return }
+            self.tellFirstPhase()
             self.noteFrames()
             self.onRead(TranscriptReading(
                 offset: clip.bounds.minY, content: self.collection.frame.height, visible: clip.bounds.height,
@@ -1137,27 +1158,33 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         }
     }
 
-    /// The rows' frames in the visible area, for the place a conversation keeps and the markers.
+    /// The rows drawn in the visible area, each where its view is: for the markers, the
+    /// scroll trace and the blank-space watch. A row is noted because its view is in the
+    /// window there, never because the list means it to be: a row the list places in view
+    /// that has no view is exactly what the watch is there to see.
     private func noteFrames() {
-        guard let frames, let clip, layout.stack.count == count else { return }
-        let stack = layout.stack
-        let top = clip.bounds.minY
+        guard let frames, let clip else { return }
+        // The collection builds the rows for where the view now is in its own layout pass,
+        // which may not have run yet this turn.
+        collection.layoutSubtreeIfNeeded()
+        let visible = clip.bounds
         var now: Set<String> = []
-        for row in stack.rows(from: top, to: top + clip.bounds.height) where row > 0 && row < count - 1 {
-            let rect = stack.rect(row, width: width)
-            let id = id(row)
-            frames.note(CGRect(x: rect.minX, y: rect.minY - top, width: rect.width, height: rect.height), id: id)
-            now.insert(id)
+        var tail: CGRect?
+        for (id, cell) in liveCells() where cell.window != nil && !cell.isHiddenOrHasHiddenAncestor {
+            let rect = cell.frame
+            guard rect.maxY > visible.minY, rect.minY < visible.maxY else { continue }
+            let inView = CGRect(x: rect.minX, y: rect.minY - visible.minY, width: rect.width, height: rect.height)
+            if id == Self.tailID {
+                tail = inView
+            } else if id != Self.headID {
+                frames.note(inView, id: id)
+                now.insert(id)
+            }
         }
         for id in noted.subtracting(now) { frames.forget(id) }
         noted = now
         // What is drawn under the rows (cards, the working line, the bottom marker): the last row.
-        let tail = stack.rect(count - 1, width: width)
-        if tail.maxY > top, tail.minY < top + clip.bounds.height {
-            frames.noteOther(CGRect(x: tail.minX, y: tail.minY - top, width: tail.width, height: tail.height), id: "tail")
-        } else {
-            frames.forgetOther("tail")
-        }
+        if let tail { frames.noteOther(tail, id: "tail") } else { frames.forgetOther("tail") }
     }
 
     // MARK: For the tests

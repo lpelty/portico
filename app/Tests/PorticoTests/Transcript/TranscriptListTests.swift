@@ -34,7 +34,23 @@ final class TranscriptListTests: XCTestCase {
         let height: CGFloat
 
         var body: some View {
-            Color.clear.frame(height: height + (fold.open.contains(id) ? 300 : 0))
+            Color.clear.frame(height: fold.open.contains(id) ? 300 : 0)
+        }
+    }
+
+    /// A row that keeps a fold for itself in its view's own state, as a tool row does: it
+    /// opens when told by name, and the state goes when the view does.
+    private struct KeepsItsOwnFold: View {
+        static let toggle = Notification.Name("TranscriptListTests.toggle")
+        let id: String
+        let height: CGFloat
+        @State private var open = false
+
+        var body: some View {
+            Color.clear.frame(height: height + (open ? 300 : 0))
+                .onReceive(NotificationCenter.default.publisher(for: Self.toggle)) { note in
+                    if note.object as? String == id { open.toggle() }
+                }
         }
     }
 
@@ -76,7 +92,8 @@ final class TranscriptListTests: XCTestCase {
                     guard case .item(.notice(_, let text)) = entry else { return AnyView(EmptyView()) }
                     return AnyView(VStack(spacing: 0) {
                         Reads(rows: rows, height: 0)
-                        Folds(fold: rows.fold, id: entry.id, height: CGFloat(Int(text) ?? 1))
+                        Folds(fold: rows.fold, id: entry.id, height: 0)
+                        KeepsItsOwnFold(id: entry.id, height: CGFloat(Int(text) ?? 1))
                     })
                 },
                 rowEnvironment: environment, frames: frames, input: input, onRead: { _ in })
@@ -393,6 +410,115 @@ final class TranscriptListTests: XCTestCase {
         hosted.rows.fold.open = []
         spin(0.2)
         XCTAssertEqual(hosted.list.rowHeights["notice:r299"], 500)
+    }
+
+    /// A row opens a fold it keeps in its own view (a tool row's disclosure), scrolls out
+    /// of view and comes back. The view it comes back in is a new one, folded, so the
+    /// height kept for the open row is dropped when its view goes: the row is measured
+    /// again folded before it is next shown, and does not change height after it is.
+    func testARowThatKeptAFoldInItsOwnViewComesBackFoldedAtItsFoldedHeight() throws {
+        let hosted = try host(Self.varied)
+        finishPass(hosted)
+        hosted.list.scroll(to: "notice:r150", topAt: 0)
+        spin(0.1)
+        let folded = CGFloat(Self.varied[150])
+        NotificationCenter.default.post(name: KeepsItsOwnFold.toggle, object: "notice:r150")
+        spin(0.15)
+        XCTAssertEqual(hosted.list.rowHeights["notice:r150"], folded + 300, "open: the row is as tall as it draws")
+        // Far away: the row's view goes.
+        hosted.list.scroll(to: "notice:r20", topAt: 0)
+        spin(0.1)
+        finishPass(hosted)
+        XCTAssertEqual(hosted.list.rowHeights["notice:r150"], folded, "its view gone, the row is measured as a new view draws it")
+        // Back: built folded at the folded height, and it stays so.
+        hosted.list.scroll(to: "notice:r150", topAt: 0)
+        var seen: Set<CGFloat> = []
+        for _ in 0..<10 {
+            spin(0.03)
+            if let row = hosted.list.builtRows.first(where: { $0.id == "notice:r150" }) {
+                seen.insert(row.item.height)
+                XCTAssertEqual(row.hosted.height, row.item.height, "its hosted view is as tall as the row")
+            }
+        }
+        XCTAssertEqual(seen, [folded], "back on screen it is folded, at one height throughout")
+    }
+
+    // MARK: What is noted is what is drawn
+
+    /// The rows noted for the markers, the trace and the blank-space watch are the rows
+    /// whose views are in the window, where those views are. When nothing is drawn where
+    /// the list places rows, nothing is noted: the watch sees a blank.
+    func testRowsAreNotedBecauseTheirViewsAreThereNotBecauseTheListPlacesThem() throws {
+        let hosted = try host(Self.varied)
+        finishPass(hosted)
+        hosted.list.scroll(to: "notice:r150", topAt: 0)
+        spin(0.1)
+        let built = Set(hosted.list.builtRows.filter { $0.item.maxY > hosted.top && $0.item.minY < hosted.clip.bounds.maxY }.map(\.id))
+        XCTAssertEqual(Set(hosted.frames.frames.keys), built.subtracting(["\u{1}head", "\u{1}tail"]), "every drawn row in view, and only those")
+        for (id, frame) in hosted.frames.frames {
+            let row = try XCTUnwrap(hosted.list.builtRows.first { $0.id == id })
+            XCTAssertEqual(frame.minY, row.item.minY - hosted.top, "noted where its view is")
+        }
+        let clip = hosted.clip.bounds
+        XCTAssertFalse(TranscriptBlankSpace.isBlank(
+            hasRows: true, rowFrames: Array(hosted.frames.frames.values), clip: clip, documentHeight: hosted.document))
+        // The fault the watch is for: the list places rows in view and none is drawn.
+        for view in hosted.scroll.documentView?.subviews ?? [] where view is TranscriptRowCell { view.removeFromSuperview() }
+        hosted.clip.scroll(to: NSPoint(x: 0, y: hosted.top - 1))  // a move, so a reading is taken
+        hosted.scroll.reflectScrolledClipView(hosted.clip)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        // Rows the collection lays out again in that turn are drawn again; take them out once more and read.
+        for view in hosted.scroll.documentView?.subviews ?? [] where view is TranscriptRowCell { view.isHidden = true }
+        hosted.clip.scroll(to: NSPoint(x: 0, y: hosted.top + 1))
+        hosted.scroll.reflectScrolledClipView(hosted.clip)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        XCTAssertTrue(hosted.frames.frames.isEmpty, "no row is drawn, so none is noted: \(hosted.frames.frames.keys.sorted())")
+        XCTAssertTrue(TranscriptBlankSpace.isBlank(
+            hasRows: true, rowFrames: Array(hosted.frames.frames.values), clip: hosted.clip.bounds, documentHeight: hosted.document),
+            "and the watch's own test says blank")
+    }
+
+    // MARK: One cycle for one input, and nothing for none
+
+    /// A scroll of the person's through rows already measured: the list measures
+    /// nothing, commits nothing and does not move the view (the scroll moved it).
+    func testAPersonsScrollThroughMeasuredRowsIsLeftExactlyWhereItWent() throws {
+        let hosted = try host(Self.varied)
+        finishPass(hosted)
+        hosted.list.scroll(to: "notice:r150", topAt: 0)
+        spin(0.1)
+        let before = hosted.list.counts
+        var y = hosted.top
+        for step in 0..<30 {
+            y += step < 15 ? -37 : 23
+            hosted.clip.scroll(to: NSPoint(x: 0, y: y))
+            hosted.scroll.reflectScrolledClipView(hosted.clip)
+            XCTAssertEqual(hosted.top, y, "the view is where the scroll put it")
+        }
+        spin(0.1)
+        XCTAssertEqual(hosted.list.counts, before, "thirty scrolls: no measure, no commit, no move by the list")
+    }
+
+    /// A new width is one commit, and at a width seen before nothing is measured.
+    func testAWidthStepIsOneCommit() throws {
+        let hosted = try host(Self.varied)
+        finishPass(hosted)
+        let host = try XCTUnwrap(hosted.window.contentView)
+        func setWidth(_ width: CGFloat) {
+            host.setFrameSize(NSSize(width: width, height: Self.viewHeight))
+            hosted.window.setContentSize(NSSize(width: width, height: Self.viewHeight))
+            host.layoutSubtreeIfNeeded()
+        }
+        var before = hosted.list.counts
+        setWidth(460)
+        XCTAssertEqual(hosted.list.counts.commits - before.commits, 1, "one commit for the new width")
+        finishPass(hosted)
+        before = hosted.list.counts
+        setWidth(500)
+        XCTAssertEqual(hosted.list.counts.commits - before.commits, 1, "one commit coming back")
+        XCTAssertEqual(hosted.list.counts.measures, before.measures, "and nothing measured at a width seen before")
+        spin(0.2)
+        XCTAssertEqual(hosted.list.counts.commits - before.commits, 1, "nothing follows it")
     }
 
     // MARK: What a row is given of the environment

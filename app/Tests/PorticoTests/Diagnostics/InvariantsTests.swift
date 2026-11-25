@@ -48,6 +48,34 @@ final class InvariantsTests: XCTestCase {
     /// I1: the expected movement is clamped to the document; only a wheel pushing into the
     /// end the view is already at is exempt (at the top with a positive delta, at the bottom
     /// with a negative one; positive is toward the top, ruling 10).
+    /// v0.29: rows above the view were measured between the two readings, so the document
+    /// grew there by 238 and the offset with it. The wheel still moved what is on screen
+    /// by its 40: the row on screen in both readings says so, and nothing is reported. A
+    /// wheel that left that row where it was on screen is reported, whatever the offset did.
+    func testAWheelIsCountedAgainstARowOnScreenInBothReadings() {
+        let wheel = RecordingEvent.wheel(deltaY: 40, precise: true, phase: 0, momentum: 0)
+        func rows(at y: Double) -> [RowInView] { [RowInView(id: "assistant:A", kind: .reply, height: 100, minY: y)] }
+        let before = reading(1, offset: 5000, doc: 9000, rows: rows(at: 5100))
+        // The document grew 238 above the view: the row is 238 further down it, the offset 198 (238 - 40).
+        let measured = reading(2, input: wheel, offset: 5198, doc: 9238, rows: rows(at: 5338))
+        XCTAssertTrue(Invariants.check([before, measured]).isEmpty, "the view moved up the row by 40, as the wheel said")
+        // The same growth, and the wheel moved nothing on screen: the row is where it was against the view's top.
+        let stuck = reading(2, input: wheel, offset: 5238, doc: 9238, rows: rows(at: 5338))
+        XCTAssertEqual(Invariants.check([before, stuck]).map(\.rule), [.wheelMoves])
+        // With no row on screen in both readings, the offsets themselves are compared, as before.
+        let other = reading(2, input: wheel, offset: 5198, doc: 9238, rows: [RowInView(id: "assistant:B", kind: .reply, height: 100, minY: 5338)])
+        XCTAssertEqual(Invariants.check([before, other]).map(\.rule), [.wheelMoves])
+        // Rows that cannot be told apart (two unmapped ones) are not used: the offsets are compared.
+        func twins(_ y: Double) -> [RowInView] {
+            [RowInView(id: "unmapped", kind: .notice, height: 50, minY: y), RowInView(id: "unmapped", kind: .notice, height: 50, minY: y + 50)]
+        }
+        let a = reading(1, offset: 5000, doc: 9000, rows: twins(5100))
+        XCTAssertEqual(Invariants.check([a, reading(2, input: wheel, offset: 5198, doc: 9238, rows: twins(5338))]).map(\.rule), [.wheelMoves])
+        // A document whose height did not change is read as it always was, by its offsets.
+        XCTAssertTrue(Invariants.check([before, reading(2, input: wheel, offset: 4960, doc: 9000, rows: rows(at: 5100))]).isEmpty)
+        XCTAssertEqual(Invariants.check([before, reading(2, input: wheel, offset: 5000, doc: 9000, rows: rows(at: 5100))]).map(\.rule), [.wheelMoves])
+    }
+
     func testAWheelAtAnEndIsExemptOnlyWhenItPushesIntoThatEnd() {
         func wheel(_ dy: Double) -> RecordingEvent { .wheel(deltaY: dy, precise: true, phase: 0, momentum: 0) }
         // At the bottom (4200): a negative delta pushes into it, no movement is fine.
