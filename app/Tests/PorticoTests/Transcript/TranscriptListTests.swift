@@ -301,6 +301,27 @@ final class TranscriptListTests: XCTestCase {
         XCTAssertEqual(try position(ofRow: 150, in: hosted) - 40, moved, "the page straight after opening is the page of a settled list")
     }
 
+    /// v0.26.2's rule, without its watch: a view forced past the document's end is inside
+    /// it again at once, at the end; a view inside stays; a document shorter than the
+    /// view sits at the top.
+    func testAViewCannotRestPastTheEnd() throws {
+        let hosted = try host(Self.varied)
+        finishPass(hosted)
+        hosted.list.scroll(to: "notice:r150", topAt: 0)
+        spin(0.05)
+        let inside = hosted.top
+        hosted.clip.setBoundsOrigin(NSPoint(x: 0, y: hosted.document + 1500))
+        hosted.scroll.reflectScrolledClipView(hosted.clip)
+        XCTAssertEqual(hosted.clip.bounds.maxY, hosted.document, accuracy: 1, "back at the end in the same turn, with nothing waiting for it")
+        hosted.list.scroll(to: "notice:r150", topAt: 0)
+        spin(0.05)
+        XCTAssertEqual(hosted.top, inside, "a view inside the document stays where it is put")
+        hosted.rows.heights = [("only", 50)]
+        spin(0.1)
+        XCTAssertEqual(hosted.top, 0, "a document shorter than the view is at the top")
+        XCTAssertLessThan(hosted.document, Self.viewHeight)
+    }
+
     // MARK: What a row is given of the environment
 
     func testARowIsGivenItsObjectsTheReadingColumnAndTheEnvironmentsValues() throws {

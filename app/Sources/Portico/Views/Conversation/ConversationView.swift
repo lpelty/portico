@@ -522,15 +522,6 @@ struct ConversationView: View {
                 ScrollTrace.note(paint.line(chat: chat))
                 lastPaint = paint
             }
-            // v0.26.2: past the end with no scroll phase, back to the end.
-            if !byPerson, let top = TranscriptBlankSpace.pastEnd(clip: clip, documentHeight: document.frame.height) {
-                ScrollTrace.note("move chat=\(chat) past-end clip=\(Int(clip.maxY)) content=\(Int(document.frame.height))")
-                if ConversationProbe.enabled { ConversationProbe.pastEndCorrections[chat, default: 0] += 1 }
-                let view = scroll.contentView
-                view.scroll(to: NSPoint(x: view.bounds.origin.x, y: top))
-                scroll.reflectScrolledClipView(view)
-                continue
-            }
             let blank = TranscriptBlankSpace.isBlank(
                 hasRows: !drawn.isEmpty, rowFrames: frames, otherFrames: others, clip: clip,
                 documentHeight: document.frame.height)
@@ -1256,7 +1247,6 @@ enum ConversationProbe {
     static var inView: [Int: Set<String>] = [:]
     static var bottomCorrections: [Int: Int] = [:]
     static var geometryReadings: [Int: Int] = [:]
-    static var pastEndCorrections: [Int: Int] = [:]
     /// v0.26.4: times the blank-space watch nudged a view with no row laid out.
     static var blankHeals: [Int: Int] = [:]
     static var phaseNames: [Int: [String]] = [:]

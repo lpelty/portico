@@ -251,9 +251,9 @@ final class ConversationRoundTripTests: XCTestCase {
 
     /// v0.26.2: the state the field trace shows, forced: the view left past
     /// the end of the content, no scroll phase. It comes back inside with a
-    /// reply on screen, without the person scrolling. A guard: hosted,
-    /// SwiftUI also puts this view back itself (the field's case it did not
-    /// is not reproduced here); `TranscriptBlankSpaceTests` holds the rule.
+    /// reply on screen, without the person scrolling. v0.29: the list places
+    /// the view inside the document itself; nothing watches for it
+    /// (`TranscriptListTests.testAViewCannotRestPastTheEnd` holds the rule).
     func testAViewLeftPastTheEndComesBackInside() throws {
         let hosted = try host(try model(varied: true), width: 900)
         defer { hosted.window.close() }

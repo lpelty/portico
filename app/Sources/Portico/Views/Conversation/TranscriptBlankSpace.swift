@@ -5,7 +5,8 @@ import os
 /// A field diagnostic for "empty space under the conversation" (v0.16,
 /// a deployment's field report, 11-02 item 11): not reproduced hosted, so the app
 /// logs the one line that would show it when it happens on a person's
-/// screen. v0.26.2: a view left past the content's end is also put back (`pastEnd`).
+/// screen. v0.29: it only reports. A view cannot rest past the content's end (the list
+/// places it inside the document on every change), so v0.26.2's send-back is gone.
 enum TranscriptBlankSpace {
     /// How long the view must stay blank, with no scroll phase, before it is reported.
     static let grace: TimeInterval = 1
@@ -38,17 +39,6 @@ enum TranscriptBlankSpace {
     /// v0.26.4 (the same trace): how far the heal moves a view with no row laid out, toward the top. In the
     /// trace the wheel's first delta, a few points, brought a row in and the content was measured again.
     static let healNudge: CGFloat = 4
-
-    /// v0.26.2 (a field trace, 11-09): where to put a view left past
-    /// the document's end, or nil when it isn't. A column-width animation
-    /// re-estimated the lazy stack's content shorter under a view scrolled up
-    /// near the end, and the clip stayed where it was: nothing drawn until the
-    /// person scrolled. The view goes to the end of the content (its top at
-    /// the document's height less the view's), the nearest place with rows.
-    static func pastEnd(clip: CGRect, documentHeight: CGFloat) -> CGFloat? {
-        guard clip.height > 0, clip.maxY > documentHeight + slack else { return nil }
-        return max(0, documentHeight - clip.height)
-    }
 
     /// Reports once per occurrence: after `grace` seconds of blank readings, and not
     /// again until a reading is not blank.
