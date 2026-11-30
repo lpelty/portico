@@ -99,7 +99,7 @@ is fixed.
 
 | What | Where |
 |---|---|
-| State: token, ledger, index, lock, gateway log, the agent's last command lists (`commands.json`) | `~/.portico/` (v0.17: `bin/install --home DIR` or `PORTICO_HOME` moves it; see Portico's folder) |
+| State: token, ledger, index, lock, gateway log, the agent's last command lists (`commands.json`), the spend ledger (`spend.jsonl`, v0.30) | `~/.portico/` (v0.17: `bin/install --home DIR` or `PORTICO_HOME` moves it; see Portico's folder) |
 | Config | `~/.portico/config.toml`, the deployment's, and `~/.portico/config.local.toml`, the person's own overrides (both optional; see [CONFIGURATION.md](CONFIGURATION.md)) |
 | Credential file | `~/.portico/env` (optional) |
 | App settings (auto-open, quit behaviour, appearance, gateway address and token file overrides) | the app's Settings window, stored in `UserDefaults` |
@@ -113,6 +113,38 @@ and whether it is usually the deployment's or a personal override), and
 `config.example.toml` is a commented template with every key at its default.
 A deployment that keeps its `config.toml` in a git repository adds
 `config.local.toml` to that repository's `.gitignore`.
+
+### Spend (v0.30)
+
+The sidebar's footer shows what ran through Portico on this Mac this month, in
+dollars, between the name and the gear; a click opens a breakdown by model
+(tokens and dollars), with today and the conversation on screen. The month
+runs from midnight on the 1st in the Mac's own time zone.
+
+The gateway keeps a ledger, `spend.jsonl` in the state directory: one line per
+model per turn, the time in UTC, the token counts, and the engine's own dollar
+figure. Dollars are worked out from the ledger each time it is read, so the
+prices can change afterwards. `[spend]` in either config file sets them:
+
+```toml
+[spend]
+thresholds = [2200, 5000]   # the figure changes colour past each
+multiplier = 1.0            # 0.9 for ten percent off everything
+
+[spend.rates."claude-opus-5-5"]   # dollars per million tokens
+input = 4.0
+output = 20.0
+cache_read = 0.4
+cache_write = 5.0
+```
+
+A model with no entry under `spend.rates` uses the engine's own figure (list
+price). A rate's key is the model's name, or any part of the id the provider
+sends, so `claude-opus-5-5` also matches an Amazon Bedrock id that contains it.
+A change applies at the next gateway restart and reprices the whole month. The
+figure is an estimate, not a bill: it does not see Claude Code used outside
+Portico, or another machine. On a Claude subscription the plan is what is
+billed, and the figure is what the same use would cost at the rates.
 
 ```toml
 # config.toml (the deployment's)

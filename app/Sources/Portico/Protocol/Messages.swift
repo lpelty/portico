@@ -367,6 +367,7 @@ struct HelloClient: Codable, Equatable, Sendable {
         Service.stuckCapability, AppOpen.capability, UserText.attachmentsCapability,
         FilesRootsSet.capability, FilesEdited.capability, AgentActivity.tasksCapability,
         DeploymentMessage.capability, commentsCapability, SigninWait.capability, TeamState.capability,
+        SpendSummary.capability,
     ]
 
     /// v0.23: this app shows and writes comments in Markdown files (comment
@@ -2788,6 +2789,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
     case statusSet(StatusSet)
     case error(ErrorMessage)
     case contextUsage(ContextUsage)
+    case spendSummary(SpendSummary)
     case chatCompacted(ChatCompacted)
     case sessionRenewed(SessionRenewed)
     case filesResults(FilesResults)
@@ -2846,6 +2848,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .statusSet: StatusSet.messageType
         case .error: ErrorMessage.messageType
         case .contextUsage: ContextUsage.messageType
+        case .spendSummary: SpendSummary.messageType
         case .chatCompacted: ChatCompacted.messageType
         case .sessionRenewed: SessionRenewed.messageType
         case .filesResults: FilesResults.messageType
@@ -2906,6 +2909,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .statusSet(let m): m.envelope
         case .error(let m): m.envelope
         case .contextUsage(let m): m.envelope
+        case .spendSummary(let m): m.envelope
         case .chatCompacted(let m): m.envelope
         case .sessionRenewed(let m): m.envelope
         case .filesResults(let m): m.envelope
@@ -2967,6 +2971,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case StatusSet.messageType: self = .statusSet(try StatusSet(from: decoder))
         case ErrorMessage.messageType: self = .error(try ErrorMessage(from: decoder))
         case ContextUsage.messageType: self = .contextUsage(try ContextUsage(from: decoder))
+        case SpendSummary.messageType: self = .spendSummary(try SpendSummary(from: decoder))
         case ChatCompacted.messageType: self = .chatCompacted(try ChatCompacted(from: decoder))
         case SessionRenewed.messageType: self = .sessionRenewed(try SessionRenewed(from: decoder))
         case FilesResults.messageType: self = .filesResults(try FilesResults(from: decoder))
@@ -3030,6 +3035,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .statusSet(let m): try m.encode(to: encoder)
         case .error(let m): try m.encode(to: encoder)
         case .contextUsage(let m): try m.encode(to: encoder)
+        case .spendSummary(let m): try m.encode(to: encoder)
         case .chatCompacted(let m): try m.encode(to: encoder)
         case .sessionRenewed(let m): try m.encode(to: encoder)
         case .filesResults(let m): try m.encode(to: encoder)

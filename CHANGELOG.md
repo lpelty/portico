@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.30.0 (2026-11-30)
+
+The sidebar shows what you have spent this month.
+
+- **A dollar figure in the sidebar's footer.** Between your name and the
+  gear: what ran through Portico on this Mac since the 1st of the month, in
+  dollars. It appears once anything has been recorded, and starts again at
+  midnight on the 1st, by this Mac's clock and time zone.
+- **A click shows where it went.** The month's total, today, the
+  conversation on screen, and one line per model with its tokens and
+  dollars.
+- **Your organisation's prices and limits.** `[spend]` in `config.toml` or
+  `config.local.toml` takes prices per model (`spend.rates`), a multiplier,
+  and up to two monthly thresholds; the figure turns amber past the first
+  and red past the second, and the breakdown shows the total against the
+  first. Prices entered later reprice the whole month. With none, the
+  figure is at list price and says so. See the README's Spend section.
+- **What it is not.** An estimate, not a bill. It counts only what ran
+  through Portico on this Mac, from this release on; on a Claude
+  subscription it is what the same use would cost at the rates.
+- For deployments: the gateway keeps `spend.jsonl` in its state directory
+  and sends `spend.summary` to an app that lists `spend.v1`
+  (`protocol/PROTOCOL.md`). Works with a Claude sign-in, an API key and
+  Amazon Bedrock; a Bedrock deployment should check the model names in the
+  breakdown against its `spend.rates` keys after the first turn.
+
 ## v0.29.0 (2026-11-25)
 
 The conversation keeps each message's height once it has measured it.
