@@ -273,6 +273,14 @@ final class TranscriptCollectionView: NSCollectionView {
 
     override var isFlipped: Bool { true }
 
+    /// The collection builds the rows for where the view now is in its own layout pass.
+    /// A reading of the rows drawn follows it (at the next turn of the run loop, as every
+    /// reading does), so no reading has to ask for a layout of its own.
+    override func layout() {
+        super.layout()
+        list?.laidOut()
+    }
+
     /// Every row in reading order, built or not. AppKit's own answer is the rows that
     /// have a view, each inside a section and an item group.
     override func accessibilityChildren() -> [Any]? {
@@ -372,7 +380,6 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     private var lastClipSize = CGSize.zero
     /// Where the view's top was after the last cycle.
     private var lastTop: CGFloat = 0
-    private var quietUntil: TimeInterval = 0
     private var closed = false
     private var dismantled = false
     private let sizing = NSHostingController(rootView: AnyView(EmptyView()))
@@ -520,7 +527,6 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
             refresh(Self.tailID)
             return
         }
-        quietUntil = Self.now + 0.1
         var passNeeded = false
         cycle {
             self.rows = new
@@ -886,6 +892,7 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     }
 
     @objc private func scrolled() {
+        // The cycle's own move of the view is not a scroll of the person's.
         guard !inCycle, width > 0, let clip else { return }
         // The view changed size (the composer grew, the column narrowed): `resized` has it.
         guard clip.bounds.size == lastClipSize else { return }
@@ -916,14 +923,13 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     }
 
     @objc private func resized() {
-        guard let clip, !inCycle else { return }
+        guard let clip else { return }
         let now = clip.bounds.width
         guard now > 0 else { return }
         if abs(now - width) >= 0.5 {
             // Every line wraps again: each row stands in at its last height until it is
             // measured at this width (the rows in view now, the rest by the pass); a
             // width seen before has its heights still.
-            quietUntil = Self.now + 0.15
             width = now
             cycle {
                 self.heights.setWidth(now)
@@ -1010,7 +1016,7 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     }
 
     /// One slice of the pass: rows are measured for a few milliseconds, then taken in by
-    /// one cycle. It waits while the person scrolls and just after a change, and does
+    /// one cycle. It waits while the person scrolls, and does
     /// nothing for a conversation that is not shown.
     private func slice() {
         passScheduled = false
@@ -1022,7 +1028,7 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
             return
         }
         let now = Self.now
-        if now < quietUntil || personScrolling {
+        if personScrolling {
             schedulePass()
             return
         }
@@ -1140,11 +1146,18 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
             self.readScheduled = false
             guard !self.dismantled, let clip = self.clip else { return }
             self.tellFirstPhase()
-            self.noteFrames()
+            // While the collection has a layout to do, its rows are not yet where the view
+            // now is: the rows are noted by the reading that follows that layout.
+            if !self.collection.needsLayout { self.noteFrames() }
             self.onRead(TranscriptReading(
                 offset: clip.bounds.minY, content: self.collection.frame.height, visible: clip.bounds.height,
                 width: clip.bounds.width, atEnd: self.isAtBottom(), scrolling: self.personScrolling))
         }
+    }
+
+    fileprivate func laidOut() {
+        guard !dismantled, width > 0 else { return }
+        scheduleReadings()
     }
 
     /// The rows drawn in the visible area, each where its view is: for the markers, the
@@ -1153,9 +1166,6 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     /// that has no view is exactly what the watch is there to see.
     private func noteFrames() {
         guard let frames, let clip else { return }
-        // The collection builds the rows for where the view now is in its own layout pass,
-        // which may not have run yet this turn.
-        collection.layoutSubtreeIfNeeded()
         let visible = clip.bounds
         var now: Set<String> = []
         var tail: CGRect?
