@@ -1195,7 +1195,7 @@ class SpendModelRow(Strict):
 
 
 class SpendChat(Strict):
-    """v0.30: what one chat has spent, over the whole ledger (not only this month)."""
+    """v0.30: what one chat has spent this month."""
 
     chat: int
     dollars: float
@@ -1206,8 +1206,8 @@ class SpendSummary(Envelope):
 
     Sent after ``hello`` and after each turn that spent anything. ``month``
     is the machine's local month (``2026-11``); ``total``, ``today`` and
-    ``models`` cover it, from local midnight on the 1st. ``chats`` lists each
-    chat with spend this month. ``rates`` says where the prices came from:
+    ``models`` cover it, from local midnight on the 1st, and so does each
+    chat's figure in ``chats``. Sent again when the local day changes. ``rates`` says where the prices came from:
     ``configured`` (``[spend] rates``), ``list`` (the engine's own figure) or
     ``mixed``. ``plan``: everything ran on a first-party sign-in with no API
     key, so a subscription is what is billed. A reading, not history: no ``seq``.

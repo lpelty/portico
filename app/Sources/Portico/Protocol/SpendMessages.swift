@@ -19,7 +19,7 @@ struct SpendModelRow: Codable, Equatable, Sendable {
     }
 }
 
-/// v0.30: what one chat has spent, over the gateway's whole ledger.
+/// v0.30: what one chat has spent this month.
 struct SpendChat: Codable, Equatable, Sendable {
     var chat: Int
     var dollars: Double

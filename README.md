@@ -123,8 +123,10 @@ runs from midnight on the 1st in the Mac's own time zone.
 
 The gateway keeps a ledger, `spend.jsonl` in the state directory: one line per
 model per turn, the time in UTC, the token counts, and the engine's own dollar
-figure. Dollars are worked out from the ledger each time it is read, so the
-prices can change afterwards. `[spend]` in either config file sets them:
+figure. A conversation that already existed when this release was installed
+is counted from its second reply on (its first sets where its totals stood).
+Dollars are worked out from the ledger each time it is read, so the prices
+can change afterwards. `[spend]` in either config file sets them:
 
 ```toml
 [spend]

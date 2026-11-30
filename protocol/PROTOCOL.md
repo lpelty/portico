@@ -1028,17 +1028,22 @@ engine cannot say.
 input, output, cache_read, cache_write, dollars}]`, `chats: [{chat,
 dollars}]`, `thresholds: [number]`, `rates: "list" | "configured" |
 "mixed"`, `plan`. What ran through this gateway this month, in dollars.
-Sent after `hello`'s `chat.list` and after each turn (and each title call)
-that used any tokens, only to an app whose `hello` lists `spend.v1`.
+Sent after `hello`'s `chat.list`, after each turn (and each title call)
+that used any tokens, and again when the gateway machine's local day
+changes (so "today" and a new month arrive without a turn), only to an app
+whose `hello` lists `spend.v1`.
 
 The gateway keeps a ledger in its state directory (`spend.jsonl`): one line
 per model per turn, the instant in UTC, the token counts, and the engine's
-own dollar figure. `month` is the machine's **local** month (`2026-11`):
+own dollar figure. A session the gateway resumes that the ledger has no
+line for (a chat from before the ledger existed) has its totals noted as
+its starting point by its first result, and nothing counted for that turn.
+`month` is the machine's **local** month (`2026-11`):
 `total`, `today` and `models` count from local midnight on the 1st and
 local midnight today, whatever zone the lines were written in. `models` is
 largest `dollars` first; `tokens` is the four counts added up; `name` is a
-short name for the row (`Opus 5.5`). `chats` lists each chat with a line
-this month, with that chat's dollars over the whole ledger. `dollars` are
+short name for the row (`Opus 5.5`). `chats` lists each chat with spend
+this month, with that chat's dollars this month. `dollars` are
 worked out at read time from `[spend] rates` times `[spend] multiplier`; a
 model with no rate uses the engine's own figure. `rates` says which
 applied; `thresholds` is `[spend] thresholds`. `plan` is true when every

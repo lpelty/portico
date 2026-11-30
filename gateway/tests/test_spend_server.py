@@ -183,3 +183,69 @@ async def test_usage_that_cannot_be_recorded_never_breaks_the_turn(
         assert end.outcome == "done"  # type: ignore[union-attr]
     finally:
         await conn.close()
+
+
+async def test_the_summary_is_sent_again_when_the_local_day_changes(
+    server: GatewayServer, factory: EngineFactory, folder: Path
+) -> None:
+    from datetime import date, timedelta
+
+    conn, _ = await attach_spend(server)
+    try:
+        today = date.today()
+        assert await server.spend_day_check(today) is False  # the same day: nothing to send
+        with pytest.raises(TimeoutError):
+            await recv(conn, 0.2)
+        assert await server.spend_day_check(today + timedelta(days=1)) is True  # midnight has passed
+        again = await recv(conn)
+        assert isinstance(again, SpendSummary)
+        assert await server.spend_day_check(today + timedelta(days=1)) is False
+    finally:
+        await conn.close()
+
+
+async def test_the_day_watch_runs_with_the_gateway(server: GatewayServer) -> None:
+    assert any(task.get_name() == "portico-spend-day" for task in server._tasks)
+
+
+async def test_a_chat_from_before_the_ledger_does_not_bring_its_history(
+    state_dir: StateDir, factory: EngineFactory, folder: Path
+) -> None:
+    """A session the gateway resumes that the ledger never saw: its first result sets where it stood."""
+    srv = await start_server(state_dir, factory)
+    try:
+        conn, _ = await attach_spend(srv)
+        number = await new_chat(conn, folder)
+        factory.last.script(fake_result(session_id="fake-session", model_usage=usage(100, 1.0)))
+        await conn.send(dump(MessageSend(ts=TS, chat=number, text="go")))
+        await recv_until(conn, SpendSummary)
+        await conn.close()
+    finally:
+        await srv.shutdown()
+    (state_dir.path / LEDGER_NAME).unlink()  # as if this release were installed now: the chat exists, the ledger does not
+
+    class Scripted(EngineFactory):
+        """Its engine's first turn ends with a result carrying the chat's whole history."""
+
+        def __call__(self) -> Any:
+            engine = super().__call__()
+            engine.script(fake_result(session_id="fake-session", model_usage=usage(5_000_100, 80.0)))
+            return engine
+
+    factory = Scripted()
+    srv = await start_server(state_dir, factory)
+    try:
+        conn, first = await attach_spend(srv)
+        assert first.has_ledger is False
+        # The first message resumes the session on a fresh engine; its result carries the chat's whole history.
+        await conn.send(dump(MessageSend(ts=TS, chat=number, text="carry on")))
+        got = await recv_until(conn, TurnFinished)
+        assert not any(isinstance(m, SpendSummary) for m in got)
+        assert json.loads((state_dir.path / LEDGER_NAME).read_text().splitlines()[0])["baseline"] is True
+        factory.last.script(fake_result(session_id="fake-session", model_usage=usage(5_000_160, 80.5)))
+        await conn.send(dump(MessageSend(ts=TS, chat=number, text="and again")))
+        summary = (await recv_until(conn, SpendSummary))[-1]
+        assert (summary.total, [r.input for r in summary.models]) == (0.5, [60])  # type: ignore[union-attr]
+        await conn.close()
+    finally:
+        await srv.shutdown()

@@ -30,7 +30,7 @@ struct SpendPresentation: Equatable {
     /// "$412.80 of $2,200", or the total alone with no threshold.
     let totalLine: String
     let today: String
-    /// The shown chat's spend; `nil` when it has none this month.
+    /// The shown chat's spend this month; `nil` when it has none.
     let thisChat: String?
     let rows: [Row]
     let footnote: String

@@ -19,7 +19,9 @@ The sidebar shows what you have spent this month.
   figure is at list price and says so. See the README's Spend section.
 - **What it is not.** An estimate, not a bill. It counts only what ran
   through Portico on this Mac, from this release on; on a Claude
-  subscription it is what the same use would cost at the rates.
+  subscription it is what the same use would cost at the rates. A
+  conversation that was already open when you updated is counted from its
+  second reply on.
 - For deployments: the gateway keeps `spend.jsonl` in its state directory
   and sends `spend.summary` to an app that lists `spend.v1`
   (`protocol/PROTOCOL.md`). Works with a Claude sign-in, an API key and

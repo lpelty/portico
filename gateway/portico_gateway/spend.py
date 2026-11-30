@@ -4,7 +4,12 @@ The ledger is one append-only file in the state directory, ``spend.jsonl``:
 one line per model per turn, the instant in UTC. The engine reports running
 totals for a session, and a resumed session picks its totals up again
 (checked live 2026-11-30, SDK 0.2.174), so a line holds the *difference*
-since the last totals seen for that session and model, never the total.
+since the last totals seen for that session and model, and beside it the
+running totals themselves (``t``), which is where a restarted gateway picks
+the session up again. A session the engine resumed that the ledger has never
+seen (a chat from before the ledger existed) gets a baseline line: its
+totals so far, and no spend. A ``/clear`` starts a new session id with
+totals at zero (checked live the same day).
 
 Dollars are worked out when the ledger is read, from the token counts and
 ``[spend] rates``, so a rate entered later reprices everything; a model with
@@ -134,6 +139,12 @@ class Entry(BaseModel):
     # The engine's own dollars for this line, and what it priced them on.
     cost: float | None = None
     basis: str | None = None
+    # The engine's running totals for this session and model after this line (the ledger's
+    # names, ``cost`` too): what the next result's totals are compared with.
+    t: dict[str, float] | None = None
+    # True on a line that only notes where a session's totals stood when the ledger first
+    # saw it: it carries no spend.
+    baseline: bool | None = None
 
     def when(self) -> datetime | None:
         try:
@@ -200,6 +211,8 @@ class Ledger:
         # Per (session, model): the engine's running totals as last seen. Filled
         # from the ledger on first sight of a session (its lines add up to them).
         self._seen: dict[tuple[str, str], dict[str, float]] = {}
+        # Every session with a line.
+        self._sessions: set[str] = set()
         self._load()
 
     def _load(self) -> None:
@@ -215,7 +228,10 @@ class Ledger:
             if not line.strip():
                 continue
             try:
-                self.entries.append(Entry.model_validate(json.loads(line)))
+                entry = Entry.model_validate(json.loads(line))
+                self.entries.append(entry)
+                if entry.session:
+                    self._sessions.add(entry.session)
             except (ValueError, ValidationError):
                 skipped += 1  # a line cut short when the gateway was stopped mid-write
         if skipped:
@@ -228,6 +244,10 @@ class Ledger:
             for e in self.entries:
                 if e.session != session or e.model != model:
                     continue
+                if e.t is not None:
+                    # The totals as they stood after that line: exact, whatever came before.
+                    sums = dict(e.t)
+                    continue
                 for name, _ in _COUNTS:
                     value = getattr(e, name)
                     if value is not None:
@@ -238,28 +258,51 @@ class Ledger:
         return self._seen[key]
 
     def record(
-        self, chat: int | None, session: str | None, model_usage: Any, now: datetime | None = None
+        self,
+        chat: int | None,
+        session: str | None,
+        model_usage: Any,
+        now: datetime | None = None,
+        resumed: bool = False,
     ) -> list[Entry]:
-        """Note a result's ``model_usage`` (running totals for ``session``); returns the lines written.
+        """Note a result's ``model_usage`` (running totals for ``session``); returns the lines that carry spend.
 
         With no ``session`` the totals are taken whole (a one-shot call).
         Totals lower than the last ones seen have started again: taken whole.
+        ``resumed``: the engine picked this session up from an earlier run. If
+        the ledger has no line for it, its totals hold spend from before the
+        ledger knew it: they are noted as where it stood (a baseline line) and
+        nothing is counted; the turns after that are.
         """
         try:
-            return self._record(chat, session, model_usage, _utc(now))
+            return self._record(chat, session, model_usage, _utc(now), resumed)
         except Exception:
             log.exception("spend: could not record a turn's usage")
             return []
 
-    def _record(self, chat: int | None, session: str | None, model_usage: Any, at: datetime) -> list[Entry]:
+    def _record(
+        self, chat: int | None, session: str | None, model_usage: Any, at: datetime, resumed: bool
+    ) -> list[Entry]:
         if not isinstance(model_usage, Mapping):
             return []
         ts = at.isoformat(timespec="seconds").replace("+00:00", "Z")
         written: list[Entry] = []
+        baselines: list[Entry] = []
+        unknown = bool(session) and resumed and session not in self._sessions
         for model, usage in model_usage.items():
             if not isinstance(model, str) or not model or not isinstance(usage, Mapping):
                 continue
             totals = _totals(usage)
+            canonical, provider, basis = usage.get("canonicalModel"), usage.get("provider"), usage.get("costBasis")
+            names = {
+                "canonical": canonical if isinstance(canonical, str) and canonical else None,
+                "provider": provider if isinstance(provider, str) and provider else None,
+                "basis": basis if isinstance(basis, str) and basis else None,
+            }
+            if unknown and session:
+                self._seen[(session, model)] = totals
+                baselines.append(Entry(ts=ts, chat=chat, session=session, model=model, t=totals, baseline=True, **names))
+                continue
             last = self._last_totals(session, model) if session else {}
             # Counters only (a float sum of ``cost`` may differ in its last digits).
             restarted = any(totals.get(name, 0) < last.get(name, 0) for name, _ in _COUNTS)
@@ -270,7 +313,6 @@ class Ledger:
             counts = {name: int(diff[name]) for name, _ in _COUNTS if name in diff}
             if not any(counts.get(name) for name in ("input", "output", "cache_read", "cache_write")):
                 continue
-            canonical, provider, basis = usage.get("canonicalModel"), usage.get("provider"), usage.get("costBasis")
             cost = max(diff["cost"], 0.0) if "cost" in diff else None
             written.append(
                 Entry(
@@ -278,22 +320,31 @@ class Ledger:
                     chat=chat,
                     session=session,
                     model=model,
-                    canonical=canonical if isinstance(canonical, str) and canonical else None,
-                    provider=provider if isinstance(provider, str) and provider else None,
                     cost=round(cost, 8) if cost is not None else None,
-                    basis=basis if isinstance(basis, str) and basis else None,
+                    t=totals if session else None,
+                    **names,
                     **counts,
                 )
             )
-        if written:
-            self.entries.extend(written)
-            self._append(written)
+        if session and (written or baselines):
+            self._sessions.add(session)
+        if written or baselines:
+            self.entries.extend(baselines + written)
+            self._append(baselines + written)
         return written
 
     def _append(self, entries: list[Entry]) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             fresh = not self.path.exists()
+            with self.path.open("a+b") as tail:
+                # A line cut short by a stop mid-write has no newline: end it, so the
+                # next line is not written onto it and lost with it.
+                tail.seek(0, os.SEEK_END)
+                if tail.tell() > 0:
+                    tail.seek(-1, os.SEEK_END)
+                    if tail.read(1) != b"\n":
+                        tail.write(b"\n")
             with self.path.open("a", encoding="utf-8") as f:
                 for e in entries:
                     f.write(json.dumps(e.model_dump(exclude_none=True), separators=(",", ":")) + "\n")
@@ -319,22 +370,21 @@ class Ledger:
         total = today = 0.0
         rows: dict[str, SpendModelRow] = {}
         chats: dict[int, float] = {}
-        month_chats: set[int] = set()
         with_rate = without_rate = 0
         first_party = True
         for e in self.entries:
             rate = pricing.rate_for(e.model, e.canonical)
             dollars = (rate.dollars(e) if rate is not None else (e.cost or 0.0)) * pricing.multiplier
-            if e.chat is not None:
-                chats[e.chat] = chats.get(e.chat, 0.0) + dollars
             when = e.when()
             if when is None or when < month_start:
                 continue
             total += dollars
             if when >= day_start:
                 today += dollars
+            if e.baseline:
+                continue  # where a session stood when first seen: no spend, and it says nothing about rates
             if e.chat is not None:
-                month_chats.add(e.chat)
+                chats[e.chat] = chats.get(e.chat, 0.0) + dollars
             with_rate, without_rate = with_rate + (rate is not None), without_rate + (rate is None)
             first_party = first_party and e.provider == _FIRST_PARTY
             key = e.canonical or e.model
@@ -355,12 +405,12 @@ class Ledger:
         counted = with_rate + without_rate
         return SpendSummary(
             ts=at.isoformat(timespec="seconds").replace("+00:00", "Z"),
-            has_ledger=bool(self.entries),
+            has_ledger=any(not e.baseline for e in self.entries),
             month=month_start.strftime("%Y-%m"),
             total=round(total, 4),
             today=round(today, 4),
             models=sorted(rows.values(), key=lambda r: (-r.dollars, r.name)),
-            chats=[SpendChat(chat=c, dollars=round(chats[c], 4)) for c in sorted(month_chats)],
+            chats=[SpendChat(chat=c, dollars=round(chats[c], 4)) for c in sorted(chats)],
             thresholds=list(pricing.thresholds),
             rates="list" if not with_rate else ("configured" if not without_rate else "mixed"),
             plan=bool(counted) and first_party and not any(env.get(k) for k in _KEY_ENV),

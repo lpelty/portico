@@ -185,14 +185,58 @@ def test_no_rate_uses_the_engines_figure_times_the_multiplier(tmp_path: Path) ->
     assert [(r.model, r.dollars) for r in found.models] == [("a", 9.0), ("b", 0.0)]
 
 
-def test_this_chat_is_its_whole_spend(tmp_path: Path) -> None:
+def test_a_chats_figure_is_the_months_like_the_rest(tmp_path: Path) -> None:
     book = ledger(tmp_path)
     book.record(4, "s4", {"m": usage(100, cost=1.0)}, at("2026-10-20T12:00:00Z"))
     book.record(4, "s4", {"m": usage(300, cost=3.0)}, NOV)
     book.record(5, "s5", {"m": usage(100, cost=0.5)}, at("2026-10-20T12:00:00Z"))  # nothing this month: not listed
     found = book.summary(Pricing(), NOV, CHICAGO)
     assert found.total == 2.0
-    assert [(c.chat, c.dollars) for c in found.chats] == [(4, 3.0)]
+    assert [(c.chat, c.dollars) for c in found.chats] == [(4, 2.0)]
+
+
+def test_totals_that_restarted_are_picked_up_exactly_after_a_gateway_restart(tmp_path: Path) -> None:
+    # 250, then a drop to 40 (taken whole): the lines add up to 290, but the engine stands at 40.
+    book = ledger(tmp_path)
+    book.record(1, "s1", {"m": usage(250, cost=2.5)}, NOV)
+    book.record(1, "s1", {"m": usage(40, cost=0.4)}, NOV)
+    again = ledger(tmp_path)
+    written = again.record(1, "s1", {"m": usage(60, cost=0.6)}, NOV)
+    assert [(e.input, e.cost) for e in written] == [(20, 0.2)]
+
+
+def test_a_resumed_session_the_ledger_never_saw_sets_its_starting_point_and_counts_nothing(tmp_path: Path) -> None:
+    # A chat from before the ledger existed: its totals hold its whole history.
+    book = ledger(tmp_path)
+    assert book.record(1, "old", {"m": usage(5_000_000, cost=80.0)}, NOV, resumed=True) == []
+    found = book.summary(Pricing(), NOV, CHICAGO)
+    assert (found.has_ledger, found.total, found.today, found.models, found.chats) == (False, 0.0, 0.0, [], [])
+    # From there on it is counted, also after a gateway restart.
+    written = ledger(tmp_path).record(1, "old", {"m": usage(5_000_100, cost=80.5)}, NOV, resumed=True)
+    assert [(e.input, e.cost) for e in written] == [(100, 0.5)]
+
+
+def test_a_resumed_session_the_ledger_knows_is_counted_as_ever(tmp_path: Path) -> None:
+    book = ledger(tmp_path)
+    book.record(1, "s1", {"m": usage(100, cost=1.0)}, NOV)
+    again = ledger(tmp_path)
+    # A model it had not used before is new spend, not a starting point.
+    written = again.record(1, "s1", {"m": usage(150, cost=1.5), "other": usage(30, cost=0.3)}, NOV, resumed=True)
+    assert [(e.model, e.input) for e in written] == [("m", 50), ("other", 30)]
+
+
+def test_a_new_session_is_counted_from_its_first_turn(tmp_path: Path) -> None:
+    written = ledger(tmp_path).record(1, "fresh", {"m": usage(100, cost=1.0)}, NOV, resumed=False)
+    assert [(e.input, e.cost) for e in written] == [(100, 1.0)]
+
+
+def test_a_line_cut_short_does_not_take_the_next_line_with_it(tmp_path: Path) -> None:
+    book = ledger(tmp_path)
+    book.record(1, "s1", {"m": usage(100, cost=1.0)}, NOV)
+    with (tmp_path / "spend.jsonl").open("a") as f:
+        f.write('{"ts":"2026-11-15T18:00:01Z","model":"m","inp')  # the gateway stopped mid-write: no newline
+    book.record(None, None, {"m": usage(7, cost=0.07)}, NOV)
+    assert [e.input for e in ledger(tmp_path).entries] == [100, 7]
 
 
 def test_an_empty_ledger_says_so(tmp_path: Path) -> None:
