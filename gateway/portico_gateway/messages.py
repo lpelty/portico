@@ -49,6 +49,8 @@ ProposalState = Literal["pending", "started", "dismissed"]
 AGENTS_CAPABILITY = "agents.v1"
 # v0.21: the app can show background commands and Monitors (``agent.started.task``) in its tray.
 TASKS_CAPABILITY = "tasks.v1"
+# v0.30: the capability, on both sides, for the month's spend (``spend.summary``).
+SPEND_CAPABILITY = "spend.v1"
 
 # v0.22: the capability an app lists when it can dock a message from the
 # deployment (``deployment.message``) above the message box. Only such an app
@@ -1179,6 +1181,50 @@ class ContextUsage(Envelope):
     model_name: str | None = None
 
 
+class SpendModelRow(Strict):
+    """v0.30: one model's share of the month. ``tokens`` is the four counts added up."""
+
+    model: str
+    name: str
+    tokens: int
+    input: int
+    output: int
+    cache_read: int
+    cache_write: int
+    dollars: float
+
+
+class SpendChat(Strict):
+    """v0.30: what one chat has spent, over the whole ledger (not only this month)."""
+
+    chat: int
+    dollars: float
+
+
+class SpendSummary(Envelope):
+    """v0.30 (``spend.v1``): what ran through this gateway this month, in dollars.
+
+    Sent after ``hello`` and after each turn that spent anything. ``month``
+    is the machine's local month (``2026-11``); ``total``, ``today`` and
+    ``models`` cover it, from local midnight on the 1st. ``chats`` lists each
+    chat with spend this month. ``rates`` says where the prices came from:
+    ``configured`` (``[spend] rates``), ``list`` (the engine's own figure) or
+    ``mixed``. ``plan``: everything ran on a first-party sign-in with no API
+    key, so a subscription is what is billed. A reading, not history: no ``seq``.
+    """
+
+    type: Literal["spend.summary"] = "spend.summary"
+    has_ledger: bool
+    month: str
+    total: float
+    today: float
+    models: list[SpendModelRow] = []
+    chats: list[SpendChat] = []
+    thresholds: list[float] = []
+    rates: Literal["list", "configured", "mixed"] = "list"
+    plan: bool = False
+
+
 class ChatCompacted(Envelope):
     """The engine summarized earlier conversation to make room."""
 
@@ -2084,6 +2130,7 @@ SERVER_TYPES: tuple[type[Envelope], ...] = (
     FilesRoots,
     StatusSet,
     ContextUsage,
+    SpendSummary,
     ChatCompacted,
     SessionRenewed,
     FilesResults,
@@ -2453,6 +2500,26 @@ def example_messages() -> dict[str, BaseModel]:
         StatusSet(ts=_TS, chat=1, seq=51, text="Preparing the workspace..."),
         ContextUsage(
             ts=_TS, chat=1, percent=62.4, model="claude-opus-5-5", model_name="Claude Opus 5.5 (work)"
+        ),
+        SpendSummary(
+            ts=_TS,
+            has_ledger=True,
+            month="2026-11",
+            total=350.2,
+            today=18.4,
+            models=[
+                SpendModelRow(
+                    model="claude-opus-5-5", name="Opus 5.5", tokens=41_200_000,
+                    input=1_200_000, output=900_000, cache_read=36_000_000, cache_write=3_100_000, dollars=310.2,
+                ),
+                SpendModelRow(
+                    model="claude-sonnet-5-5", name="Sonnet 5.5", tokens=12_000_000,
+                    input=400_000, output=300_000, cache_read=10_500_000, cache_write=800_000, dollars=40.0,
+                ),
+            ],
+            chats=[SpendChat(chat=1, dollars=2.15)],
+            thresholds=[2200, 5000],
+            rates="configured",
         ),
         ChatCompacted(ts=_TS, chat=1, seq=52, trigger="auto"),
         SessionRenewed(

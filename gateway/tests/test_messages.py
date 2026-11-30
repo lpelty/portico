@@ -58,6 +58,7 @@ EXPECTED_KEYS = {
     "server.files.roots",
     "server.status.set",
     "server.context.usage",
+    "server.spend.summary",
     "server.chat.compacted",
     "server.session.renewed",
     "server.files.results",
@@ -170,7 +171,8 @@ def test_every_type_has_schema_def_and_example():
     # v0.25's signin.wait, signin.open, signin.stop, signin.code
     # v0.27's team.* (11 app → gateway, 3 gateway → app)
     # v0.28's thread.discard, chat.retitle, team.share.card
-    assert len(ex) == 125
+    # v0.30's spend.summary
+    assert len(ex) == 126
     assert set(ex) == EXPECTED_KEYS
 
 

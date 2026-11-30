@@ -214,6 +214,8 @@ class EngineCallbacks(Protocol):
 
     async def on_compacted(self, trigger: str) -> None: ...
 
+    # Optional (v0.30): ``async def on_usage(self, model_usage: dict, session_id: str | None)``
+    # hears each result's per-model usage, the engine's running totals for that session.
     # Optional (v0.10), so not part of the checked protocol:
     # ``async def on_show(self, paths: list[str]) -> str | Shown | None``
     # shows the files (v0.17: or http(s) addresses) in the viewer, all or
@@ -1652,6 +1654,8 @@ class SDKEngine:
                         peer_notice(peer, self.chat, _now(), getattr(self._callbacks, "peer_label", None))
                     )
                 self._errors.note(msg)
+                if isinstance(msg, ResultMessage):
+                    await self._note_usage(msg)
                 for event in translate(msg, self.chat, self.turn, self.agents):
                     if isinstance(event, TurnFinished):
                         self._finished_turn = event.turn
@@ -1671,6 +1675,21 @@ class SDKEngine:
         self._init_seen.set()
         await self._report_lost_work()
         await self._report_lost_turn()
+
+    async def _note_usage(self, msg: ResultMessage) -> None:
+        """v0.30: a result's per-model usage (running totals for the session) goes to the owner, if it listens.
+
+        Before the result's own events, so the spend is noted by the time the
+        turn is reported finished. Never breaks the turn.
+        """
+        note = getattr(self._callbacks, "on_usage", None)
+        usage = getattr(msg, "model_usage", None)
+        if note is None or not isinstance(usage, Mapping) or not usage:
+            return
+        try:
+            await note(dict(usage), getattr(msg, "session_id", None) or self.session_id)
+        except Exception:
+            log.exception("chat %s: could not note the turn's usage", self.chat)
 
     def _between_turns(self) -> bool:
         """A turn has run and none is in flight (the last one's result has come)."""

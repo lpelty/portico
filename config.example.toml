@@ -234,3 +234,20 @@
 ## The card's text. Unset: "Your Claude sign-in has run out. Sign in in your browser; this
 ## conversation carries on by itself when you're done."
 ## e.g. body = "Your Claude sign-in has run out."  (not set by default)
+
+# [spend]
+## Every dollar figure in the spend display is multiplied by this: 0.9 for ten percent off list
+## price. Above 0.
+# multiplier = 1.0
+## Up to two monthly dollar amounts, the lower first. The sidebar's month-to-date figure takes a
+## warning colour past the first and a stronger one past the second, and the breakdown shows the
+## total against the first. Empty: no thresholds.
+# thresholds = []
+## Prices per model, in dollars per million tokens: `input` and `output`, and optionally
+## `cache_read` (unset: a tenth of `input`), `cache_write` (a five-minute cache write; unset:
+## `input` times 1.25) and `cache_write_1h` (unset: `cache_write` times 1.6). The key is the model's
+## name (`claude-opus-5-5`) or any part of the id the provider sends (a Bedrock id such as
+## `us.anthropic.claude-opus-5-5-v1:0` is found by `claude-opus-5-5`). The whole ledger is priced
+## again from these each time it is read, so a rate entered later reprices the month. A model with
+## no entry uses the engine's own dollar figure (list price).
+# rates = {}

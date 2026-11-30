@@ -222,6 +222,7 @@ from .messages import (
     TASKS_CAPABILITY,
     MESSAGES_ATTACHMENTS_CAPABILITY,
     SERVICES_STUCK_CAPABILITY,
+    SPEND_CAPABILITY,
     THREADS_CAPABILITY,
     AgentCommand,
     Artifact,
@@ -298,6 +299,7 @@ from .messages import (
     ViewerResult,
     ViewerSettings,
     ServicesStatus,
+    SpendSummary,
     TEAM_CAPABILITY,
     TeamCheck,
     TeamGet,
@@ -374,6 +376,7 @@ from . import deployment_messages as dmsg
 from . import spaces as spaces_mod
 from .spaces import Space, SpaceError, SpacesWatcher
 from .viewer import MARKS_CAPABILITY, SHOW_CAPABILITY, STOPPED, VIEWER_CAPABILITY, ViewerBridge
+from .spend import LEDGER_NAME as SPEND_LEDGER_NAME, Ledger as SpendLedger
 from .titles import REPLY_CHARS, TITLE_TIMEOUT, Titler, generate_title
 from .team import INTERVALS as TEAM_INTERVALS
 from .team import TeamMonitor, TeamSource
@@ -658,6 +661,7 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
     gaps are harmless, the app only skips what it has already seen.
     ``chat.queue`` and ``chat.queued`` go only to an app with ``queue.v1``.
     ``models`` goes only to an app with ``models.v1`` (v0.15).
+    ``spend.summary`` goes only to an app with ``spend.v1`` (v0.30).
     ``thread.proposal`` goes only to an app with ``threads.v1`` (v0.16).
     ``deployment.message`` goes only to an app with ``messages.deployment.v1`` (v0.22).
     ``app.*`` goes only to an app with ``apps.v1`` (v0.18), live or in a ``chat.history``.
@@ -665,6 +669,8 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
     ``user.text`` reaches an app without ``messages.attachments.v1`` with its attachment
     block in ``text`` and no ``attachments`` (v0.19), live or in a ``chat.history``.
     """
+    if isinstance(msg, SpendSummary) and SPEND_CAPABILITY not in capabilities:
+        return None  # v0.30: an app that did not declare spend.v1 cannot decode spend.summary
     if isinstance(msg, ServicesStatus) and SERVICES_STUCK_CAPABILITY not in capabilities:
         if any(s.state == "stuck" for s in msg.services):
             msg = msg.model_copy(
@@ -771,6 +777,10 @@ class ChatCallbacks:
 
     async def on_compacted(self, trigger: str) -> None:
         await self.server.compacted(self.chat, trigger)
+
+    async def on_usage(self, model_usage: dict[str, Any], session_id: str | None) -> None:
+        """v0.30: a turn's per-model usage, for the spend ledger."""
+        self.server.note_usage(self.chat, session_id, model_usage)
 
     async def on_show(self, paths: list[str]) -> str | Shown | None:
         return await self.server.show_files(self.chat, paths)
@@ -1185,6 +1195,8 @@ class GatewayServer:
         # from the command line); ``None`` keeps first-line titles.
         self.titler = titler
         self.title_timeout = TITLE_TIMEOUT
+        # v0.30: what ran through this gateway, one line per model per turn (``spend.py``).
+        self.spend = SpendLedger(state.path / SPEND_LEDGER_NAME)
         # v0.11: the deployment's ``[sessions] next_number`` command's bound,
         # and the number it gave for the welcome when the gateway started
         # with no live session (``None``: Portico's own counter).
@@ -1734,6 +1746,12 @@ class GatewayServer:
             self._config_stale_sent = True  # ``hello`` says it; no separate ``config.stale`` needed
         await self._send(conn, hello_for(self.config, self.epoch, self.version, self.plugins, config_stale=stale, layers=self.config_layers))
         await self._send(conn, self.chat_list())
+        if SPEND_CAPABILITY in _capabilities(conn):
+            # v0.30: the month's spend as it stands (also how a new month's zero arrives).
+            try:
+                await self._send(conn, self.spend_summary())
+            except Exception:
+                log.exception("could not send the spend summary")
         # v0.4: every connection hears the services as they stand (an empty
         # list when the deployment lists none: the app has its own Gateway row).
         await self._send(conn, ServicesStatus(ts=_now(), services=self.services.snapshot()))
@@ -2606,6 +2624,24 @@ class GatewayServer:
         elif self._queues.get(chat.number):
             # Its own task: a log step waiting on ``finished`` runs first.
             self._spawn(self._send_queued(chat), name=f"portico-queued-{chat.number}")
+
+    # --- spend (v0.30) --------------------------------------------------------------
+
+    def spend_summary(self) -> SpendSummary:
+        """The month's spend as it stands, priced with ``[spend]``."""
+        return self.spend.summary(self.config.spend)
+
+    def note_usage(self, chat: Chat | None, session: str | None, model_usage: Any) -> None:
+        """A result's per-model usage goes to the ledger; when it added anything, every app hears the new summary.
+
+        ``chat`` None is a call outside any chat (a title). Never raises.
+        """
+        try:
+            written = self.spend.record(chat.number if chat is not None else None, session, model_usage)
+            if written:
+                self._spawn(self.broadcast(self.spend_summary()), name="portico-spend")
+        except Exception:
+            log.exception("could not note a turn's usage")
 
     async def _report_context(self, chat: Chat, engine: Engine) -> None:
         """After a turn: how full the context is, as ``context.usage``; kept on the record.

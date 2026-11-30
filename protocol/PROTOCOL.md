@@ -105,7 +105,8 @@ with `task`; see Subagents and workflows); v0.22: `messages.deployment.v1`
 [Comments](#comments-v023)), declared for future use; v0.25: `signin.v1`
 (it docks the sign-in card from `signin.wait`; see
 [Signing in again](#signing-in-again-v025)); v0.27: `team.v1` (it draws
-team knowledge; see [Team knowledge](#team-knowledge-v027)). Absent
+team knowledge; see [Team knowledge](#team-knowledge-v027)); v0.30: `spend.v1`
+(it shows the month's spend from `spend.summary`). Absent
 (an older app) is the empty list. A gateway before v0.10 is strict about
 fields and refuses a `hello` carrying `capabilities` with
 `error code=protocol.invalid`; an app that may meet one sends it only to a
@@ -574,7 +575,8 @@ send `deployment.message` to an app that lists it too, and `spaces.act` as
 well when `[spaces] act` is, so the app acts on `space-action:` links;
 v0.25: `history.times.v1` always, so the app trusts the times of a
 transcript replay, see `chat.history`, and `signin.v1` always, see
-[Signing in again](#signing-in-again-v025)).
+[Signing in again](#signing-in-again-v025); v0.30: `spend.v1` always, so the
+gateway may send `spend.summary` to an app that lists it too).
 Always followed by `chat.list`, so the app has the
 sidebar before anything else arrives, and then (v0.4) `services.status`,
 (v0.11) any kept `chat.commands` and (v0.15) a kept `models` per live session.
@@ -1020,6 +1022,31 @@ e.g. `Claude Opus 5.5 (work)`; the app shows it instead of the id). After a turn
 session's context window is. Not stamped (a reading, not history); the
 last value is the chat's `context_percent` in `chat.list`. Absent when the
 engine cannot say.
+
+### `spend.summary` — `SpendSummary` *(v0.30, `spend.v1`)*
+`has_ledger`, `month`, `total`, `today`, `models: [{model, name, tokens,
+input, output, cache_read, cache_write, dollars}]`, `chats: [{chat,
+dollars}]`, `thresholds: [number]`, `rates: "list" | "configured" |
+"mixed"`, `plan`. What ran through this gateway this month, in dollars.
+Sent after `hello`'s `chat.list` and after each turn (and each title call)
+that used any tokens, only to an app whose `hello` lists `spend.v1`.
+
+The gateway keeps a ledger in its state directory (`spend.jsonl`): one line
+per model per turn, the instant in UTC, the token counts, and the engine's
+own dollar figure. `month` is the machine's **local** month (`2026-11`):
+`total`, `today` and `models` count from local midnight on the 1st and
+local midnight today, whatever zone the lines were written in. `models` is
+largest `dollars` first; `tokens` is the four counts added up; `name` is a
+short name for the row (`Opus 5.5`). `chats` lists each chat with a line
+this month, with that chat's dollars over the whole ledger. `dollars` are
+worked out at read time from `[spend] rates` times `[spend] multiplier`; a
+model with no rate uses the engine's own figure. `rates` says which
+applied; `thresholds` is `[spend] thresholds`. `plan` is true when every
+line this month ran on a first-party sign-in with no API key in the
+gateway's environment: a subscription is what is billed, and the figure is
+what the same use would cost at the rates. `has_ledger` false: nothing has
+been recorded yet, and the app shows no figure. Not stamped (a reading, not
+history).
 
 ### `chat.compacted` — `ChatCompacted`
 `chat`, `trigger: "auto" | "manual"`, `seq`. The engine is summarizing

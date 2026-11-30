@@ -19,7 +19,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
-from .messages import APPS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, FILES_EDITED_CAPABILITY, FILES_EXTRA_CAPABILITY, HISTORY_TIMES_CAPABILITY, SIGNIN_CAPABILITY, MESSAGES_ATTACHMENTS_CAPABILITY, TASKS_CAPABILITY, THREADS_CAPABILITY, THREADS_NEW_CAPABILITY, RETITLE_CAPABILITY, Action, Brand, HelloServer, LabItem, PermissionMode, Person, Presentation, Root, TeamHello, ViewerDefaults, Voice, ELEVENLABS_LAB, READ_ALOUD_LAB
+from .spend import Pricing
+from .messages import APPS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, FILES_EDITED_CAPABILITY, FILES_EXTRA_CAPABILITY, HISTORY_TIMES_CAPABILITY, SIGNIN_CAPABILITY, SPEND_CAPABILITY, MESSAGES_ATTACHMENTS_CAPABILITY, TASKS_CAPABILITY, THREADS_CAPABILITY, THREADS_NEW_CAPABILITY, RETITLE_CAPABILITY, Action, Brand, HelloServer, LabItem, PermissionMode, Person, Presentation, Root, TeamHello, ViewerDefaults, Voice, ELEVENLABS_LAB, READ_ALOUD_LAB
 
 if TYPE_CHECKING:
     from .plugins import Plugins
@@ -48,6 +49,8 @@ CAPABILITIES: list[str] = [
     # v0.25: replayed history carries the transcript's real times; a turn that
     # fails on an expired sign-in waits for an app that lists ``signin.v1`` too.
     HISTORY_TIMES_CAPABILITY, SIGNIN_CAPABILITY,
+    # v0.30: the month's spend (``spend.summary``), for an app that lists it too.
+    SPEND_CAPABILITY,
 ]
 
 # v0.8: advertised when the deployment can restart all its services at once
@@ -636,6 +639,8 @@ class Config(BaseModel):
     voice: VoiceConfig = VoiceConfig()
     # v0.25: the sign-ins a turn waits on (``[signin.aws-sso]``, ``[signin.claude]``).
     signin: SigninConfig = Field(default_factory=SigninConfig)
+    # v0.30: how the spend ledger is priced, and the monthly thresholds (``[spend]``).
+    spend: Pricing = Field(default_factory=Pricing)
 
     @field_validator("title_model")
     @classmethod
