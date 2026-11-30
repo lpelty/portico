@@ -116,8 +116,9 @@ A deployment that keeps its `config.toml` in a git repository adds
 
 ### Spend (v0.30)
 
-The sidebar's footer shows what ran through Portico on this Mac this month, in
-dollars, between the name and the gear; a click opens a breakdown by model
+With Settings › General › Spend turned on (it is off by default, and the
+choice is each person's), the sidebar's footer shows what ran through Portico
+on this Mac this month, in dollars, between the name and the gear; a click opens a breakdown by model
 (tokens and dollars), with today and the conversation on screen. The month
 runs from midnight on the 1st in the Mac's own time zone.
 

@@ -1,14 +1,21 @@
 import SwiftUI
 
 /// v0.30: the month-to-date spend in the sidebar's footer, between the name
-/// and the gear. A click opens the breakdown. Nothing is drawn until the
+/// and the gear. A click opens the breakdown. Nothing is drawn unless the
+/// person turned it on (Settings › General › Spend; off by default) and the
 /// gateway has recorded any spend.
 struct SpendFigure: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var settings: Settings
     @State private var shown = false
 
+    /// Whether the footer draws the figure: the setting is on and there is something to show.
+    static func visible(setting: Bool, summary: SpendSummary?) -> Bool {
+        setting && summary?.hasLedger == true
+    }
+
     var body: some View {
-        if let summary = model.spend, summary.hasLedger {
+        if let summary = model.spend, Self.visible(setting: settings.spendShown, summary: summary) {
             let spend = SpendPresentation(summary, chat: model.selected)
             Button { shown.toggle() } label: {
                 Text(spend.figure)

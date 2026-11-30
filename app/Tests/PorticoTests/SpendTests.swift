@@ -134,3 +134,28 @@ extension SpendTests {
         XCTAssertNil(model.spend)
     }
 }
+
+extension SpendTests {
+    func testTheFigureIsOffUntilThePersonTurnsItOnAndTheChoiceIsKept() throws {
+        let suite = "spend-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = Settings(defaults: defaults)
+        XCTAssertFalse(settings.spendShown, "off by default")
+        let recorded = SpendSummary(hasLedger: true, month: "2026-11", total: 5, today: 1)
+        XCTAssertFalse(SpendFigure.visible(setting: settings.spendShown, summary: recorded))
+        settings.spendShown = true
+        XCTAssertTrue(SpendFigure.visible(setting: settings.spendShown, summary: recorded))
+        XCTAssertTrue(Settings(defaults: defaults).spendShown, "kept across launches")
+        XCTAssertFalse(SpendFigure.visible(setting: true, summary: nil))
+        XCTAssertFalse(
+            SpendFigure.visible(setting: true, summary: SpendSummary(hasLedger: false, month: "2026-11", total: 0, today: 0)))
+    }
+
+    func testTheSettingsSectionIsThereOnlyOnAGatewayWithSpendV1() {
+        XCTAssertEqual(GeneralSettingsPresentation.sectionTitles(capabilities: ["spend.v1"]), ["Folder", "Viewer", "Spend"])
+        XCTAssertEqual(
+            GeneralSettingsPresentation.sectionTitles(capabilities: ["spaces.v1", "spend.v1"]), ["Folder", "Viewer", "Spaces", "Spend"])
+        XCTAssertFalse(GeneralSettingsPresentation.sectionTitles(capabilities: []).contains("Spend"))
+    }
+}

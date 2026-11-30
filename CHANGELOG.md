@@ -4,10 +4,13 @@
 
 The sidebar shows what you have spent this month.
 
-- **A dollar figure in the sidebar's footer.** Between your name and the
+- **A dollar figure in the sidebar's footer, when you turn it on.**
+  Settings › General › Spend, off by default. Between your name and the
   gear: what ran through Portico on this Mac since the 1st of the month, in
   dollars. It appears once anything has been recorded, and starts again at
-  midnight on the 1st, by this Mac's clock and time zone.
+  midnight on the 1st, by this Mac's clock and time zone. The record is
+  kept whether or not the figure is shown, so turning it on later shows the
+  month so far.
 - **A click shows where it went.** The month's total, today, the
   conversation on screen, and one line per model with its tokens and
   dollars.
