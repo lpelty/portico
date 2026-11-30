@@ -26,6 +26,10 @@ The conversation keeps each message's height once it has measured it.
   measured.
 - **The page keys scroll at once** when the conversation itself has the
   focus, rather than gliding.
+- **A step you opened stays open.** A single step's row (a Read, a Bash
+  command) that you opened to see its input stays open when you scroll
+  away and come back, for as long as the app runs, the way an opened run
+  of steps does.
 - **A picture's place is its size before it loads.** A sent picture's
   thumbnail used to start as a grey box of one fixed size and change size
   when the picture arrived, which moved the text under it. The box now has

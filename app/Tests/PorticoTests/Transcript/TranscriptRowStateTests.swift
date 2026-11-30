@@ -4,10 +4,10 @@ import XCTest
 
 @testable import Portico
 
-/// PORT-37: rows that keep something for themselves. The list builds a row's view when
-/// the row comes into view and lets it go when it leaves, so what a view keeps (a tool
-/// row's open disclosure, a picture it loaded) must not leave the row at a height its
-/// next view does not draw. And the controls on a reply, each row now in a hosted view
+/// PORT-37: the list builds a row's view when the row comes into view and lets it go
+/// when it leaves, so what the row draws must not rest on what a view kept: a tool row's
+/// opened state is kept for the conversation, and a picture's size is read from its file
+/// before it loads. And the controls on a reply, each row now in a hosted view
 /// of its own, still do what they did.
 @MainActor
 final class TranscriptRowStateTests: TranscriptHostedTestCase {
@@ -109,11 +109,13 @@ final class TranscriptRowStateTests: TranscriptHostedTestCase {
         return (id, try XCTUnwrap(found, "the tool row's button").element)
     }
 
-    /// A tool row is opened (its disclosure is the view's own state), scrolled far out of
-    /// view and back. Its view is a new one when it comes back, folded: the row is at its
-    /// folded height from the first moment, with no change after, and the row and its
-    /// hosted view are as tall as a fresh measure.
-    func testAnOpenedToolRowScrolledAwayComesBackFoldedAtItsFoldedHeight() throws {
+    /// A tool row the person opened stays open for the conversation while the app runs,
+    /// as an opened run of tool rows does. Opened, scrolled far out of view and back: its
+    /// view is a new one when it comes back, and it is open, at the height kept for it,
+    /// from the first moment and with no change after. Nothing is measured again for it
+    /// on the way, off screen it keeps the open height, and at another width it is
+    /// measured open.
+    func testAnOpenedToolRowScrolledAwayComesBackOpenAtItsKeptHeight() throws {
         probe()
         let model = try sample(turns: 93)
         let hosted = try host(model, width: 737)
@@ -128,16 +130,67 @@ final class TranscriptRowStateTests: TranscriptHostedTestCase {
         spin(0.5)
         let open = try XCTUnwrap(frame(row.id)).height
         XCTAssertGreaterThan(open, folded + 10, "the row opened")
-        XCTAssertEqual(try builtRowMismatches(hosted, "open").bad.filter { !$0.contains(row.id) }, [], "the rows round it are right")
+        XCTAssertTrue(ToolRunFolds.shared.isOpen(ToolRunFolds.rowKey(chat: 3, toolUseId: "tool-43-0")), "kept for the conversation")
+        XCTAssertEqual(try builtRowMismatches(hosted, "open").bad, [], "the row and the rows round it are right")
         XCTAssertEqual(try XCTUnwrap(frame(try personMessage(turn: 43, in: model))).minY, ConversationView.topInset, accuracy: 1, "the message above kept its place")
         personScroll(hosted, to: Self.doc(hosted))
         settle(hosted)
         let list = try XCTUnwrap(TranscriptProbe.list(hosted.scroll))
-        XCTAssertEqual(list.rowHeights[row.id], folded, "its view gone, the row is measured as a new view draws it: folded")
+        XCTAssertNil(frame(row.id), "its view is gone")
+        XCTAssertEqual(list.rowHeights[row.id], open, "off screen the row keeps its open height")
+        let measures = list.counts.measures
         model.jumpToMessage(try personMessage(turn: 43, in: model), chat: 3)
         let seen = Set(heights(of: row.id, for: 0.6))
-        print("PORT37 tool-row folded=\(folded) open=\(open) backInView=\(seen.sorted())")
-        XCTAssertEqual(seen, [folded], "back in view it is folded, at one height throughout")
+        print("PORT37 tool-row folded=\(folded) open=\(open) backInView=\(seen.sorted()) measuredAgain=\(list.counts.measures - measures)")
+        XCTAssertEqual(seen, [open], "back in view it is open, at one height throughout")
+        XCTAssertEqual(list.counts.measures, measures, "nothing was measured again for it to come back")
+        XCTAssertEqual(try builtRowMismatches(hosted, "back in view").bad, [])
+        // Off screen again, another width: measured there as it is, open (taller than folded).
+        personScroll(hosted, to: Self.doc(hosted))
+        settle(hosted)
+        resize(hosted, from: 737, to: 600)
+        settle(hosted)
+        XCTAssertGreaterThan(try XCTUnwrap(list.rowHeights[row.id]), folded + 10, "at another width the row is measured open")
+        resize(hosted, from: 600, to: 737)
+        settle(hosted)
+        XCTAssertEqual(list.rowHeights[row.id], open)
+        // Pressed again it folds, and that is kept too.
+        model.jumpToMessage(try personMessage(turn: 43, in: model), chat: 3)
+        spin(0.5)
+        XCTAssertTrue(try toolRow(turn: 43, in: hosted, model: model).button.accessibilityPerformPress?() ?? false)
+        spin(0.5)
+        XCTAssertEqual(try XCTUnwrap(frame(row.id)).height, folded, "folded again")
+        XCTAssertEqual(try builtRowMismatches(hosted, "folded again").bad, [])
+    }
+
+    /// A tool row inside an open run of tool rows keeps its opened state the same way: the
+    /// run, scrolled away and back, comes back with that row open, at one height.
+    func testAToolRowOpenedInsideAnOpenRunComesBackOpenAtItsKeptHeight() throws {
+        probe()
+        let model = try sample(turns: 93, longRun: 40)
+        let hosted = try host(model, width: 737)
+        defer { hosted.close() }
+        settle(hosted)
+        let run = TranscriptSample.longRunID(turn: 40)
+        model.jumpToMessage(try personMessage(turn: 40, in: model), chat: 3)
+        spin(0.4)
+        ToolRunFolds.shared.toggle(TranscriptSample.longRunKey(turn: 40))
+        spin(0.5)
+        let runOpen = try XCTUnwrap(frame(run), "the run is on screen, open").height
+        let found = accessibilityElements(hosted).first { $0.role == "AXButton" && $0.label.contains("notes-40-0.md") }
+        XCTAssertTrue(try XCTUnwrap(found, "the run's first tool row").element.accessibilityPerformPress?() ?? false)
+        spin(0.5)
+        let withRowOpen = try XCTUnwrap(frame(run)).height
+        XCTAssertGreaterThan(withRowOpen, runOpen + 10, "the row inside the run opened")
+        XCTAssertEqual(try builtRowMismatches(hosted, "a row in the run open").bad, [])
+        personScroll(hosted, to: Self.doc(hosted))
+        settle(hosted)
+        let list = try XCTUnwrap(TranscriptProbe.list(hosted.scroll))
+        XCTAssertEqual(list.rowHeights[run], withRowOpen, "off screen the run keeps its height")
+        model.jumpToMessage(try personMessage(turn: 40, in: model), chat: 3)
+        let seen = Set(heights(of: run, for: 0.6))
+        print("PORT37 run-row runOpen=\(runOpen) withRowOpen=\(withRowOpen) backInView=\(seen.sorted())")
+        XCTAssertEqual(seen, [withRowOpen], "back in view the run is as it was left, at one height throughout")
         XCTAssertEqual(try builtRowMismatches(hosted, "back in view").bad, [])
     }
 

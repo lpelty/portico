@@ -38,22 +38,6 @@ final class TranscriptListTests: XCTestCase {
         }
     }
 
-    /// A row that keeps a fold for itself in its view's own state, as a tool row does: it
-    /// opens when told by name, and the state goes when the view does.
-    private struct KeepsItsOwnFold: View {
-        static let toggle = Notification.Name("TranscriptListTests.toggle")
-        let id: String
-        let height: CGFloat
-        @State private var open = false
-
-        var body: some View {
-            Color.clear.frame(height: height + (open ? 300 : 0))
-                .onReceive(NotificationCenter.default.publisher(for: Self.toggle)) { note in
-                    if note.object as? String == id { open.toggle() }
-                }
-        }
-    }
-
     /// A row that reads what rows read from their environment.
     private struct Reads: View {
         let rows: Rows
@@ -93,7 +77,7 @@ final class TranscriptListTests: XCTestCase {
                     return AnyView(VStack(spacing: 0) {
                         Reads(rows: rows, height: 0)
                         Folds(fold: rows.fold, id: entry.id, height: 0)
-                        KeepsItsOwnFold(id: entry.id, height: CGFloat(Int(text) ?? 1))
+                        Color.clear.frame(height: CGFloat(Int(text) ?? 1))
                     })
                 },
                 rowEnvironment: environment, frames: frames, input: input, onRead: { _ in })
@@ -412,25 +396,28 @@ final class TranscriptListTests: XCTestCase {
         XCTAssertEqual(hosted.list.rowHeights["notice:r299"], 500)
     }
 
-    /// A row opens a fold it keeps in its own view (a tool row's disclosure), scrolls out
-    /// of view and comes back. The view it comes back in is a new one, folded, so the
-    /// height kept for the open row is dropped when its view goes: the row is measured
-    /// again folded before it is next shown, and does not change height after it is.
-    func testARowThatKeptAFoldInItsOwnViewComesBackFoldedAtItsFoldedHeight() throws {
+    /// A row opens a fold kept outside its view (as a tool row's is, for the
+    /// conversation), scrolls out of view and comes back. The view it comes back in is a
+    /// new one and draws the fold open, so the height kept for the open row is still
+    /// right: nothing is dropped when its view goes, nothing is measured again, and the
+    /// row is at its kept height from the first moment it is back.
+    func testARowWithAFoldOpenComesBackOpenAtItsKeptHeight() throws {
         let hosted = try host(Self.varied)
         finishPass(hosted)
         hosted.list.scroll(to: "notice:r150", topAt: 0)
         spin(0.1)
-        let folded = CGFloat(Self.varied[150])
-        NotificationCenter.default.post(name: KeepsItsOwnFold.toggle, object: "notice:r150")
+        let open = CGFloat(Self.varied[150]) + 300
+        hosted.rows.fold.open.insert("notice:r150")
         spin(0.15)
-        XCTAssertEqual(hosted.list.rowHeights["notice:r150"], folded + 300, "open: the row is as tall as it draws")
+        XCTAssertEqual(hosted.list.rowHeights["notice:r150"], open, "open: the row is as tall as it draws")
         // Far away: the row's view goes.
         hosted.list.scroll(to: "notice:r20", topAt: 0)
-        spin(0.1)
-        finishPass(hosted)
-        XCTAssertEqual(hosted.list.rowHeights["notice:r150"], folded, "its view gone, the row is measured as a new view draws it")
-        // Back: built folded at the folded height, and it stays so.
+        spin(0.15)
+        XCTAssertNil(hosted.list.builtRows.first { $0.id == "notice:r150" }, "its view is gone")
+        XCTAssertEqual(hosted.list.rowHeights["notice:r150"], open, "its view gone, the row keeps its height")
+        XCTAssertEqual(hosted.list.passLeft, 0, "and nothing is left to measure")
+        let counts = hosted.list.counts
+        // Back: built open at the kept height, and it stays so.
         hosted.list.scroll(to: "notice:r150", topAt: 0)
         var seen: Set<CGFloat> = []
         for _ in 0..<10 {
@@ -440,7 +427,8 @@ final class TranscriptListTests: XCTestCase {
                 XCTAssertEqual(row.hosted.height, row.item.height, "its hosted view is as tall as the row")
             }
         }
-        XCTAssertEqual(seen, [folded], "back on screen it is folded, at one height throughout")
+        XCTAssertEqual(seen, [open], "back on screen it is open, at one height throughout")
+        XCTAssertEqual(hosted.list.counts.measures, counts.measures, "nothing was measured again")
     }
 
     // MARK: What is noted is what is drawn

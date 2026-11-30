@@ -345,8 +345,11 @@ struct ConversationView: View {
     /// What a row draws from the model beyond its entry.
     private func extras(of entry: TranscriptEntry, brief: String?) -> TranscriptRowExtras {
         if entry.id == brief { return .brief(model.thread(of: chat)) }
+        func rowOpen(_ row: ToolRow) -> Bool { folds.isOpen(ToolRunFolds.rowKey(chat: chat, toolUseId: row.toolUseId)) }
         guard case .item(let item) = entry else {
-            return .run(open: folds.isOpen(ToolRunFolds.key(chat: chat, id: entry.id)))
+            var openRows: [String] = []
+            if case .toolRun(_, let rows) = entry { openRows = rows.filter(rowOpen).map(\.toolUseId) }
+            return .run(open: folds.isOpen(ToolRunFolds.key(chat: chat, id: entry.id)), openRows: openRows)
         }
         switch item {
         case .tool(let row):
@@ -354,8 +357,9 @@ struct ConversationView: View {
             let share = model.shareCard(forToolUse: row.toolUseId)
             let app = model.app(forToolUse: row.toolUseId)
             let waiting = model.permissionCard(chat: chat, toolUseId: row.toolUseId) != nil
-            if proposal == nil, share == nil, app == nil, !waiting { return .none }
-            return .tool(proposal: proposal, share: share, app: app, waiting: waiting)
+            let open = rowOpen(row)
+            if proposal == nil, share == nil, app == nil, !waiting, !open { return .none }
+            return .tool(proposal: proposal, share: share, app: app, waiting: waiting, open: open)
         case .card(let card):
             return .card(model.cardStatus(chat: card.chat, id: card.id))
         case .agents:
@@ -697,7 +701,8 @@ struct TranscriptItemView: View {
                 } else {
                     ToolRowView(
                         row: row, folder: folder,
-                        waiting: chat.map { model.permissionCard(chat: $0, toolUseId: row.toolUseId) != nil } ?? false)
+                        waiting: chat.map { model.permissionCard(chat: $0, toolUseId: row.toolUseId) != nil } ?? false,
+                        foldKey: ToolRunFolds.rowKey(chat: chat, toolUseId: row.toolUseId))
                 }
             }
                 .frame(maxWidth: replyWidth, alignment: .leading)

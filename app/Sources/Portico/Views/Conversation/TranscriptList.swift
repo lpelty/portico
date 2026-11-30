@@ -94,14 +94,15 @@ extension EnvironmentValues {
 enum TranscriptRowExtras: Equatable {
     case none
     /// A tool row drawn as its proposal's card, its share's card or its app's page; its
-    /// permission card open.
-    case tool(proposal: ThreadProposal?, share: TeamShareCard?, app: AppState?, waiting: Bool)
+    /// permission card open; the row opened by the person (kept for the session).
+    case tool(proposal: ThreadProposal?, share: TeamShareCard?, app: AppState?, waiting: Bool, open: Bool)
     case card(CardStatus)
     /// The conversation's agents and workflows, which an agents row draws its state from.
     case agents(AgentActivity?)
     case brief(ThreadInfo?)
-    /// A run of tool rows, open or folded (the person's choice, kept for the session).
-    case run(open: Bool)
+    /// A run of tool rows, open or folded, and the rows in it the person opened (their
+    /// choices, kept for the session).
+    case run(open: Bool, openRows: [String])
 }
 
 /// One row as the conversation hands it over.
@@ -366,9 +367,6 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
     private var pending: TranscriptAnchor?
     private var inCycle = false
     private var readsAfresh = false
-    /// Rows whose kept height came from their own view (a fold the row opened, an image
-    /// it loaded): what such a view keeps for itself goes when the view does.
-    private var sizedByItself: Set<String> = []
     /// The stretch of rows (list positions) the change in hand replaced, for the commit.
     private var replaced: TranscriptRowChanges.Replaced?
     private var lastClipSize = CGSize.zero
@@ -662,14 +660,6 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         forRepresentedObjectAt indexPath: IndexPath
     ) {
         guard let cell = item.view as? TranscriptRowCell else { return }
-        // A row that sized itself (it opened a fold of its own) loses that with its view:
-        // the next view of it starts afresh, so the height kept for it is no longer what
-        // it draws. It is measured again as a new view draws it, before it is next shown.
-        if sizedByItself.remove(cell.rowID) != nil, row(of: cell.rowID) != nil {
-            heights.contentChanged(cell.rowID)
-            pass.changed(cell.rowID)
-            DispatchQueue.main.async { [weak self] in self?.startPass() }
-        }
         cell.rowID = ""
         cell.controller.rootView = AnyView(EmptyView())
     }
@@ -797,7 +787,6 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
             let height = max(1, report.size.height.rounded(.up))
             if heights.measured(id) != height {
                 heights.keep(height, for: report.ticket)
-                sizedByItself.insert(id)
                 taken = true
             }
         }
