@@ -155,7 +155,7 @@ import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -222,6 +222,7 @@ from .messages import (
     TASKS_CAPABILITY,
     MESSAGES_ATTACHMENTS_CAPABILITY,
     SERVICES_STUCK_CAPABILITY,
+    SPEND_CAPABILITY,
     THREADS_CAPABILITY,
     AgentCommand,
     Artifact,
@@ -298,6 +299,7 @@ from .messages import (
     ViewerResult,
     ViewerSettings,
     ServicesStatus,
+    SpendSummary,
     TEAM_CAPABILITY,
     TeamCheck,
     TeamGet,
@@ -374,6 +376,7 @@ from . import deployment_messages as dmsg
 from . import spaces as spaces_mod
 from .spaces import Space, SpaceError, SpacesWatcher
 from .viewer import MARKS_CAPABILITY, SHOW_CAPABILITY, STOPPED, VIEWER_CAPABILITY, ViewerBridge
+from .spend import LEDGER_NAME as SPEND_LEDGER_NAME, Ledger as SpendLedger
 from .titles import REPLY_CHARS, TITLE_TIMEOUT, Titler, generate_title
 from .team import INTERVALS as TEAM_INTERVALS
 from .team import TeamMonitor, TeamSource
@@ -392,6 +395,8 @@ HOST = "127.0.0.1"
 MAX_INBOUND_BYTES = 16 * 2**20
 PROTOCOL_PATH = "/v1"
 READY_PREFIX = "PORTICO_READY"
+# v0.30: how often the gateway looks whether the local day has changed, to send the spend summary again.
+SPEND_DAY_INTERVAL = 30.0
 
 # Plain-HTTP limits: a producer call is a small JSON object, a health probe
 # has no body at all. Anything larger is not ours.
@@ -658,6 +663,7 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
     gaps are harmless, the app only skips what it has already seen.
     ``chat.queue`` and ``chat.queued`` go only to an app with ``queue.v1``.
     ``models`` goes only to an app with ``models.v1`` (v0.15).
+    ``spend.summary`` goes only to an app with ``spend.v1`` (v0.30).
     ``thread.proposal`` goes only to an app with ``threads.v1`` (v0.16).
     ``deployment.message`` goes only to an app with ``messages.deployment.v1`` (v0.22).
     ``app.*`` goes only to an app with ``apps.v1`` (v0.18), live or in a ``chat.history``.
@@ -665,6 +671,8 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
     ``user.text`` reaches an app without ``messages.attachments.v1`` with its attachment
     block in ``text`` and no ``attachments`` (v0.19), live or in a ``chat.history``.
     """
+    if isinstance(msg, SpendSummary) and SPEND_CAPABILITY not in capabilities:
+        return None  # v0.30: an app that did not declare spend.v1 cannot decode spend.summary
     if isinstance(msg, ServicesStatus) and SERVICES_STUCK_CAPABILITY not in capabilities:
         if any(s.state == "stuck" for s in msg.services):
             msg = msg.model_copy(
@@ -749,6 +757,9 @@ class ChatCallbacks:
     def __init__(self, server: GatewayServer, chat: Chat) -> None:
         self.server = server
         self.chat = chat
+        # v0.30: the session this engine was started to resume, if any (``_start_engine`` sets it):
+        # its totals may hold spend from before the ledger knew it.
+        self.resumed_session: str | None = None
         # v0.28 (PORT-38): this chat's peer name while threads are on (``_start_engine`` sets it),
         # and whether a message to another session asks first (``[threads] messages``).
         self.peer_name: str | None = None
@@ -771,6 +782,11 @@ class ChatCallbacks:
 
     async def on_compacted(self, trigger: str) -> None:
         await self.server.compacted(self.chat, trigger)
+
+    async def on_usage(self, model_usage: dict[str, Any], session_id: str | None) -> None:
+        """v0.30: a turn's per-model usage, for the spend ledger."""
+        resumed = session_id is not None and session_id == self.resumed_session
+        self.server.note_usage(self.chat, session_id, model_usage, resumed=resumed)
 
     async def on_show(self, paths: list[str]) -> str | Shown | None:
         return await self.server.show_files(self.chat, paths)
@@ -1185,6 +1201,10 @@ class GatewayServer:
         # from the command line); ``None`` keeps first-line titles.
         self.titler = titler
         self.title_timeout = TITLE_TIMEOUT
+        # v0.30: what ran through this gateway, one line per model per turn (``spend.py``).
+        self.spend = SpendLedger(state.path / SPEND_LEDGER_NAME)
+        # The local day the summary was last sent for (``spend_day_check``).
+        self._spend_day: date | None = None
         # v0.11: the deployment's ``[sessions] next_number`` command's bound,
         # and the number it gave for the welcome when the gateway started
         # with no live session (``None``: Portico's own counter).
@@ -1435,6 +1455,7 @@ class GatewayServer:
             self._spawn(self.spaces_watcher.run(), name="portico-spaces")
         dmsg.messages_dir(self.state.path).mkdir(mode=0o700, exist_ok=True)
         self._spawn(self._watch_messages(), name="portico-deployment-messages")
+        self._spawn(self._watch_spend_day(), name="portico-spend-day")
         if callable(getattr(self.engine_factory, "probe_models", None)):
             self._probe_task = self._spawn(self._probe_models(), name="portico-model-probe")
         print(f"{READY_PREFIX} port={self.port}", flush=True)
@@ -1734,6 +1755,13 @@ class GatewayServer:
             self._config_stale_sent = True  # ``hello`` says it; no separate ``config.stale`` needed
         await self._send(conn, hello_for(self.config, self.epoch, self.version, self.plugins, config_stale=stale, layers=self.config_layers))
         await self._send(conn, self.chat_list())
+        if SPEND_CAPABILITY in _capabilities(conn):
+            # v0.30: the month's spend as it stands.
+            try:
+                self._spend_day = datetime.now().astimezone().date()
+                await self._send(conn, self.spend_summary())
+            except Exception:
+                log.exception("could not send the spend summary")
         # v0.4: every connection hears the services as they stand (an empty
         # list when the deployment lists none: the app has its own Gateway row).
         await self._send(conn, ServicesStatus(ts=_now(), services=self.services.snapshot()))
@@ -2006,6 +2034,7 @@ class GatewayServer:
         elif self.threads_on():
             prompt = append_prompt_line(prompt, MAIN_PROMPT)
             callbacks = MainChatCallbacks(self, chat)
+        callbacks.resumed_session = chat.session_id
         if self.threads_on():
             # v0.28 (PORT-38): Main and its threads know each other's peer names and when to message.
             slot = chat.thread.slot if chat.thread is not None else None
@@ -2606,6 +2635,56 @@ class GatewayServer:
         elif self._queues.get(chat.number):
             # Its own task: a log step waiting on ``finished`` runs first.
             self._spawn(self._send_queued(chat), name=f"portico-queued-{chat.number}")
+
+    # --- spend (v0.30) --------------------------------------------------------------
+
+    def spend_summary(self) -> SpendSummary:
+        """The month's spend as it stands, priced with ``[spend]``."""
+        return self.spend.summary(self.config.spend)
+
+    def note_usage(self, chat: Chat | None, session: str | None, model_usage: Any, resumed: bool = False) -> None:
+        """A result's per-model usage goes to the ledger; when it added anything, every app hears the new summary.
+
+        ``chat`` None is a call outside any chat (a title). ``resumed``: the
+        engine was started to resume this session (see ``Ledger.record``).
+        Never raises.
+        """
+        try:
+            number = chat.number if chat is not None else None
+            if self.spend.record(number, session, model_usage, resumed=resumed):
+                self._spawn(self._send_spend(), name="portico-spend")
+        except Exception:
+            log.exception("could not note a turn's usage")
+
+    async def _send_spend(self) -> None:
+        """The summary as it stands now, to the attached app; notes the local day it was worked out for."""
+        self._spend_day = datetime.now().astimezone().date()
+        await self.broadcast(self.spend_summary())
+
+    async def spend_day_check(self, today: date | None = None) -> bool:
+        """Send the summary again when the local day is not the one it was last sent for; whether it did.
+
+        The month and "today" are worked out when a summary is built, so an
+        app left open past midnight would keep yesterday's "today", and past
+        the 1st last month's total, until the next turn. Never raises.
+        """
+        try:
+            now = today if today is not None else datetime.now().astimezone().date()
+            if self._spend_day is None or now == self._spend_day:
+                self._spend_day = now
+                return False
+            await self.broadcast(self.spend_summary())
+            self._spend_day = now
+            return True
+        except Exception:
+            log.exception("could not send the spend summary for the new day")
+            return False
+
+    async def _watch_spend_day(self) -> None:
+        """Every ``SPEND_DAY_INTERVAL`` seconds: has the local day changed (midnight, or the clock or zone was set)?"""
+        while True:
+            await asyncio.sleep(SPEND_DAY_INTERVAL)
+            await self.spend_day_check()
 
     async def _report_context(self, chat: Chat, engine: Engine) -> None:
         """After a turn: how full the context is, as ``context.usage``; kept on the record.

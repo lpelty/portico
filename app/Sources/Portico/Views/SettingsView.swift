@@ -95,7 +95,13 @@ enum GeneralSettingsPresentation {
     /// section, between Viewer and Spaces, only when `hello.team` is there.
     static func sectionTitles(capabilities: [String], team: String? = nil) -> [String] {
         ["Folder", "Viewer"] + (team.map { [$0] } ?? []) + (capabilities.contains("spaces.v1") ? ["Spaces"] : [])
+            + (capabilities.contains(SpendSummary.capability) ? [spendTitle] : [])
     }
+
+    /// v0.30: the Spend section, last, only on a gateway with `spend.v1`.
+    static let spendTitle = "Spend"
+    static let spendLabel = "Show this month's spend in the sidebar"
+    static let spendNote = "A dollar figure beside the gear, for what ran through this app on this Mac since the 1st. Click it for a breakdown by model. Off only hides it: the record is kept either way."
 
     static let teamCheckLabel = "Check for changes"
 
@@ -284,6 +290,13 @@ struct GeneralSettingsTab: View {
                 SettingsSection("Spaces") {
                     SettingsRow("Notify when a space is updated", help: GeneralSettingsPresentation.spacesNote(brand: model.brand.name)) {
                         SettingsSwitch("Notify when a space is updated", isOn: $settings.spacesNotify)
+                    }
+                }
+            }
+            if titles.contains(GeneralSettingsPresentation.spendTitle) {
+                SettingsSection(GeneralSettingsPresentation.spendTitle) {
+                    SettingsRow(GeneralSettingsPresentation.spendLabel, help: GeneralSettingsPresentation.spendNote) {
+                        SettingsSwitch(GeneralSettingsPresentation.spendLabel, isOn: $settings.spendShown)
                     }
                 }
             }

@@ -322,6 +322,9 @@ final class AppModel: ObservableObject {
     /// Per chat, the latest `context.usage`: the percent for the card and
     /// the strip, and the model's name for the strip.
     @Published private(set) var contextUsage: [Int: ContextUsage] = [:]
+    /// v0.30: the latest `spend.summary`: the month's spend for the sidebar
+    /// footer and its breakdown. `nil` until a gateway with `spend.v1` sends one.
+    @Published private(set) var spend: SpendSummary?
     /// The model named by the most recent `context.usage` in any chat (its
     /// display name when the deployment gives one): the deployment's model
     /// does not change when a session is renewed.
@@ -1205,6 +1208,10 @@ final class AppModel: ObservableObject {
             startingClose = nil
             closingThreads = [:]
             dismissing = [:]
+            // v0.30: a gateway without the spend summary sends none to replace an earlier one's.
+            if !hello.capabilities.contains(SpendSummary.capability) {
+                spend = nil
+            }
             // A gateway without spaces has no list to trust: what an earlier
             // one sent is stale, and so is a space open from it.
             if !hello.capabilities.contains(SpacesList.capability) {
@@ -1359,6 +1366,9 @@ final class AppModel: ObservableObject {
             chosenModelName[usage.chat] = nil
             if let name = usage.displayModel { latestModel = name }
             noteSeq(of: message)
+
+        case .spendSummary(let summary):
+            spend = summary
 
         case .models(let list):
             // A switch (the current choice changed): the strip names the
@@ -1891,7 +1901,7 @@ final class AppModel: ObservableObject {
             break
 
         case .hello, .chatList, .chatState, .chatHistory, .chatLive, .filesList, .filesRoots, .statusSet, .error,
-            .contextUsage, .sessionRenewed, .filesResults, .configStale, .updateAvailable, .sessionLogged, .servicesStatus,
+            .contextUsage, .spendSummary, .sessionRenewed, .filesResults, .configStale, .updateAvailable, .sessionLogged, .servicesStatus,
             .chatQueued, .chatQueue, .chatCommands, .viewerAct, .spacesList, .models, .threadProposal, .appCallResult, .mcpServers,
             .pluginsState, .pluginsDetails, .pluginsOptions, .deploymentMessage, .signinWait, .teamState, .teamResult, .teamShareDraft, .teamShareCard:
             break

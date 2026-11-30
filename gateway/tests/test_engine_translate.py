@@ -48,7 +48,7 @@ from portico_gateway.messages import (
     parse_server,
 )
 
-from .conftest import AskPermission, AskQuestion, Block, FakeEngine, RecordingCallbacks
+from .conftest import AskPermission, AskQuestion, Block, FakeEngine, RecordingCallbacks, fake_result
 
 FOLDER = "/Users/someone/projects/demo"
 
@@ -722,3 +722,51 @@ def test_turn_errors_start_afresh_after_a_turn() -> None:
     first = errors.attach(TurnFinished(ts="t", chat=1, turn=1, outcome="error"))
     second = errors.attach(TurnFinished(ts="t", chat=1, turn=2, outcome="error"))
     assert first.error_detail == ["cloud_credential_error"] and second.error_detail == []
+
+
+# --- v0.30: a result's usage goes to the owner ---------------------------------
+
+
+class _UsageCallbacks(RecordingCallbacks):
+    def __init__(self, fail: bool = False) -> None:
+        super().__init__()
+        self.fail = fail
+        self.usage: list[tuple[dict[str, Any], str | None, int]] = []
+
+    async def on_usage(self, model_usage: dict[str, Any], session_id: str | None) -> None:
+        # How many events had gone out by then: the usage comes before the turn's end.
+        self.usage.append((model_usage, session_id, len(self.events)))
+        if self.fail:
+            raise RuntimeError("the ledger is on fire")
+
+
+async def test_a_results_usage_reaches_the_owner_before_the_turn_ends(tmp_path: Path, sdk_client: Any) -> None:
+    cb = _UsageCallbacks()
+    eng, client = await _started_engine(tmp_path, cb)
+    usage = {"claude-opus-5-5": {"inputTokens": 10, "outputTokens": 20, "costUSD": 0.5}}
+    client.script = [fake_result(session_id="sess-live", model_usage=usage)]
+    await eng.send("go")
+    await _until(lambda: _finished(cb))
+    assert cb.usage == [(usage, "sess-live", 0)]
+    await eng.close()
+
+
+async def test_a_result_without_usage_tells_the_owner_nothing(tmp_path: Path, sdk_client: Any) -> None:
+    cb = _UsageCallbacks()
+    eng, client = await _started_engine(tmp_path, cb)
+    client.script = [fake_result(session_id="sess-live")]
+    await eng.send("go")
+    await _until(lambda: _finished(cb))
+    assert cb.usage == []
+    await eng.close()
+
+
+async def test_an_owner_that_fails_on_usage_does_not_lose_the_turns_end(tmp_path: Path, sdk_client: Any) -> None:
+    cb = _UsageCallbacks(fail=True)
+    eng, client = await _started_engine(tmp_path, cb)
+    client.script = [fake_result(session_id="sess-live", model_usage={"m": {"inputTokens": 1}})]
+    await eng.send("go")
+    await _until(lambda: _finished(cb))
+    (end,) = _finished(cb)
+    assert end.outcome == "done" and len(cb.usage) == 1
+    await eng.close()

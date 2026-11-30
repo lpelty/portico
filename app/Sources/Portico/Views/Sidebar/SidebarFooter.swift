@@ -20,7 +20,7 @@ struct PersonName: Equatable, Sendable {
 /// The sidebar's footer, option A in AE1 (v0.9 decision 6), as in the
 /// Claude desktop app: a round initial on the accent, the first name, and
 /// a gear on the right that opens Settings. Pinned under the sidebar's
-/// content, above a hairline.
+/// content, above a hairline. v0.30: the month's spend sits before the gear.
 struct SidebarFooter: View {
     @Environment(\.openSettings) private var openSettings
     let person: PersonName
@@ -43,6 +43,9 @@ struct SidebarFooter: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                // v0.30: the month's spend, right-aligned, a little before the gear.
+                SpendFigure()
+                    .padding(.trailing, 4)
                 // The same Settings scene ⌘, opens (SwiftUI's openSettings).
                 Button { openSettings() } label: {
                     Image(systemName: "gearshape")
