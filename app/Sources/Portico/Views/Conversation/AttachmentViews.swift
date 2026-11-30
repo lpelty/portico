@@ -40,23 +40,37 @@ final class AttachmentImageCache: @unchecked Sendable {
             return .missing
         }
         cache.setObject(image, forKey: key)
-        latest.setObject(image, forKey: path as NSString)
         return .image(image)
     }
 
-    /// The picture last loaded from `path`, at once and without touching the file: what
-    /// a thumbnail draws until its own load says whether the file has changed. v0.29: a
-    /// thumbnail that comes back into view (the transcript builds its row again) starts
-    /// at the picture's size, not at the placeholder's, so its row keeps its height.
-    func latest(path: String) -> NSImage? {
-        latest.object(forKey: path as NSString)
+    /// The picture's size in points as its file's header gives it (pixels, at the
+    /// file's own resolution when it names one), read without decoding the picture;
+    /// nil when the header cannot be read. Asked once for a path and kept while the
+    /// app runs, so a thumbnail has one size from its first measure on, whether or not
+    /// its picture has loaded and whatever becomes of the file.
+    func headerSize(path: String) -> CGSize? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let known = headerSizes[path] { return known }
+        let size = Self.readHeaderSize(path: path)
+        headerSizes[path] = .some(size)
+        return size
     }
 
-    private let latest: NSCache<NSString, NSImage> = {
-        let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 64
-        return cache
-    }()
+    static func readHeaderSize(path: String) -> CGSize? {
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+            let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+            width > 0, height > 0
+        else { return nil }
+        let dpiX = (properties[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue ?? 72
+        let dpiY = (properties[kCGImagePropertyDPIHeight] as? NSNumber)?.doubleValue ?? 72
+        return CGSize(width: width * 72 / (dpiX > 0 ? dpiX : 72), height: height * 72 / (dpiY > 0 ? dpiY : 72))
+    }
+
+    private let lock = NSLock()
+    private var headerSizes: [String: CGSize?] = [:]
 }
 
 /// One image attachment as a thumbnail. In the composer a 64-pt rounded
@@ -104,10 +118,12 @@ struct AttachmentThumbnail: View {
 
     private var name: String { URL(fileURLWithPath: path).lastPathComponent }
 
-    /// What is drawn: this view's own load, or until it answers, the picture last loaded
-    /// from this path.
-    private var shown: AttachmentImage? {
-        loaded ?? AttachmentImageCache.shared.latest(path: path).map { .image($0) }
+    /// The thumbnail's size in a sent message when the picture's size is known from its
+    /// file's header: each side clamped on its own, as a loaded picture lays out. The
+    /// placeholder and the picture are both drawn at it, so the message is one height
+    /// before the picture loads and after (v0.29).
+    static func bubbleBox(for size: CGSize) -> CGSize {
+        CGSize(width: min(size.width, bubbleMaxWidth), height: min(size.height, bubbleMaxHeight))
     }
 
     var body: some View {
@@ -139,8 +155,11 @@ struct AttachmentThumbnail: View {
     @ViewBuilder
     private var face: some View {
         let shape = RoundedRectangle(cornerRadius: size == .composer ? 8 : 10, style: .continuous)
+        // A file whose header cannot be read has no size before it loads: its placeholder
+        // is the fixed one, and its picture, if one loads after all, lays out by itself.
+        let box = size == .bubble ? AttachmentImageCache.shared.headerSize(path: path).map(Self.bubbleBox) : nil
         Group {
-            if case .image(let image) = shown {
+            if case .image(let image) = loaded {
                 switch size {
                 case .composer:
                     Image(nsImage: image)
@@ -148,18 +167,25 @@ struct AttachmentThumbnail: View {
                         .aspectRatio(contentMode: .fill)
                         .frame(width: Self.composerSide, height: Self.composerSide)
                 case .bubble:
-                    Image(nsImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: Self.bubbleMaxWidth, maxHeight: Self.bubbleMaxHeight)
+                    if let box {
+                        Image(nsImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: box.width, height: box.height)
+                    } else {
+                        Image(nsImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: Self.bubbleMaxWidth, maxHeight: Self.bubbleMaxHeight)
+                    }
                 }
             } else {
-                Image(systemName: Self.placeholderSymbol(for: shown) ?? Self.loadingSymbol)
+                Image(systemName: Self.placeholderSymbol(for: loaded) ?? Self.loadingSymbol)
                     .font(Theme.iconFont(size == .composer ? 18 : 22))
                     .foregroundStyle(Theme.text3)
                     .frame(
-                        width: size == .composer ? Self.composerSide : Self.bubbleMaxWidth,
-                        height: size == .composer ? Self.composerSide : Self.bubbleMaxHeight * 0.75)
+                        width: size == .composer ? Self.composerSide : box?.width ?? Self.bubbleMaxWidth,
+                        height: size == .composer ? Self.composerSide : box?.height ?? Self.bubbleMaxHeight * 0.75)
                     .background(Theme.control)
             }
         }

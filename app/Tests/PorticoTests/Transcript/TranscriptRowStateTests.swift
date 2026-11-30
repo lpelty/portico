@@ -24,11 +24,11 @@ final class TranscriptRowStateTests: TranscriptHostedTestCase {
 
     // MARK: A picture
 
-    /// A message with an image: the row is its placeholder's height until the picture
-    /// loads (that change is the content arriving, as on v0.28.2), and from then on it is
-    /// the picture's height: off screen, at another width, and each time it comes back
-    /// into view, with no return to the placeholder.
-    func testAMessageWithAnImageKeepsThePicturesHeightOnceItHasLoaded() throws {
+    /// A message with an image has one height: measured off screen with nothing loaded,
+    /// from the first moment it is shown, once its picture has loaded, off screen again,
+    /// at another width and back, and back in view. The thumbnail takes its size from the
+    /// file's header (200 x 100 lays out 160 x 100), so the load changes nothing.
+    func testAMessageWithAnImageIsTheSameHeightBeforeItsPictureLoadsAndAfter() throws {
         probe()
         let path = try png(width: 200, height: 100)
         let model = try sample(turns: 93, image: (turn: 40, path: path))
@@ -37,29 +37,66 @@ final class TranscriptRowStateTests: TranscriptHostedTestCase {
         settle(hosted)
         let list = try XCTUnwrap(TranscriptProbe.list(hosted.scroll))
         let message = try personMessage(turn: 40, in: model)
-        let placeholder = try XCTUnwrap(list.rowHeights[message], "the row measured off screen, its picture not loaded yet")
+        XCTAssertFalse(try drawsThePicture(hosted), "the picture is off screen, never loaded by a view")
+        let offScreen = try XCTUnwrap(list.rowHeights[message], "the row measured off screen, its picture not loaded yet")
         model.jumpToMessage(message, chat: 3)
-        spin(0.8)
-        let loaded = try XCTUnwrap(frame(message), "the message is on screen").height
-        XCTAssertNotEqual(loaded, placeholder, "the picture loaded and is not as tall as its placeholder (the change was drawn)")
+        let shown = heights(of: message, for: 0.8)
+        XCTAssertFalse(shown.isEmpty, "the message is on screen")
+        XCTAssertTrue(try drawsThePicture(hosted), "the picture loaded and is drawn")
+        XCTAssertEqual(Set(shown), [offScreen], "from its first showing through the load the row is the height measured off screen")
+        XCTAssertEqual(list.rowHeights[message], offScreen)
         XCTAssertEqual(try builtRowMismatches(hosted, "the picture loaded").bad, [])
         // Away, to the end; the row's view goes.
         personScroll(hosted, to: Self.doc(hosted))
         settle(hosted)
         XCTAssertNil(frame(message))
-        XCTAssertEqual(list.rowHeights[message], loaded, "off screen the row keeps the picture's height")
-        // Another width, measured off screen with the picture.
+        XCTAssertEqual(list.rowHeights[message], offScreen, "off screen again the row keeps its height")
+        // Another width, measured off screen, and back.
         resize(hosted, from: 737, to: 600)
         settle(hosted)
         resize(hosted, from: 600, to: 737)
         settle(hosted)
-        XCTAssertEqual(list.rowHeights[message], loaded, "and at the first width again")
-        // Back into view: the picture's height from the first moment, and no other.
+        XCTAssertEqual(list.rowHeights[message], offScreen, "and at the first width again")
         model.jumpToMessage(message, chat: 3)
         let seen = Set(heights(of: message, for: 0.6))
-        print("PORT37 image placeholder=\(placeholder) loaded=\(loaded) backInView=\(seen.sorted())")
-        XCTAssertEqual(seen, [loaded], "back in view the row is the picture's height throughout")
+        print("PORT37 image offScreen=\(offScreen) firstShown=\(Set(shown).sorted()) backInView=\(seen.sorted())")
+        XCTAssertEqual(seen, [offScreen], "back in view the row is the same height throughout")
         XCTAssertEqual(try builtRowMismatches(hosted, "back in view").bad, [])
+    }
+
+    /// The thumbnail's size comes from the file's header: a picture half as tall makes
+    /// its message that much shorter before anything has loaded.
+    func testAnImagesPlaceholderTakesThePicturesSizeFromTheFilesHeader() throws {
+        func offScreenHeight(pictureHeight: Int) throws -> CGFloat {
+            let path = try png(width: 200, height: pictureHeight)
+            let model = try sample(turns: 93, image: (turn: 40, path: path))
+            let hosted = try host(model, width: 737)
+            defer { hosted.close() }
+            settle(hosted)
+            let list = try XCTUnwrap(TranscriptProbe.list(hosted.scroll))
+            return try XCTUnwrap(list.rowHeights[try personMessage(turn: 40, in: model)])
+        }
+        let tall = try offScreenHeight(pictureHeight: 100)
+        let short = try offScreenHeight(pictureHeight: 50)
+        let capped = try offScreenHeight(pictureHeight: 400)
+        XCTAssertEqual(tall - short, 50, "the placeholder is as tall as the picture")
+        XCTAssertEqual(capped - tall, AttachmentThumbnail.bubbleMaxHeight - 100, "and no taller than a thumbnail may be")
+    }
+
+    /// A file whose header cannot be read has no size before it loads: its thumbnail is
+    /// the fixed placeholder, as before v0.29.
+    func testAFileWhoseHeaderCannotBeReadHasNoSizeBeforeItLoads() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("portico-transcript-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let broken = folder.appendingPathComponent("broken.png")
+        try Data("not a picture".utf8).write(to: broken)
+        XCTAssertNil(AttachmentImageCache.shared.headerSize(path: broken.path))
+        XCTAssertNil(AttachmentImageCache.shared.headerSize(path: folder.appendingPathComponent("gone.png").path))
+        let good = try png(width: 200, height: 100)
+        XCTAssertEqual(AttachmentImageCache.shared.headerSize(path: good), CGSize(width: 200, height: 100))
+        XCTAssertEqual(AttachmentThumbnail.bubbleBox(for: CGSize(width: 200, height: 100)), CGSize(width: 160, height: 100))
+        XCTAssertEqual(AttachmentThumbnail.bubbleBox(for: CGSize(width: 2000, height: 1000)), CGSize(width: 160, height: 120))
     }
 
     // MARK: A tool row's own disclosure

@@ -26,6 +26,12 @@ The conversation keeps each message's height once it has measured it.
   measured.
 - **The page keys scroll at once** when the conversation itself has the
   focus, rather than gliding.
+- **A picture's place is its size before it loads.** A sent picture's
+  thumbnail used to start as a grey box of one fixed size and change size
+  when the picture arrived, which moved the text under it. The box now has
+  the picture's size from the start (read from the file), so nothing moves
+  when the picture arrives. A file the app cannot read a size from keeps
+  the fixed box.
 - For the deployment's maintainer agent: the diagnostics read the new
   list. A recording's scroll phases are the ones v0.28.2 wrote for the same
   wheels; the trace's `read` line lost SwiftUI's `target`, `edge` and

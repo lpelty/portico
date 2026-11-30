@@ -462,7 +462,8 @@ class TranscriptHostedTestCase: XCTestCase {
         return found
     }
 
-    /// A PNG of the given pixel size in a folder that goes with the test.
+    /// A PNG of the given pixel size, all magenta (a colour nothing in the app draws), in
+    /// a folder that goes with the test.
     func png(width: Int, height: Int) throws -> String {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("portico-transcript-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -470,9 +471,39 @@ class TranscriptHostedTestCase: XCTestCase {
         let rep = try XCTUnwrap(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        NSColor(deviceRed: 1, green: 0, blue: 1, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        NSGraphicsContext.restoreGraphicsState()
         let url = folder.appendingPathComponent("photo.png")
         try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
         return url.path
+    }
+
+    /// Whether the hosted conversation draws any of `png`'s magenta now: a picture from
+    /// such a file has loaded and is on screen. Read from the window's own drawing.
+    func drawsThePicture(_ hosted: Hosted) throws -> Bool {
+        let view = hosted.host
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+        let layer = try XCTUnwrap(view.layer, "the hosted conversation draws in layers")
+        let width = Int(view.bounds.width), height = Int(view.bounds.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let found: Bool = try pixels.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            layer.render(in: context)
+            let bytes = buffer.bindMemory(to: UInt8.self)
+            for pixel in stride(from: 0, to: width * height * 4, by: 4)
+            where bytes[pixel] > 200 && bytes[pixel + 1] < 80 && bytes[pixel + 2] > 200 && bytes[pixel + 3] > 200 {
+                return true
+            }
+            return false
+        }
+        return found
     }
 
     /// How many times a series of heights turns round (up then down, or down then up).
