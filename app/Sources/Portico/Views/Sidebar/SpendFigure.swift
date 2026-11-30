@@ -23,7 +23,7 @@ struct SpendFigure: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.hover)
-            .tip("Spend this month")
+            .tip("Spend this month", keepsOwnHint: true)
             .accessibilityLabel(spend.spoken)
             .accessibilityHint("Shows the breakdown by model")
             .popover(isPresented: $shown, arrowEdge: .top) {
