@@ -332,6 +332,28 @@ final class DiagnosticsReplayTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), text + "\n")
     }
 
+    /// v0.29 (PORT-37): a long conversation replayed from its open, the wheels coming while
+    /// the transcript is still measuring the rows it has not shown (the readings are taken
+    /// as they always were, straight after each input). The wheels move the view by what
+    /// they say and nothing is reported: 250 turns, opened at the end and scrolled up,
+    /// then back down.
+    func testALongRecordingsWheelsStraightAfterTheOpenReplayWithZeroViolations() throws {
+        var lines: [(Int, RecordingEvent)] = [(0, open(clipHeight: 500))]
+        lines += conversation(turns: 250).map { (0, .shape($0)) }
+        var t = 100
+        for _ in 0..<12 { lines.append((t, .wheel(deltaY: 40, precise: true, phase: 0, momentum: 0))); t += 100 }
+        for _ in 0..<4 { lines.append((t, .key(.pageUp))); t += 300 }
+        for _ in 0..<12 { lines.append((t, .wheel(deltaY: -40, precise: true, phase: 0, momentum: 0))); t += 100 }
+        let recording = try write(lines, name: "9-long.jsonl")
+        let evaluation = try ReplayRunner.run(recording: recording, images: images())
+        let text = evaluation.render()
+        let heights = Set(ReplayRunner.lastReadings.map { Int($0.documentHeight) })
+        print("REPLAY-EVALUATION long\n\(text)\nREPLAY long document heights seen: \(heights.count)")
+        XCTAssertGreaterThan(heights.count, 1, "the document's height changed during the replay: rows were still being measured")
+        XCTAssertEqual(evaluation.violations, [], text)
+        XCTAssertTrue(text.hasPrefix("verdict: green"), text)
+    }
+
     /// I3: a trackpad gesture (began, changed x3, ended) is one run: fed at its recorded spacing
     /// inside the zero-delta envelope, read per wheel without settling, settled once at its end;
     /// a wheel on its own keeps its own settle.

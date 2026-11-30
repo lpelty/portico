@@ -178,8 +178,8 @@ struct ConversationScrollMemory: Equatable, Sendable {
 }
 
 /// Where each drawn transcript row sits in the scroll view's visible area
-/// (v0.16 §5), as the lazy stack lays them out: the place a conversation
-/// keeps while another is shown is the row at the top and the point in it.
+/// (v0.16 §5), as the transcript's list notes them after each change: the
+/// markers in view, the scroll trace and the blank-space diagnostic read it.
 /// A reference, not state: a row moving redraws nothing.
 @MainActor
 final class TranscriptRowFrames {
@@ -192,12 +192,7 @@ final class TranscriptRowFrames {
             ScrollTrace.note(line)
         }
         frames[id] = frame
-        hasReported = true
     }
-
-    /// v0.26.4: a transcript row has reported its frame at least once (the blank-space heal is for rows laid
-    /// out and then all dropped, never for a conversation still opening).
-    private(set) var hasReported = false
 
     func forget(_ id: String) {
         if ScrollTrace.enabled, frames[id] != nil { ScrollTrace.note(ScrollTrace.rowGoneLine(chat: traceChat, id: id)) }
@@ -220,23 +215,5 @@ final class TranscriptRowFrames {
     func top() -> (id: String, offset: CGFloat)? {
         frames.filter { $0.value.maxY > 0 }.min { $0.value.minY < $1.value.minY }
             .map { ($0.key, $0.value.minY) }
-    }
-}
-
-/// A transcript row that reports its frame in the scroll view to `rows`
-/// while it is laid out (v0.16 §5).
-struct ReportsRowFrame: ViewModifier {
-    let rows: TranscriptRowFrames
-    let id: String
-    /// A transcript row (the place a conversation keeps can be it), or
-    /// something drawn under the rows (a calling card, the working line).
-    var isRow = true
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { frame in
-                if isRow { rows.note(frame, id: id) } else { rows.noteOther(frame, id: id) }
-            }
-            .onDisappear { if isRow { rows.forget(id) } else { rows.forgetOther(id) } }
     }
 }

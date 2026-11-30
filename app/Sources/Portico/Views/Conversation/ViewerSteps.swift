@@ -98,12 +98,17 @@ enum TranscriptEntry: Identifiable, Equatable {
 
 /// Which folded runs the person opened, kept for the session by the chat
 /// and the run's id (the first row's), on the conversation, not the row.
+/// v0.29: a single tool row the person opened is kept here too (`rowKey`), so
+/// it is still open when its view is built again after scrolling away.
 @MainActor
 final class ToolRunFolds: ObservableObject {
     static let shared = ToolRunFolds()
     @Published private(set) var open: Set<String> = []
 
     nonisolated static func key(chat: Int?, id: String) -> String { "\(chat.map(String.init) ?? "main")|\(id)" }
+
+    /// The key one tool row's opened state is kept under, in a run or by itself.
+    nonisolated static func rowKey(chat: Int?, toolUseId: String) -> String { key(chat: chat, id: "tool-row:\(toolUseId)") }
 
     func isOpen(_ key: String) -> Bool { open.contains(key) }
 
@@ -238,6 +243,8 @@ struct ToolRunView: View {
         chat.map { model.permissionCard(chat: $0, toolUseId: row.toolUseId) != nil } ?? false
     }
 
+    private func foldKey(_ row: ToolRow) -> String { ToolRunFolds.rowKey(chat: chat, toolUseId: row.toolUseId) }
+
     var body: some View {
         // A step waiting for the person's OK opens the run, so the ask is seen.
         let shown = open || rows.contains(where: waiting)
@@ -301,7 +308,7 @@ struct ToolRunView: View {
             if shown {
                 VStack(alignment: .leading, spacing: TranscriptSpacing.toolRowGap) {
                     ForEach(rows, id: \.toolUseId) { row in
-                        ToolRowView(row: row, folder: folder, waiting: waiting(row))
+                        ToolRowView(row: row, folder: folder, waiting: waiting(row), foldKey: foldKey(row))
                     }
                 }
                 .padding(.leading, 22)
@@ -309,7 +316,7 @@ struct ToolRunView: View {
                 // A failure stays out where it is seen, as its own row.
                 VStack(alignment: .leading, spacing: TranscriptSpacing.toolRowGap) {
                     ForEach(ToolRunPresentation.outside(rows), id: \.toolUseId) { row in
-                        ToolRowView(row: row, folder: folder, waiting: waiting(row))
+                        ToolRowView(row: row, folder: folder, waiting: waiting(row), foldKey: foldKey(row))
                     }
                 }
                 .padding(.leading, 22)

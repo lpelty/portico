@@ -251,9 +251,9 @@ final class ConversationRoundTripTests: XCTestCase {
 
     /// v0.26.2: the state the field trace shows, forced: the view left past
     /// the end of the content, no scroll phase. It comes back inside with a
-    /// reply on screen, without the person scrolling. A guard: hosted,
-    /// SwiftUI also puts this view back itself (the field's case it did not
-    /// is not reproduced here); `TranscriptBlankSpaceTests` holds the rule.
+    /// reply on screen, without the person scrolling. v0.29: the list places
+    /// the view inside the document itself; nothing watches for it
+    /// (`TranscriptListTests.testAViewCannotRestPastTheEnd` holds the rule).
     func testAViewLeftPastTheEndComesBackInside() throws {
         let hosted = try host(try model(varied: true), width: 900)
         defer { hosted.window.close() }
@@ -428,7 +428,13 @@ final class ConversationRoundTripTests: XCTestCase {
             spin(0.3)
         }
         spin(0.6)
-        XCTAssertLessThan(clip.bounds.origin.y, before - 100, "paged up")
+        // v0.29: how far the view is from the end, read at one moment. (It was the offset
+        // now against the offset before the keys; the document's height above the view
+        // changes between the two while rows not yet seen are measured, so the two
+        // offsets are not of the same document.)
+        _ = before
+        let fromTheEnd = (hosted.scroll.documentView?.frame.height ?? 0) - clip.bounds.maxY
+        XCTAssertGreaterThan(fromTheEnd, 100, "paged up")
         XCTAssertFalse(atBottom(), "still scrolled up")
     }
 
@@ -937,41 +943,31 @@ final class ConversationRoundTripTests: XCTestCase {
         }
     }
 
-    /// v0.26.4: the heal's wiring. Every row's frame is forgotten, as the
-    /// lazy stack reported them all out in the field; past the grace, at the
-    /// end with no input, the watch nudges the view and the end stays in
-    /// view. (The rows here are still drawn, so this is the wiring, not the
-    /// fault: only the count can fail.)
-    func testAtTheEndWithNoRowReportedTheWatchHeals() throws {
+    /// v0.29: the blank-space watch reports and moves nothing (v0.26.4's nudge is gone).
+    /// With every row's note forgotten, as the lazy stack reported them all out in the
+    /// field, the watch sees a blank; at the end the end stays in view, and scrolled up
+    /// the view stays where the person left it.
+    func testWithNoRowReportedTheWatchMovesNothing() throws {
         probe()
-        ConversationProbe.blankHeals = [:]
         let hosted = try host(try model(varied: true), width: 900)
         defer { hosted.window.close() }
         spin(0.6)
-        let rows = try XCTUnwrap(ConversationProbe.rows[3])
+        var rows = try XCTUnwrap(ConversationProbe.rows[3])
         XCTAssertFalse(rows.frames.isEmpty)
+        let atTheEnd = hosted.scroll.contentView.bounds.minY
         for id in Array(rows.frames.keys) { rows.forget(id) }
         spin(2.2)
-        XCTAssertGreaterThan(ConversationProbe.blankHeals[3] ?? 0, 0, "healed")
-        assertTheEndIsInView(hosted, "after the heal")
-    }
-
-    /// Scrolled up, the place is the person's: no heal.
-    func testScrolledUpWithNoRowReportedNothingMoves() throws {
-        probe()
-        ConversationProbe.blankHeals = [:]
-        let hosted = try host(try model(varied: true), width: 900)
-        defer { hosted.window.close() }
-        spin(0.6)
+        XCTAssertEqual(hosted.scroll.contentView.bounds.minY, atTheEnd, accuracy: 1, "at the end, nothing moved")
+        assertTheEndIsInView(hosted, "with no row reported")
         for _ in 0..<3 { Self.wheel(hosted.scroll, pixels: 300); spin(0.05) }
         spin(1.2)  // the person's input is no longer recent
         XCTAssertFalse(atBottom(hosted), "scrolled up")
         let before = hosted.scroll.contentView.bounds.minY
-        let rows = try XCTUnwrap(ConversationProbe.rows[3])
+        rows = try XCTUnwrap(ConversationProbe.rows[3])
         for id in Array(rows.frames.keys) { rows.forget(id) }
         spin(2.2)
-        XCTAssertEqual(ConversationProbe.blankHeals[3] ?? 0, 0, "no heal away from the end")
-        XCTAssertEqual(hosted.scroll.contentView.bounds.minY, before, accuracy: 1, "the view stayed where it was")
+        XCTAssertEqual(hosted.scroll.contentView.bounds.minY, before, accuracy: 1, "scrolled up, the view stayed where it was")
+        XCTAssertNotNil(Self.topReply(in: hosted.scroll), "and a reply is on screen")
     }
 
     /// How far the visible area runs past the transcript's end (0 when it
@@ -1616,5 +1612,31 @@ extension ConversationRoundTripTests {
         let content = try XCTUnwrap(hosted.window.contentView)
         let hit = try XCTUnwrap(content.hitTest(try XCTUnwrap(content.superview).convert(inWindow, from: nil)))
         XCTAssertTrue(hit === rail, "the pointer over the rail reaches it, not \(type(of: hit))")
+    }
+}
+
+// MARK: - PORT-37: the document's height holds when nothing changed
+
+extension ConversationRoundTripTests {
+    /// Near the end of a conversation whose rows are very unlike, a redraw with nothing
+    /// changed must leave the document's height and the distance to the end alone.
+    func testNearTheEndARedrawWithNothingChangedLeavesTheHeightAlone() throws {
+        _ = NSApplication.shared
+        let model = try model(varied: true)
+        let hosted = try host(model, width: 737)
+        defer { hosted.window.close() }
+        let clip = hosted.scroll.contentView
+        func doc() -> Int { Int(hosted.scroll.documentView?.frame.height ?? 0) }
+        for _ in 0..<2 { try Self.phaselessWheel(hosted, pixels: 150); spin(0.05) }
+        spin(0.8)
+        var heights: [Int] = [], toEnd: [Int] = []
+        for _ in 0..<40 {
+            model.objectWillChange.send()  // a redraw, nothing in this chat changed
+            spin(0.03)
+            heights.append(doc())
+            toEnd.append(doc() - Int(clip.bounds.maxY))
+        }
+        XCTAssertLessThanOrEqual(heights.max()! - heights.min()!, 4, "the height held through 40 redraws: \(heights)")
+        XCTAssertLessThanOrEqual(toEnd.max()! - toEnd.min()!, 4, "the end stayed where it was: \(toEnd)")
     }
 }

@@ -37,6 +37,9 @@ final class TranscriptPersonInput {
     /// v0.26.4 (D5): every wheel and key event the transcript takes, while a
     /// recording runs (nil otherwise).
     var onEvent: ((NSEvent) -> Void)?
+    /// v0.29: every wheel the transcript takes, before it scrolls: the transcript's
+    /// list tells a plain wheel and a gesture's momentum from it (the scroll's phase).
+    var onWheel: ((NSEvent) -> Void)?
 
     /// Whether the person's input came within the last `span`.
     var isRecent: Bool { recent != nil }
@@ -62,6 +65,7 @@ final class TranscriptPersonInput {
                 if let self, let direction = self.direction(of: event) {
                     self.mark(direction: direction)
                     self.onEvent?(event)
+                    if event.type == .scrollWheel { self.onWheel?(event) }
                 }
             }
             return event

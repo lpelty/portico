@@ -3,7 +3,10 @@ import Foundation
 /// The keys a recording notes; an enum so no free text can enter a recording.
 enum ScrollKey: String, Codable, Sendable { case pageUp, pageDown, home, end, up, down, space }
 
-/// SwiftUI's scroll phase names, as an enum for the same reason.
+/// The scroll's phase, as an enum for the same reason. The names are SwiftUI's, kept so
+/// recordings read alike across versions. v0.29 writes `interacting` (the person
+/// scrolling), `decelerating` (a gesture's momentum) and `idle`; `tracking` and
+/// `animating` are in recordings made before it.
 enum ScrollPhaseName: String, Codable, Sendable { case idle, tracking, interacting, decelerating, animating }
 
 /// v0.26.4: one line of a conversation recording. Nothing here is content: ids,

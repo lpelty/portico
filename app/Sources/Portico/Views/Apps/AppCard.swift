@@ -25,6 +25,8 @@ struct AppCard: View {
     let state: AppState
     let chat: Int
     @EnvironmentObject private var model: AppModel
+    /// v0.29: the transcript builds a row off screen to measure it (`transcriptMeasuring`).
+    @Environment(\.transcriptMeasuring) private var measuring
 
     static let radius: CGFloat = 12
 
@@ -83,9 +85,15 @@ struct AppCard: View {
     private func page(_ shown: AppCardPresentation, image: NSImage?) -> some View {
         if !state.frozen || model.appPages[AppPageKey(toolUseId: state.toolUseId, placement: .card)] != nil && image == nil {
             // Live, or freezing (its page still drawn until its image is taken).
-            MCPAppView(toolUseId: state.toolUseId, placement: .card, model: model)
-                .frame(height: state.height)
-                .id(state.generation)
+            if measuring {
+                // Being measured off screen: the page's place at its height. The page
+                // itself stays with the card that shows it (or is not made yet).
+                Color.clear.frame(height: state.height)
+            } else {
+                MCPAppView(toolUseId: state.toolUseId, placement: .card, model: model)
+                    .frame(height: state.height)
+                    .id(state.generation)
+            }
         } else if let image {
             Image(nsImage: image)
                 .resizable()

@@ -120,12 +120,23 @@ struct ToolRowView: View {
     var folder: String? = nil
     /// Its permission card is open (pinned above the composer).
     var waiting: Bool = false
-    @State private var expanded = false
+    /// Where the row's opened state is kept for the conversation (`ToolRunFolds.rowKey`):
+    /// in the transcript, where the row's view is built again each time it comes into
+    /// view. Nil (an agent's steps popover): the view keeps it for itself.
+    var foldKey: String? = nil
+    @ObservedObject private var folds = ToolRunFolds.shared
+    @State private var ownExpanded = false
     @State private var hovering = false
     /// In an agent's steps popover its faint text is brighter (v0.15 §5.7).
     @Environment(\.inPopover) private var inPopover
 
     private var shown: ToolRowPresentation { ToolRowPresentation(row: row) }
+
+    private var expanded: Bool { foldKey.map(folds.isOpen) ?? ownExpanded }
+
+    private func toggle() {
+        if let foldKey { folds.toggle(foldKey) } else { ownExpanded.toggle() }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -155,7 +166,7 @@ struct ToolRowView: View {
     private var box: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                withAnimation(.easeInOut(duration: 0.12)) { expanded.toggle() }
+                withAnimation(.easeInOut(duration: 0.12)) { toggle() }
             } label: {
                 HStack(spacing: 8) {
                     stateIcon

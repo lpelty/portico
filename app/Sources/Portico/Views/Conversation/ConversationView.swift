@@ -7,25 +7,12 @@ import SwiftUI
 struct ConversationView: View {
     let chat: Int
     @EnvironmentObject private var model: AppModel
-    /// Where the transcript is scrolled (v0.16 §5): the app's own scrolls
-    /// set it; the person's scroll moves it to the message at the top,
-    /// which the scroll view keeps, and the point in it, when the width
-    /// changes (v0.11, item 67).
-    @State private var position = ScrollPosition(idType: String.self)
-    /// Where each drawn row sits in the view, for the place the
-    /// conversation keeps while another is shown (v0.16 §5).
+    /// For the rows, each hosted in a view of its own (`TranscriptRowEnvironment`).
+    @EnvironmentObject private var settings: Settings
+    @EnvironmentObject private var reader: ReadAloud
+    /// Where each drawn row sits in the view, as the list notes it: the markers in
+    /// view, the scroll trace's row lines and the blank-space diagnostic read it.
     @State private var rows = TranscriptRowFrames()
-    /// The row a restore scrolled to, while that target is still the
-    /// position (fix round 1): a move by any recent person input (a key,
-    /// the wheel or VoiceOver) clears it; AppKit's own scroll does not.
-    @State private var restoredTop: String?
-    /// Whether the transcript was seen at its bottom, kept there when its width changes (v0.11, item 67).
-    @State private var scrollMemory = ConversationScrollMemory()
-    /// Whether the person is scrolling the transcript (v0.15 task 2b fix
-    /// round 1): only its readings move the scroll memory.
-    @State private var personScrolling = false
-    /// The scroll view's phase, named, for the blank-space diagnostic's line.
-    @State private var scrollPhaseName = "idle"
     /// The person's scroll keys, plain wheels and VoiceOver page scrolls,
     /// which may report no scroll phase (v0.15 task 2b fix round 2).
     @State private var personInput = TranscriptPersonInput()
@@ -43,6 +30,10 @@ struct ConversationView: View {
     @State private var markerIndex = MarkerIndex()
     /// v0.26.4 (D4, D5): this view's side of the diagnostics recording; touched only while they are on.
     @State private var recording = ConversationRecording()
+    /// v0.29 (PORT-37): the list's controller: its place and its rows' kept heights.
+    @State private var list = TranscriptListController()
+    /// Which tool runs are open: an open run is a taller row, on screen or not.
+    @ObservedObject private var folds = ToolRunFolds.shared
 
     /// How long a marker's jump highlights the message (ruling 19).
     static let highlightDuration: Duration = .milliseconds(1200)
@@ -56,24 +47,20 @@ struct ConversationView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Y2: pinned over an earlier session's transcript, so the way back is in
+            // view however long it is (v0.6; it used to sit at the end, where the
+            // composer would be). The transcript starts under it.
+            if model.showsEarlierBar(chat: chat) {
+                EndedSessionBar(chat: chat)
+                    .padding(.horizontal, Self.sideInset)
+                    .inConversationColumn()
+                    .padding(.top, 16)
+                    .padding(.bottom, 4)
+                    .background(Theme.window)
+            }
             transcript
                 // v0.26 (PORT-12, ZG3): the markers, in the pane's left margin.
                 .overlay(alignment: .topLeading) { markerRail }
-                // Y2: pinned over an earlier session's transcript, so the
-                // way back is in view however long it is (v0.6; it used to
-                // sit at the end, where the composer would be). An inset,
-                // not a row above: the transcript's first item starts below
-                // the bar, and what scrolls up goes under it.
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if model.showsEarlierBar(chat: chat) {
-                        EndedSessionBar(chat: chat)
-                            .padding(.horizontal, Self.sideInset)
-                            .inConversationColumn()
-                            .padding(.top, 16)
-                            .padding(.bottom, 4)
-                            .background(Theme.window)
-                    }
-                }
             if !model.pinnedCards(for: chat).isEmpty {
                 pinnedCards
             }
@@ -170,102 +157,53 @@ struct ConversationView: View {
     /// The frame's conversation inset: 32 at the sides, 24 above.
     static let sideInset: CGFloat = 32
 
+    /// The rows on the list that keeps their heights (`TranscriptList.swift`). The list's
+    /// controller holds the place: the end while the conversation is at its end, else the
+    /// row at the top.
     private var transcript: some View {
-        ScrollView {
-            // Each element brings its own gap above it (v0.13 decision 1):
-            // tool rows that follow each other close up into one block.
-            let drawn = self.drawn
-            let working = model.showsWorkingLine(chat: chat)
-            let calling = model.callingCards(in: chat)
-            let done = model.doneCards(in: chat)
-            let headed = sessionDivider != nil || items.isEmpty
-            VStack(alignment: .leading, spacing: 0) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if let divider = sessionDivider {
-                        divider
-                    }
-                    if items.isEmpty {
-                        emptyState
-                            .padding(.top, sessionDivider == nil ? 0 : TranscriptSpacing.itemGap)
-                    }
-                    ForEach(Array(drawn.enumerated()), id: \.element.id) { index, entry in
-                        let gap: CGFloat = index == 0
-                            ? (headed ? TranscriptSpacing.itemGap : 0)
-                            : standsApart(entry) || standsApart(drawn[index - 1])
-                                ? TranscriptSpacing.itemGap
-                                : TranscriptSpacing.gap(before: entry, after: drawn[index - 1])
-                        Group {
-                            if entry.id == briefItem, let info = model.thread(of: chat) {
-                                BriefBlock(info: info)
-                                    .atReplyWidth()
-                            } else {
-                                TranscriptEntryView(entry: entry, folder: folder, chat: chat)
-                            }
-                        }
-                            .padding(.top, gap)
-                            .id(entry.id)
-                            .modifier(MarksVoiceOverFocus(input: personInput))
-                            .modifier(ReportsRowFrame(rows: rows, id: entry.id))
-                    }
-                }
-                .scrollTargetLayout()
-                // v0.26.1: what comes after the rows (a thread calling, a thread
-                // done, the working line, the bottom marker) is laid out always,
-                // outside the lazy stack. Found in the field: the 1 pt bottom marker
-                // on the view's bottom edge was laid out (1 pt), then dropped and
-                // estimated (about 200 pt), then laid out again, every frame, and
-                // the app froze; nothing small at the end is ever estimated now.
-                VStack(alignment: .leading, spacing: 0) {
-                    // v0.28: a share card the gateway could not tie to a tool row is still
-                    // shown, after the rows, so the person can always share or cancel it.
-                    ForEach(model.unanchoredShareCards(in: chat), id: \.share) { card in
-                        TeamShareCardView(card: card)
-                            .atReplyWidth()
-                            .padding(.top, TranscriptSpacing.itemGap)
-                            .id("share:\(card.share)")
-                            .modifier(ReportsRowFrame(rows: rows, id: "share:\(card.share)", isRow: false))
-                    }
-                    // A thread calling you (AM1): Main only, after the last
-                    // item, drawn by the app and never part of the transcript.
-                    ForEach(calling) { card in
-                        CallingCardView(card: card)
-                            .atReplyWidth()
-                            .padding(.top, headed || !drawn.isEmpty ? TranscriptSpacing.itemGap : 0)
-                            .id("calling:\(card.id)")
-                            .modifier(ReportsRowFrame(rows: rows, id: "calling:\(card.id)", isRow: false))
-                    }
-                    // A thread that finished while you were here (§9.3): the
-                    // same app-drawn kind, after the calls.
-                    ForEach(done) { card in
-                        DoneCardView(card: card)
-                            .atReplyWidth()
-                            .padding(.top, headed || !drawn.isEmpty || !calling.isEmpty ? TranscriptSpacing.itemGap : 0)
-                            .id(card.id)
-                            .modifier(ReportsRowFrame(rows: rows, id: card.id, isRow: false))
-                    }
-                    if working {
-                        WorkingLine(activity: model.activity(for: chat), since: model.turnStartedAt[chat])
-                            .padding(.top, headed || !drawn.isEmpty ? TranscriptSpacing.itemGap : 0)
-                            .id("working")
-                            .modifier(ReportsRowFrame(rows: rows, id: "working", isRow: false))
-                    }
-                    Color.clear.frame(height: 1)
-                        .padding(.top, headed || !drawn.isEmpty || working ? TranscriptSpacing.itemGap : 0)
-                        .id("bottom")
-                }
-            }
-            // v0.11 (58): the reading column, centred; its items size
-            // themselves from its width (`conversationColumn`).
-            .frame(maxWidth: ConversationColumn.maxWidth(scale: textScale), alignment: .leading)
-            .padding(.horizontal, Self.sideInset)
-            .padding(.top, Self.topInset)
-            .padding(.bottom, 16)
-            .frame(maxWidth: .infinity)
-            .background(TranscriptScrollViewProbe(input: personInput))
+        let drawn = self.drawn
+        let headed = sessionDivider != nil || items.isEmpty
+        let briefItem = self.briefItem
+        // Each element brings its own gap above it (v0.13 decision 1):
+        // tool rows that follow each other close up into one block.
+        let listRows: [TranscriptListRow] = drawn.indices.map { index in
+            let entry = drawn[index]
+            let gap: CGFloat = index == 0
+                ? (headed ? TranscriptSpacing.itemGap : 0)
+                : standsApart(entry) || standsApart(drawn[index - 1])
+                    ? TranscriptSpacing.itemGap
+                    : TranscriptSpacing.gap(before: entry, after: drawn[index - 1])
+            return TranscriptListRow(entry: entry, gap: gap, extras: extras(of: entry, brief: briefItem))
         }
-        .environment(\.highlightedMessage, model.highlightedMessage[chat])
-        // Fix I-1: the scroller keeps clear of the viewer divider's grip.
-        .clearOfViewerGrip()
+        return TranscriptList(
+            controller: list, conversation: chat, rows: listRows,
+            rowContext: TranscriptRowContext(
+                textScale: textScale, highlighted: model.highlightedMessage[chat], brief: briefItem),
+            head: transcriptHead, tail: transcriptTail(drawn: drawn, headed: headed),
+            row: { [model, personInput, folder, chat] entry in
+                AnyView(
+                    Group {
+                        if entry.id == briefItem, let info = model.thread(of: chat) {
+                            BriefBlock(info: info)
+                                .atReplyWidth()
+                        } else {
+                            TranscriptEntryView(entry: entry, folder: folder, chat: chat)
+                        }
+                    }
+                    .modifier(MarksVoiceOverFocus(input: personInput)))
+            },
+            rowEnvironment: TranscriptRowEnvironment(model: model, settings: settings, reader: reader, tint: model.brand.accent),
+            frames: rows, input: personInput,
+            onRead: { reading in
+                if ConversationProbe.enabled { ConversationProbe.readings[chat, default: 0] += 1 }
+                noteMarkersInView(visible: reading.visible)
+                ScrollTrace.note("read chat=\(chat) offset=\(Int(reading.offset)) content=\(Int(reading.content)) visible=\(Int(reading.visible)) width=\(Int(reading.width)) atBottom=\(reading.atEnd) scrolling=\(reading.scrolling) marked=\(String(describing: personInput.recent)) memoryAtBottom=\(list.atBottom)")
+            },
+            onPhase: { phase in
+                ScrollTrace.note("phase chat=\(chat) \(phase.rawValue)")
+                if ConversationProbe.enabled { ConversationProbe.phaseNames[chat, default: []].append(phase.rawValue) }
+                if Diagnostics.isOn { recording.note(.phase(phase)) }
+            })
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             ScrollTrace.note("width chat=\(chat) from=\(transcriptWidth.map { Int($0) } ?? -1) to=\(Int(width))")
             transcriptWidth = width
@@ -282,84 +220,10 @@ struct ConversationView: View {
             ScrollTrace.note("viewer chat=\(chat) visible=\(now)")
             if Diagnostics.isOn { noteViewer() }
         }
-        .environment(
-            \.conversationColumn,
-            transcriptWidth.map { ConversationColumn.width(available: $0, sideInset: Self.sideInset, scale: textScale) })
-        .scrollPosition($position, anchor: .top)
-        // v0.11 (67): opening the viewer (or a space) narrows the column
-        // and every line wraps again; the bottom stays the bottom. Scrolled
-        // up, the scroll position above keeps the place (v0.14 fix).
-        .onScrollGeometryChange(for: TranscriptGeometry.self) { geometry in
-            TranscriptGeometry(
-                width: geometry.containerSize.width,
-                content: geometry.contentSize.height,
-                offset: geometry.contentOffset.y,
-                atBottom: ConversationScrollMemory.isAtBottom(
-                    offset: geometry.contentOffset.y, visible: geometry.containerSize.height,
-                    content: geometry.contentSize.height),
-                visible: geometry.containerSize.height)
-        } action: { _, now in
-            if ConversationProbe.enabled { ConversationProbe.geometryReadings[chat, default: 0] += 1 }
-            noteMarkersInView(visible: now.visible)
-            // The marked input's direction decides which readings are
-            // the person's (fix round 4; no longer spent by the first).
-            // v0.16 spike: `position.isPositionedByUser` stays false for
-            // every input here (ConversationScroll.swift), so the person
-            // is the scroll phase and the marked input, as in v0.15.
-            let target = scrollMemory.observe(
-                width: now.width, atBottom: now.atBottom, scrolling: personScrolling,
-                marked: personInput.recent, offset: now.offset)
-            ScrollTrace.note("read chat=\(chat) offset=\(Int(now.offset)) content=\(Int(now.content)) visible=\(Int(now.visible)) width=\(Int(now.width)) atBottom=\(now.atBottom) scrolling=\(personScrolling) marked=\(String(describing: personInput.recent)) memoryAtBottom=\(scrollMemory.atBottom) target=\(String(describing: target)) edge=\(String(describing: position.edge)) viewID=\(position.viewID(type: String.self) ?? "-")")
-            if target == .bottom {
-                if ConversationProbe.enabled { ConversationProbe.bottomCorrections[chat, default: 0] += 1 }
-                toBottomThroughLastRow()
-            } else if !scrollMemory.atBottom, position.edge == .bottom {
-                // The person left the end by input with no scroll phase (a
-                // key, or VoiceOver): AppKit moved the clip, so the position
-                // still says the bottom edge, and SwiftUI would put it
-                // back there when the content next grows (found hosted).
-                // An empty position leaves the view where it is.
-                ScrollTrace.note("move chat=\(chat) clear-position (left the end by input)")
-                position = ScrollPosition(idType: String.self)
-            } else if let top = restoredTop, position.viewID(type: String.self) == top,
-                      personInput.recent != nil, !personScrolling {
-                // Fix round 1: the same for the row a restore scrolled to,
-                // on any recent person-input mark (key, wheel or VoiceOver);
-                // SwiftUI put the view back on it at the next delta.
-                ScrollTrace.note("move chat=\(chat) clear-position (restored row released)")
-                position = ScrollPosition(idType: String.self)
-                restoredTop = nil
-            }
-        }
-        // A conversation opens at its newest message (v0.13, found live
-        // 10-31: a resumed session's transcript arrives in one batch and
-        // the scroll ran before the lazy stack had laid it out, leaving
-        // the view near the top). Anchor at the bottom, and scroll again
-        // once the new rows are laid out.
-        // v0.26.1: not through size changes while the person scrolls. Then
-        // the lazy stack measures each row coming into view (its estimate
-        // corrected), and the bottom anchor held the content's bottom still,
-        // so the view moved by the difference under the person's hand: the
-        // jumps in the field trace. Otherwise the bottom holds as before
-        // (a place put back keeps through a delta or a space).
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .defaultScrollAnchor(.bottom, for: .alignment)
-        .defaultScrollAnchor(personScrolling ? nil : .bottom, for: .sizeChanges)
-        .onScrollPhaseChange { _, phase in
-            // `.animating` too (fix round 2): the app's own scrolls are not animated.
-            personScrolling = phase != .idle
-            ScrollTrace.note("phase chat=\(chat) \(phase)")
-            scrollPhaseName = "\(phase)"
-            if ConversationProbe.enabled { ConversationProbe.phaseNames[chat, default: []].append("\(phase)") }
-            if Diagnostics.isOn, let name = ScrollPhaseName(phase) { recording.note(.phase(name)) }
-        }
-        // v0.15 task 2b fix round 1: the newest message is followed only
-        // at the bottom (scrolled up, a streaming reply no longer pulls
-        // the person back down), and once per change: the geometry
-        // reading above catches the rows laid out after it. The person's
-        // own message always goes to the bottom.
+        // The list follows the end by itself while the conversation is at its end; the
+        // person's own message always goes to the bottom.
         .onChange(of: followKey) { old, new in
-            ScrollTrace.note("follow chat=\(chat) sent-changed=\(new.sent != old.sent) memoryAtBottom=\(scrollMemory.atBottom) byPerson=\(byPerson)")
+            ScrollTrace.note("follow chat=\(chat) sent-changed=\(new.sent != old.sent) memoryAtBottom=\(list.atBottom) byPerson=\(byPerson)")
             // v0.26.4: the follow key holds the items key and the docked card; the
             // recording writes what changed (shapes, sizes of the gateway's events).
             if Diagnostics.isOn {
@@ -372,15 +236,11 @@ struct ConversationView: View {
                 }
             }
             if new.sent != old.sent {
-                scrollToBottom()
-            } else if scrollMemory.atBottom && !byPerson {
-                toBottom()
+                ScrollTrace.note("move chat=\(chat) scrollToBottom")
+                list.scrollToBottom()
             }
         }
         .task(id: chat) { await watchForBlankSpace() }
-        .onChange(of: position) { _, now in
-            ScrollTrace.note("position chat=\(chat) edge=\(String(describing: now.edge)) viewID=\(now.viewID(type: String.self) ?? "-") byUser=\(now.isPositionedByUser)")
-        }
         .onChange(of: model.markerJump) { _, request in
             if let request, request.chat == chat { jump(to: request.id) }
         }
@@ -396,9 +256,11 @@ struct ConversationView: View {
             if let place = model.place(of: chat), !place.atBottom, let saved = place.topItem,
                 let top = TranscriptEntry.anchor(saved, in: drawn)
             {
-                restore(top: top, at: place.topOffset)
+                ScrollTrace.note("move chat=\(chat) restore top=\(top) at=\(Int(place.topOffset))")
+                list.scroll(to: top, topAt: place.topOffset)
             } else {
-                scrollToBottom()
+                ScrollTrace.note("move chat=\(chat) scrollToBottom")
+                list.scrollToBottom()
             }
         }
         .onDisappear {
@@ -407,10 +269,103 @@ struct ConversationView: View {
             stopRecording()
             // Each conversation keeps its own place (v0.16 §5): Main and
             // its threads, or a session opened from History, and back.
-            let top = rows.top()
+            let top = list.top()
             model.notePlace(
-                ConversationPlace(atBottom: scrollMemory.atBottom, topItem: top?.id, topOffset: top?.offset ?? 0),
+                ConversationPlace(atBottom: list.atBottom, topItem: top?.id, topOffset: top?.offset ?? 0),
                 chat: chat)
+        }
+    }
+
+    /// The list's first row: the top inset, the session divider, the empty state.
+    private var transcriptHead: TranscriptEdgeRow {
+        let divider = sessionDivider
+        let empty = items.isEmpty
+        return TranscriptEdgeRow(
+            key: [divider != nil, empty, model.isUnusedThread(chat: chat), model.isLive(chat: chat), model.isSinglePresentation],
+            view: AnyView(
+                VStack(alignment: .leading, spacing: 0) {
+                    if let divider {
+                        divider
+                    }
+                    if empty {
+                        emptyState
+                            .padding(.top, divider == nil ? 0 : TranscriptSpacing.itemGap)
+                    }
+                }
+                .padding(.top, Self.topInset)))
+    }
+
+    /// The list's last row: what comes after the rows (a share card with no tool row, a
+    /// thread calling, a thread done, the working line, the bottom marker).
+    private func transcriptTail(drawn: [TranscriptEntry], headed: Bool) -> TranscriptEdgeRow {
+        let working = model.showsWorkingLine(chat: chat)
+        let calling = model.callingCards(in: chat)
+        let done = model.doneCards(in: chat)
+        let shares = model.unanchoredShareCards(in: chat)
+        let key: [String] = [working ? "w" : "", headed ? "h" : "", drawn.isEmpty ? "e" : ""]
+            + shares.map { "share:\($0.share)" } + calling.map { "calling:\($0.id)" } + done.map(\.id)
+        return TranscriptEdgeRow(key: key, view: AnyView(
+            VStack(alignment: .leading, spacing: 0) {
+                // v0.28: a share card the gateway could not tie to a tool row is still
+                // shown, after the rows, so the person can always share or cancel it.
+                ForEach(shares, id: \.share) { card in
+                    TeamShareCardView(card: card)
+                        .atReplyWidth()
+                        .padding(.top, TranscriptSpacing.itemGap)
+                        .id("share:\(card.share)")
+                }
+                // A thread calling you (AM1): Main only, after the last
+                // item, drawn by the app and never part of the transcript.
+                ForEach(calling) { card in
+                    CallingCardView(card: card)
+                        .atReplyWidth()
+                        .padding(.top, headed || !drawn.isEmpty ? TranscriptSpacing.itemGap : 0)
+                        .id("calling:\(card.id)")
+                }
+                // A thread that finished while you were here (§9.3): the
+                // same app-drawn kind, after the calls.
+                ForEach(done) { card in
+                    DoneCardView(card: card)
+                        .atReplyWidth()
+                        .padding(.top, headed || !drawn.isEmpty || !calling.isEmpty ? TranscriptSpacing.itemGap : 0)
+                        .id(card.id)
+                }
+                if working {
+                    WorkingLine(activity: model.activity(for: chat), since: model.turnStartedAt[chat])
+                        .padding(.top, headed || !drawn.isEmpty ? TranscriptSpacing.itemGap : 0)
+                        .id("working")
+                }
+                Color.clear.frame(height: 1)
+                    .padding(.top, headed || !drawn.isEmpty || working ? TranscriptSpacing.itemGap : 0)
+                    .id("bottom")
+            }
+            .padding(.bottom, 16)))
+    }
+
+    /// What a row draws from the model beyond its entry.
+    private func extras(of entry: TranscriptEntry, brief: String?) -> TranscriptRowExtras {
+        if entry.id == brief { return .brief(model.thread(of: chat)) }
+        func rowOpen(_ row: ToolRow) -> Bool { folds.isOpen(ToolRunFolds.rowKey(chat: chat, toolUseId: row.toolUseId)) }
+        guard case .item(let item) = entry else {
+            var openRows: [String] = []
+            if case .toolRun(_, let rows) = entry { openRows = rows.filter(rowOpen).map(\.toolUseId) }
+            return .run(open: folds.isOpen(ToolRunFolds.key(chat: chat, id: entry.id)), openRows: openRows)
+        }
+        switch item {
+        case .tool(let row):
+            let proposal = model.proposal(forToolUse: row.toolUseId)
+            let share = model.shareCard(forToolUse: row.toolUseId)
+            let app = model.app(forToolUse: row.toolUseId)
+            let waiting = model.permissionCard(chat: chat, toolUseId: row.toolUseId) != nil
+            let open = rowOpen(row)
+            if proposal == nil, share == nil, app == nil, !waiting, !open { return .none }
+            return .tool(proposal: proposal, share: share, app: app, waiting: waiting, open: open)
+        case .card(let card):
+            return .card(model.cardStatus(chat: card.chat, id: card.id))
+        case .agents:
+            return .agents(model.agentActivity[chat])
+        default:
+            return .none
         }
     }
 
@@ -455,10 +410,7 @@ struct ConversationView: View {
     private func jump(to id: String) {
         ScrollTrace.note("move chat=\(chat) marker-jump id=\(id)")
         if Diagnostics.isOn { recording.note(.jump(id: id)) }
-        scrollMemory.jumped()
-        position.scrollTo(id: id, anchor: .top)
-        restoredTop = id
-        settle(top: id, at: Self.topInset)
+        list.scroll(to: id, topAt: Self.topInset)
         model.highlightedMessage[chat] = id
         let chat = chat
         Task { @MainActor [model] in
@@ -483,13 +435,13 @@ struct ConversationView: View {
             let window = windowSize
             // I4: where the view is; a place being put back (the view has not got there yet)
             // counts as where it is going.
-            let top = rows.top()
+            let top = list.top()
             let saved = model.place(of: chat)
             let atBottom: Bool, topId: String?, topOffset: Int
-            if restoredTop != nil, let saved, !saved.atBottom, let item = saved.topItem {
+            if list.isPlacePending, let saved, !saved.atBottom, let item = saved.topItem {
                 (atBottom, topId, topOffset) = (false, item, Int(saved.topOffset.rounded()))
             } else {
-                atBottom = top == nil ? true : scrollMemory.atBottom
+                atBottom = top == nil ? true : list.atBottom
                 topId = top?.id
                 topOffset = top.map { Int($0.offset.rounded()) } ?? 0
             }
@@ -562,43 +514,20 @@ struct ConversationView: View {
             let frames = Array(rows.frames.values)
             let others = Array(rows.others.values)
             // 0.43.3: what is on screen, when it changes (the blank-until-scrolled report).
-            if ScrollTrace.enabled, let paint = ScrollTrace.paint(scroll: scroll, rowFrames: frames, phase: scrollPhaseName),
+            if ScrollTrace.enabled, let paint = ScrollTrace.paint(scroll: scroll, rowFrames: frames, phase: list.phase.rawValue),
                paint != lastPaint {
                 ScrollTrace.note(paint.line(chat: chat))
                 lastPaint = paint
             }
-            // v0.26.2: past the end with no scroll phase, back to the end.
-            if !byPerson, let top = TranscriptBlankSpace.pastEnd(clip: clip, documentHeight: document.frame.height) {
-                ScrollTrace.note("move chat=\(chat) past-end clip=\(Int(clip.maxY)) content=\(Int(document.frame.height))")
-                if ConversationProbe.enabled { ConversationProbe.pastEndCorrections[chat, default: 0] += 1 }
-                let view = scroll.contentView
-                view.scroll(to: NSPoint(x: view.bounds.origin.x, y: top))
-                scroll.reflectScrolledClipView(view)
-                continue
-            }
             let blank = TranscriptBlankSpace.isBlank(
                 hasRows: !drawn.isEmpty, rowFrames: frames, otherFrames: others, clip: clip,
                 documentHeight: document.frame.height)
-            if watch.observe(blank: blank, scrolling: personScrolling, now: Date()) {
-                // v0.26.4: at the end, rows once laid out and now none (a field trace, 11-12): the view is
-                // moved a few points, as the wheel's first delta did when it brought the rows back in that
-                // trace. Not shown hosted, so a nudge that brought no row back is tried again after another
-                // grace, three times until the view has settled (rows shown for ten seconds). Only when the
-                // conversation was at its end: scrolled up, the place is the person's.
-                if !byPerson, scrollMemory.atBottom, frames.isEmpty, rows.hasReported, watch.mayHeal {
-                    watch.healed(now: Date())
-                    let view = scroll.contentView
-                    let top = max(0, clip.origin.y - TranscriptBlankSpace.healNudge)
-                    ScrollTrace.note("move chat=\(chat) blank-heal \(watch.heals) nudge to=\(Int(top))")
-                    if ConversationProbe.enabled { ConversationProbe.blankHeals[chat, default: 0] += 1 }
-                    view.scroll(to: NSPoint(x: view.bounds.origin.x, y: top))
-                    scroll.reflectScrolledClipView(view)
-                }
+            if watch.observe(blank: blank, scrolling: list.personScrolling, now: Date()) {
                 let last = rows.frames.values.max { $0.minY < $1.minY }
                 TranscriptBlankSpace.log(
                     TranscriptBlankSpace.line(
                         chat: chat, documentHeight: document.frame.height, clip: clip, lastRow: last,
-                        phase: scrollPhaseName, atBottomEdge: position.edge == .bottom))
+                        phase: list.phase.rawValue, atBottomEdge: list.atBottom))
             }
         }
     }
@@ -608,7 +537,7 @@ struct ConversationView: View {
     /// round 3: no longer every reading while VoiceOver is on; that took the
     /// layout's settling for the person's again.)
     private var byPerson: Bool {
-        personScrolling || personInput.isRecent
+        list.personScrolling || personInput.isRecent
     }
 
     /// The transcript's drawn rows.
@@ -635,77 +564,6 @@ struct ConversationView: View {
         guard case .item(.tool(let row)) = entry else { return false }
         return model.proposal(forToolUse: row.toolUseId) != nil || QuestionRecord.isRecord(row)
             || model.shareCard(forToolUse: row.toolUseId) != nil
-    }
-
-    /// To the bottom, and twice: once now, once after the rows are laid out.
-    /// Recorded as at the bottom (v0.15 fix round 1): the jump's own
-    /// reading is the layout's, so the memory would not see it.
-    private func scrollToBottom() {
-        ScrollTrace.note("move chat=\(chat) scrollToBottom")
-        scrollMemory.followed()
-        toBottom()
-        Task { @MainActor in
-            await Task.yield()
-            toBottom()
-        }
-    }
-
-    /// The app's own scroll to the end (v0.16 §5): the bottom edge, which
-    /// SwiftUI keeps as the content and the column change, and drops when
-    /// the person scrolls. Not the last row's id: SwiftUI put an id target
-    /// back once after the person's first scroll (v0.15 R10, found again
-    /// hosted here).
-    private func toBottom() {
-        ScrollTrace.note("move chat=\(chat) toBottom (edge)")
-        position.scrollTo(edge: .bottom)
-    }
-
-    /// Back to the end after the column's width changed or the layout moved
-    /// it (v0.19 fix): to the last row by its id first, then the bottom edge.
-    /// The edge is the lazy stack's estimated content height, and with tool
-    /// rows folded the rows not laid out are few and very unlike (a 50 pt
-    /// group, a 1000 pt reply): found hosted, narrowing 900 to 640 left the
-    /// content at 32053 pt with the rows it drew placed below that end, so
-    /// the view at the edge showed none of them. Scrolling to an id lays
-    /// that row out where the view is; the edge after it keeps v0.16's
-    /// target, which SwiftUI drops when the person scrolls.
-    private func toBottomThroughLastRow() {
-        ScrollTrace.note("move chat=\(chat) toBottomThroughLastRow")
-        position.scrollTo(id: "bottom", anchor: .bottom)
-        Task { @MainActor in
-            await Task.yield()
-            toBottom()
-        }
-    }
-
-    /// Back to the place this conversation was left at (v0.16 §5): the row
-    /// that was at the top, then the point in it, once that row is laid out.
-    private func restore(top: String, at offset: CGFloat) {
-        ScrollTrace.note("move chat=\(chat) restore top=\(top) at=\(Int(offset))")
-        scrollMemory.restored(atBottom: false)
-        position.scrollTo(id: top, anchor: .top)
-        restoredTop = top
-        settle(top: top, at: offset)
-    }
-
-    /// Once `top`'s row is laid out, moves the view so its top sits `offset`
-    /// below the view's top (a restore, a marker's jump).
-    private func settle(top: String, at offset: CGFloat) {
-        Task { @MainActor in
-            for _ in 0..<10 {
-                try? await Task.sleep(for: .milliseconds(16))
-                // The person scrolling meanwhile has the last word.
-                if byPerson { return }
-                guard let frame = rows.frames[top] else { continue }
-                let off = frame.minY - offset
-                if abs(off) < 0.5 { return }
-                guard let scroll = personInput.scrollView else { continue }
-                let clip = scroll.contentView
-                ScrollTrace.note("move chat=\(chat) settle top=\(top) by=\(Int(off))")
-                clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: clip.bounds.origin.y + off))
-                scroll.reflectScrolledClipView(clip)
-            }
-        }
     }
 
     /// The chat's open forms, pinned above the input until answered or
@@ -783,19 +641,6 @@ struct ConversationView: View {
     }
 }
 
-/// The transcript's width and whether it is at its end, as its scroll
-/// geometry changes (v0.11, item 67). v0.15 fix: and the content's height
-/// and offset, so the layout moving the end (the rows resolving at a new
-/// width, a streamed line) is a reading of its own: the end moved while
-/// `atBottom` read false throughout, and nothing followed it.
-private struct TranscriptGeometry: Equatable {
-    var width: CGFloat
-    var content: CGFloat
-    var offset: CGFloat
-    var atBottom: Bool
-    var visible: CGFloat = 0
-}
-
 /// One transcript item, by kind.
 struct TranscriptItemView: View {
     let item: TranscriptItem
@@ -856,7 +701,8 @@ struct TranscriptItemView: View {
                 } else {
                     ToolRowView(
                         row: row, folder: folder,
-                        waiting: chat.map { model.permissionCard(chat: $0, toolUseId: row.toolUseId) != nil } ?? false)
+                        waiting: chat.map { model.permissionCard(chat: $0, toolUseId: row.toolUseId) != nil } ?? false,
+                        foldKey: ToolRunFolds.rowKey(chat: chat, toolUseId: row.toolUseId))
                 }
             }
                 .frame(maxWidth: replyWidth, alignment: .leading)
@@ -1299,12 +1145,9 @@ enum ConversationProbe {
     static var rows: [Int: TranscriptRowFrames] = [:]
     static var railShown: [Int: Bool] = [:]
     static var inView: [Int: Set<String>] = [:]
-    static var bottomCorrections: [Int: Int] = [:]
-    static var geometryReadings: [Int: Int] = [:]
-    static var pastEndCorrections: [Int: Int] = [:]
-    /// v0.26.4: times the blank-space watch nudged a view with no row laid out.
-    static var blankHeals: [Int: Int] = [:]
     static var phaseNames: [Int: [String]] = [:]
+    /// v0.29: readings the list handed over (after a move or a change).
+    static var readings: [Int: Int] = [:]
     /// v0.26.4: main-thread time of each recording diff on a follow-key change.
     static var recordingChangeNanos: [UInt64] = []
 }

@@ -122,11 +122,12 @@ final class SendFreezeTests: XCTestCase {
             }
             RunLoop.main.run(until: Date().addingTimeInterval(0.001))
         }
-        print("FREEZE readings=\(ConversationProbe.geometryReadings[3] ?? 0) corrections=\(ConversationProbe.bottomCorrections[3] ?? 0)")
+        let list = Self.transcriptScroll(in: host).flatMap { ($0 as? TranscriptScrollView)?.list }
+        print("FREEZE list=\(String(describing: list?.counts))")
         print("FREEZE turns=\(turns) 40 updates took \(Date().timeIntervalSince(t0))s")
-        let r0 = ConversationProbe.geometryReadings[3] ?? 0
+        let before = list?.counts
         spin(2)
-        print("FREEZE idle 2s readings=\((ConversationProbe.geometryReadings[3] ?? 0) - r0)")
+        print("FREEZE idle 2s list before=\(String(describing: before)) after=\(String(describing: list?.counts))")
         window.close()
     }
 }
