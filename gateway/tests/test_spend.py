@@ -216,6 +216,26 @@ def test_a_resumed_session_the_ledger_never_saw_sets_its_starting_point_and_coun
     assert [(e.input, e.cost) for e in written] == [(100, 0.5)]
 
 
+def test_a_starting_point_for_several_models_is_one_line(tmp_path: Path) -> None:
+    # Written whole or not at all: a write cut short cannot leave one model's history to be counted later.
+    book = ledger(tmp_path)
+    assert book.record(1, "old", {"a": usage(5_000_000, cost=80.0), "b": usage(3_000_000, cost=9.0)}, NOV, resumed=True) == []
+    assert len((tmp_path / "spend.jsonl").read_text().splitlines()) == 1
+    again = ledger(tmp_path)
+    written = again.record(1, "old", {"a": usage(5_000_000, cost=80.0), "b": usage(3_000_100, cost=9.5)}, NOV, resumed=True)
+    assert [(e.model, e.input, e.cost) for e in written] == [("b", 100, 0.5)]
+    found = again.summary(Pricing(), NOV, CHICAGO)
+    assert (found.total, [r.model for r in found.models]) == (0.5, ["b"])
+
+
+def test_a_starting_point_cut_short_is_set_again_by_the_next_result(tmp_path: Path) -> None:
+    path = tmp_path / "spend.jsonl"
+    path.write_text('{"ts":"2026-11-15T18:00:00Z","chat":1,"session":"old","model":"*","baseline":true,"models":{"a":{"inp')
+    book = ledger(tmp_path)
+    assert book.record(1, "old", {"a": usage(5_000_000, cost=80.0), "b": usage(3_000_000, cost=9.0)}, NOV, resumed=True) == []
+    assert book.summary(Pricing(), NOV, CHICAGO).total == 0.0
+
+
 def test_a_resumed_session_the_ledger_knows_is_counted_as_ever(tmp_path: Path) -> None:
     book = ledger(tmp_path)
     book.record(1, "s1", {"m": usage(100, cost=1.0)}, NOV)

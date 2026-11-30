@@ -145,6 +145,9 @@ class Entry(BaseModel):
     # True on a line that only notes where a session's totals stood when the ledger first
     # saw it: it carries no spend.
     baseline: bool | None = None
+    # On a baseline line (its ``model`` is ``*``): each model's running totals, all in this
+    # one line, so a write cut short leaves either the whole starting point or none of it.
+    models: dict[str, dict[str, float]] | None = None
 
     def when(self) -> datetime | None:
         try:
@@ -242,6 +245,9 @@ class Ledger:
         if key not in self._seen:
             sums: dict[str, float] = {}
             for e in self.entries:
+                if e.session == session and e.baseline and e.models is not None and model in e.models:
+                    sums = dict(e.models[model])
+                    continue
                 if e.session != session or e.model != model:
                     continue
                 if e.t is not None:
@@ -287,7 +293,7 @@ class Ledger:
             return []
         ts = at.isoformat(timespec="seconds").replace("+00:00", "Z")
         written: list[Entry] = []
-        baselines: list[Entry] = []
+        starting: dict[str, dict[str, float]] = {}
         unknown = bool(session) and resumed and session not in self._sessions
         for model, usage in model_usage.items():
             if not isinstance(model, str) or not model or not isinstance(usage, Mapping):
@@ -301,7 +307,7 @@ class Ledger:
             }
             if unknown and session:
                 self._seen[(session, model)] = totals
-                baselines.append(Entry(ts=ts, chat=chat, session=session, model=model, t=totals, baseline=True, **names))
+                starting[model] = totals
                 continue
             last = self._last_totals(session, model) if session else {}
             # Counters only (a float sum of ``cost`` may differ in its last digits).
@@ -326,6 +332,8 @@ class Ledger:
                     **counts,
                 )
             )
+        # One line for the whole starting point, whatever the number of models.
+        baselines = [Entry(ts=ts, chat=chat, session=session, model="*", baseline=True, models=starting)] if starting else []
         if session and (written or baselines):
             self._sessions.add(session)
         if written or baselines:
