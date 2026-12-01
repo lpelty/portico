@@ -99,7 +99,7 @@ is fixed.
 
 | What | Where |
 |---|---|
-| State: token, ledger, index, lock, gateway log, the agent's last command lists (`commands.json`), the spend ledger (`spend.jsonl`, v0.30) | `~/.portico/` (v0.17: `bin/install --home DIR` or `PORTICO_HOME` moves it; see Portico's folder) |
+| State: token, ledger, index, lock, gateway log, the agent's last command lists (`commands.json`) | `~/.portico/` (v0.17: `bin/install --home DIR` or `PORTICO_HOME` moves it; see Portico's folder) |
 | Config | `~/.portico/config.toml`, the deployment's, and `~/.portico/config.local.toml`, the person's own overrides (both optional; see [CONFIGURATION.md](CONFIGURATION.md)) |
 | Credential file | `~/.portico/env` (optional) |
 | App settings (auto-open, quit behaviour, appearance, gateway address and token file overrides) | the app's Settings window, stored in `UserDefaults` |
@@ -114,40 +114,48 @@ and whether it is usually the deployment's or a personal override), and
 A deployment that keeps its `config.toml` in a git repository adds
 `config.local.toml` to that repository's `.gitignore`.
 
-### Spend (v0.30)
+### Spend (v0.30.1)
 
 With Settings › General › Spend turned on (it is off by default, and the
-choice is each person's), the sidebar's footer shows what ran through Portico
-on this Mac this month, in dollars, between the name and the gear; a click opens a breakdown by model
-(tokens and dollars), with today and the conversation on screen. The month
-runs from midnight on the 1st in the Mac's own time zone.
+choice is each person's), the sidebar's footer shows this month's spend in
+dollars, between the name and the gear; a click opens a breakdown by model
+(tokens and dollars), with today, the total against the first threshold, a
+line saying what the prices are, and when the figures were worked out.
 
-The gateway keeps a ledger, `spend.jsonl` in the state directory: one line per
-model per turn, the time in UTC, the token counts, and the engine's own dollar
-figure. A conversation that already existed when this release was installed
-is counted from its second reply on (its first sets where its totals stood).
-Dollars are worked out from the ledger each time it is read, so the prices
-can change afterwards. `[spend]` in either config file sets them:
+Portico meters nothing itself. The figure is whatever the deployment's own
+spend source last handed the gateway: a small program the deployment runs,
+typically a receiver for Claude Code's own telemetry, which counts every
+session on the machine, in the terminal as well as in the app, whether or
+not Portico is open. The source keeps the record, prices it, sets the
+thresholds, and posts the month so far:
 
-```toml
-[spend]
-thresholds = [2200, 5000]   # the figure changes colour past each
-multiplier = 1.0            # 0.9 for ten percent off everything
-
-[spend.rates."claude-opus-5-5"]   # dollars per million tokens
-input = 4.0
-output = 20.0
-cache_read = 0.4
-cache_write = 5.0
+```sh
+port=$(sed -n 's/.*"port": *\([0-9]*\).*/\1/p' ~/.portico/ledger.json)
+curl -s -X POST "http://127.0.0.1:$port/v1/spend" \
+  -H "Authorization: Bearer $(cat ~/.portico/token)" \
+  -H "Content-Type: application/json" \
+  -d '{"month": "2026-11", "total": 350.20, "today": 18.40,
+       "models": [{"name": "Opus 5.5", "tokens": 41200000, "dollars": 310.20}],
+       "thresholds": [2200, 5000], "note": "List prices, less ten percent",
+       "as_of": "2026-11-30T12:00:00Z"}'
 ```
 
-A model with no entry under `spend.rates` uses the engine's own figure (list
-price). A rate's key is the model's name, or any part of the id the provider
-sends, so `claude-opus-5-5` also matches an Amazon Bedrock id that contains it.
-A change applies at the next gateway restart and reprices the whole month. The
-figure is an estimate, not a bill: it does not see Claude Code used outside
-Portico, or another machine. On a Claude subscription the plan is what is
-billed, and the figure is what the same use would cost at the rates.
+The token and port are the producer endpoint's (below). The gateway checks
+the body, keeps the last accepted one in memory and shows it; a body that
+does not fit is refused with `400` and changes nothing. `GET /v1/spend` with
+the same token answers whether the person has Spend turned on, and the last
+accepted body. The figure turns amber past the first threshold and red past
+the second. With Spend on and no source attached, the footer shows a dash.
+The summary is not kept across a gateway restart, so a source posts after
+each change and at least once a minute. `protocol/PROTOCOL.md` has the
+fields; `examples/spend-sample/` has a script that posts a made-up month and
+notes on building a real source.
+
+v0.30.0 kept its own ledger (`spend.jsonl`) and prices (`[spend]` in the
+config). Both are gone: that figure counted only what ran through the app.
+An old `spend.jsonl` is left where it is, unread, and can be deleted; a
+`[spend]` table still in a config is ignored, with one line in the gateway
+log.
 
 ```toml
 # config.toml (the deployment's)
@@ -839,7 +847,8 @@ gateway/    Python package portico_gateway; tests against a fake engine
 app/        SwiftPM package Portico; tests decode every protocol example
 bin/        install, doctor, update, portico-gateway
             (install's helpers and the default icon: app/Packaging/)
-examples/   plugin/: an example plug-in (copy it outside the checkout to use it)
+examples/   plugin/: an example plug-in (copy it outside the checkout to use it);
+            spend-sample/: a stand-in spend source
 docs/       done-when.md: the release checklist and what each test covers
 tests/      test_distribution.py: no deployment names in the repo
 ```

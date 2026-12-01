@@ -12,9 +12,10 @@ with different fields, so each direction has its own discriminated union.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PrivateAttr, TypeAdapter, ValidationError, field_validator
 from pydantic.json_schema import models_json_schema
 
 PROTOCOL_VERSION = 1
@@ -49,7 +50,7 @@ ProposalState = Literal["pending", "started", "dismissed"]
 AGENTS_CAPABILITY = "agents.v1"
 # v0.21: the app can show background commands and Monitors (``agent.started.task``) in its tray.
 TASKS_CAPABILITY = "tasks.v1"
-# v0.30: the capability, on both sides, for the month's spend (``spend.summary``).
+# v0.30: the capability, on both sides, for the month's spend (``spend.summary``; v0.30.1: ``spend.settings``).
 SPEND_CAPABILITY = "spend.v1"
 
 # v0.22: the capability an app lists when it can dock a message from the
@@ -664,6 +665,13 @@ class ViewerSettings(Envelope):
     check_html: bool
 
 
+class SpendSettings(Envelope):
+    """v0.30.1: whether the person's Spend switch is on; sent after ``hello`` and when it changes. Answered by nothing."""
+
+    type: Literal["spend.settings"] = "spend.settings"
+    enabled: bool
+
+
 class SpaceRefresh(Envelope):
     """v0.12: run the deployment's refresh for a space; ``id`` is the space's id. Answered by ``spaces.list`` or ``error``."""
 
@@ -1181,48 +1189,87 @@ class ContextUsage(Envelope):
     model_name: str | None = None
 
 
+def _amount(value: Any) -> float:
+    """A JSON number, as a float: never a boolean, a string, or a number too large to hold."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("must be a number")
+    try:
+        return float(value)
+    except OverflowError:
+        raise ValueError("is too large") from None
+
+
+def _instant(value: Any) -> str:
+    """An ISO 8601 instant with its offset, kept as UTC to the second (``2026-11-30T12:00:00Z``)."""
+    if not isinstance(value, str):
+        raise ValueError("must be a string: an ISO 8601 instant with its offset")
+    try:
+        at = datetime.fromisoformat(value)
+    except ValueError:
+        raise ValueError("must be an ISO 8601 instant with its offset, such as 2026-11-30T12:00:00Z") from None
+    if at.tzinfo is None:
+        raise ValueError("must say its offset (Z, or +00:00)")
+    try:
+        return at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, ValueError):
+        raise ValueError("is out of range") from None
+
+
+Dollars = Annotated[float, BeforeValidator(_amount), Field(ge=0, allow_inf_nan=False)]
+
+
 class SpendModelRow(Strict):
-    """v0.30: one model's share of the month. ``tokens`` is the four counts added up."""
+    """v0.30.1: one model's share of the month, as the source worked it out."""
 
-    model: str
-    name: str
-    tokens: int
-    input: int
-    output: int
-    cache_read: int
-    cache_write: int
-    dollars: float
+    name: str = Field(min_length=1, max_length=100)
+    tokens: int = Field(strict=True, ge=0, le=2**53)
+    dollars: Dollars
 
 
-class SpendChat(Strict):
-    """v0.30: what one chat has spent this month."""
+class SpendReport(Strict):
+    """v0.30.1: the body of ``POST /v1/spend``: the month's spend, as a deployment's own source worked it out.
 
-    chat: int
-    dollars: float
+    The gateway checks the shape (every number finite and not negative) and
+    does no arithmetic on it: ``total`` is not compared with ``models``.
+    ``thresholds`` is none, one or two monthly dollar amounts, the lower
+    first. ``note`` is a short line saying what the prices are. ``as_of`` is
+    the instant the source worked this out.
+    """
+
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    total: Dollars
+    today: Dollars
+    models: list[SpendModelRow] = Field(default=[], max_length=50)
+    thresholds: list[Dollars] = Field(default=[], max_length=2)
+    note: str | None = Field(default=None, max_length=200)
+    as_of: Annotated[str, BeforeValidator(_instant)]
+
+    @field_validator("thresholds")
+    @classmethod
+    def _lower_first(cls, value: list[float]) -> list[float]:
+        if value != sorted(value):
+            raise ValueError("the lower threshold comes first")
+        return value
 
 
 class SpendSummary(Envelope):
-    """v0.30 (``spend.v1``): what ran through this gateway this month, in dollars.
+    """v0.30.1 (``spend.v1``): the month's spend as the deployment's source last handed it over.
 
-    Sent after ``hello`` and after each turn that spent anything. ``month``
-    is the machine's local month (``2026-11``); ``total``, ``today`` and
-    ``models`` cover it, from local midnight on the 1st, and so does each
-    chat's figure in ``chats``. Sent again when the local day changes. ``rates`` says where the prices came from:
-    ``configured`` (``[spend] rates``), ``list`` (the engine's own figure) or
-    ``mixed``. ``plan``: everything ran on a first-party sign-in with no API
-    key, so a subscription is what is billed. A reading, not history: no ``seq``.
+    Sent after ``hello`` and after each accepted ``POST /v1/spend``.
+    ``reported`` false: no source has posted since this gateway started, and
+    the other fields are at their defaults. Otherwise they are the accepted
+    body's, unchanged. A reading, not history: no ``seq``.
     """
 
     type: Literal["spend.summary"] = "spend.summary"
-    has_ledger: bool
-    month: str
-    total: float
-    today: float
+    reported: bool
+    month: str | None = None
+    total: float = 0
+    today: float = 0
     models: list[SpendModelRow] = []
-    chats: list[SpendChat] = []
     thresholds: list[float] = []
-    rates: Literal["list", "configured", "mixed"] = "list"
-    plan: bool = False
+    note: str | None = None
+    as_of: str | None = None
 
 
 class ChatCompacted(Envelope):
@@ -2061,6 +2108,7 @@ CLIENT_TYPES: tuple[type[Envelope], ...] = (
     SessionsClear,
     ChatUnqueue,
     ViewerSettings,
+    SpendSettings,
     ViewerResult,
     SpaceRefresh,
     SpaceAct,
@@ -2341,6 +2389,7 @@ def example_messages() -> dict[str, BaseModel]:
         SessionsClear(ts=_TS, id="req-9"),
         ChatUnqueue(ts=_TS, chat=1, id="req-10"),
         ViewerSettings(ts=_TS, can_see=True, check_html=True),
+        SpendSettings(ts=_TS, enabled=True),
         SpaceRefresh(ts=_TS, id="meeting-prep"),
         SpaceAct(ts=_TS, id="meeting-prep", action="mark-done", item="task-3"),
         SpaceRename(ts=_TS, id="meeting-prep", title="Prep for Priya"),
@@ -2503,23 +2552,17 @@ def example_messages() -> dict[str, BaseModel]:
         ),
         SpendSummary(
             ts=_TS,
-            has_ledger=True,
-            month="2026-11",
+            reported=True,
+            month="2026-10",
             total=350.2,
             today=18.4,
             models=[
-                SpendModelRow(
-                    model="claude-opus-5-5", name="Opus 5.5", tokens=41_200_000,
-                    input=1_200_000, output=900_000, cache_read=36_000_000, cache_write=3_100_000, dollars=310.2,
-                ),
-                SpendModelRow(
-                    model="claude-sonnet-5-5", name="Sonnet 5.5", tokens=12_000_000,
-                    input=400_000, output=300_000, cache_read=10_500_000, cache_write=800_000, dollars=40.0,
-                ),
+                SpendModelRow(name="Opus 5.5", tokens=41_200_000, dollars=310.2),
+                SpendModelRow(name="Sonnet 5.5", tokens=12_000_000, dollars=40.0),
             ],
-            chats=[SpendChat(chat=1, dollars=2.15)],
             thresholds=[2200, 5000],
-            rates="configured",
+            note="List prices, less ten percent",
+            as_of="2026-10-27T11:59:30Z",
         ),
         ChatCompacted(ts=_TS, chat=1, seq=52, trigger="auto"),
         SessionRenewed(

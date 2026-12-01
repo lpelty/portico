@@ -33,6 +33,9 @@ their behaviour notes when that task lands.
   `404` for an unknown chat, `400` when `chat` or `location` is missing
   or the body is not JSON — each as `{"error": "..."}`. The call works
   while no app is attached; the artifact waits in the ring for `chat.open`.
+- v0.30.1: two HTTP calls for a deployment's spend source, `POST /v1/spend`
+  and `GET /v1/spend`, with the same `Authorization: Bearer <token>`. See
+  [`spend.summary`](#spendsummary--spendsummary-v0301-spendv1).
 - `GET /v1/health` answers `{"epoch": "...", "protocol": 1}` without a token,
   so the app can tell a live gateway from a stale ledger. Plain HTTP shares
   the WebSocket port; an unknown route is 404 with `{"error": "..."}`.
@@ -73,6 +76,13 @@ than opening chats. `epoch` in the gateway's `hello`
 is a UUID minted per gateway launch; a changed epoch tells the app its
 sequence numbers are stale and it must re-fetch history.
 
+v0.30.1 reshaped `spend.summary` under the same message name and the same
+`spend.v1` capability, without a new version: v0.30.0 was out for a few
+hours and announced nowhere. A v0.30.0 app cannot decode a v0.30.1
+gateway's `spend.summary`, nor a v0.30.1 app a v0.30.0 gateway's; neither
+shows a figure, and nothing else is affected. The two are installed
+together.
+
 ## Direction vocabulary
 
 - **client** = the app (app → gateway). Example files: `examples/client.<type>.json`.
@@ -106,7 +116,8 @@ with `task`; see Subagents and workflows); v0.22: `messages.deployment.v1`
 (it docks the sign-in card from `signin.wait`; see
 [Signing in again](#signing-in-again-v025)); v0.27: `team.v1` (it draws
 team knowledge; see [Team knowledge](#team-knowledge-v027)); v0.30: `spend.v1`
-(it shows the month's spend from `spend.summary`). Absent
+(it shows the month's spend from `spend.summary`, and v0.30.1 sends
+`spend.settings`). Absent
 (an older app) is the empty list. A gateway before v0.10 is strict about
 fields and refuses a `hello` carrying `capabilities` with
 `error code=protocol.invalid`; an app that may meet one sends it only to a
@@ -576,7 +587,8 @@ well when `[spaces] act` is, so the app acts on `space-action:` links;
 v0.25: `history.times.v1` always, so the app trusts the times of a
 transcript replay, see `chat.history`, and `signin.v1` always, see
 [Signing in again](#signing-in-again-v025); v0.30: `spend.v1` always, so the
-gateway may send `spend.summary` to an app that lists it too).
+gateway may send `spend.summary` to an app that lists it too and takes
+`spend.settings`).
 Always followed by `chat.list`, so the app has the
 sidebar before anything else arrives, and then (v0.4) `services.status`,
 (v0.11) any kept `chat.commands` and (v0.15) a kept `models` per live session.
@@ -1023,35 +1035,63 @@ session's context window is. Not stamped (a reading, not history); the
 last value is the chat's `context_percent` in `chat.list`. Absent when the
 engine cannot say.
 
-### `spend.summary` — `SpendSummary` *(v0.30, `spend.v1`)*
-`has_ledger`, `month`, `total`, `today`, `models: [{model, name, tokens,
-input, output, cache_read, cache_write, dollars}]`, `chats: [{chat,
-dollars}]`, `thresholds: [number]`, `rates: "list" | "configured" |
-"mixed"`, `plan`. What ran through this gateway this month, in dollars.
-Sent after `hello`'s `chat.list`, after each turn (and each title call)
-that used any tokens, and again when the gateway machine's local day
-changes (so "today" and a new month arrive without a turn), only to an app
-whose `hello` lists `spend.v1`.
+### `spend.summary` — `SpendSummary` *(v0.30.1, `spend.v1`)*
+`reported`, `month?`, `total`, `today`, `models: [{name, tokens,
+dollars}]`, `thresholds: [number]`, `note?`, `as_of?`. The month's spend as
+a deployment's own source last handed it to the gateway. Sent after
+`hello`'s `chat.list` and after each accepted `POST /v1/spend`, only to an
+app whose `hello` lists `spend.v1`. Not stamped (a reading, not history).
 
-The gateway keeps a ledger in its state directory (`spend.jsonl`): one line
-per model per turn, the instant in UTC, the token counts, and the engine's
-own dollar figure. A session the gateway resumes that the ledger has no
-line for (a chat from before the ledger existed) has its totals noted as
-its starting point by its first result, and nothing counted for that turn.
-`month` is the machine's **local** month (`2026-11`):
-`total`, `today` and `models` count from local midnight on the 1st and
-local midnight today, whatever zone the lines were written in. `models` is
-largest `dollars` first; `tokens` is the four counts added up; `name` is a
-short name for the row (`Opus 5.5`). `chats` lists each chat with spend
-this month, with that chat's dollars this month. `dollars` are
-worked out at read time from `[spend] rates` times `[spend] multiplier`; a
-model with no rate uses the engine's own figure. `rates` says which
-applied; `thresholds` is `[spend] thresholds`. `plan` is true when every
-line this month ran on a first-party sign-in with no API key in the
-gateway's environment: a subscription is what is billed, and the figure is
-what the same use would cost at the rates. `has_ledger` false: nothing has
-been recorded yet, and the app shows no figure. Not stamped (a reading, not
-history).
+Portico meters nothing. A deployment runs its own source (for example a
+receiver for Claude Code's telemetry, which counts terminal use as well as
+the app's) that meters, stores and prices, and posts the result. The
+gateway checks the body's shape, keeps the last accepted one in memory, and
+passes it on unchanged; it does no arithmetic on the numbers and writes
+nothing to disk. `reported` false: no source has posted since this gateway
+started; the other fields are at their defaults (`month`, `note` and
+`as_of` absent, the numbers 0, the lists empty) and the app shows a
+placeholder, not a figure. `reported` true: every other field is the
+accepted body's.
+
+#### `POST /v1/spend` *(v0.30.1)*
+`Authorization: Bearer <token>`, the producer's token; the host and port
+are in `ledger.json` (see [Transport](#transport)). The body is a JSON
+object:
+
+| Field | | |
+|---|---|---|
+| `month` | required | The month the figures cover, `YYYY-MM` (`2026-11`). The source decides where a month and a day begin. |
+| `total` | required | The month's dollars. |
+| `today` | required | Today's dollars. |
+| `models` | optional, up to 50 | Rows `{name, tokens, dollars}`, in the order to show them: `name` is the row's label (1 to 100 characters), `tokens` a whole number up to 2^53, `dollars` that model's share. |
+| `thresholds` | optional | None, one or two monthly dollar amounts, the lower first. The app's figure takes a warning colour past the first and a stronger one past the second. |
+| `note` | optional, up to 200 characters | A short line saying what the prices are (`List prices, less ten percent`). |
+| `as_of` | required | The instant the source worked this out: ISO 8601 with its offset (`2026-11-30T12:00:00Z`). Kept and sent on as UTC to the second. |
+
+Every number is a JSON number, finite and not negative. `total` is not
+checked against `models`. Any other field is refused.
+
+Answers `200` with `{"enabled": <bool>, "summary": {...}}`: the app's Spend
+switch (below) and the body as accepted. Refusals, each as `{"error":
+"..."}`: `401` without the token; `400` when the body is not JSON or does
+not fit the table, naming each field at fault. A refused body changes
+nothing: the last accepted one stands and the app hears nothing. The call
+works while no app is attached; an app that connects later is sent the
+last accepted body. The summary is not kept across a gateway restart, so a
+source posts after each change and at least once a minute while a gateway
+is up.
+
+#### `GET /v1/spend` *(v0.30.1)*
+The same token. Answers `200` with `{"enabled": <bool>, "summary": {...} |
+null}`: `enabled` is what an app last said in `spend.settings` (false until
+one has), and `summary` is the last accepted body, `null` with none.
+
+#### `spend.settings` — `SpendSettings` *(app → gateway, v0.30.1)*
+`enabled: bool`. Whether the person's Spend switch (Settings › General ›
+Spend, off by default) is on. Sent after `hello` and whenever it changes,
+by an app that lists `spend.v1`; not chat-scoped; answered by nothing. The
+gateway only keeps it for `GET /v1/spend`: `spend.summary` is sent whether
+the switch is on or off, and the app decides what to show.
 
 ### `chat.compacted` — `ChatCompacted`
 `chat`, `trigger: "auto" | "manual"`, `seq`. The engine is summarizing

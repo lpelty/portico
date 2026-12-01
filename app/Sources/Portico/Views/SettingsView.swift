@@ -101,7 +101,7 @@ enum GeneralSettingsPresentation {
     /// v0.30: the Spend section, last, only on a gateway with `spend.v1`.
     static let spendTitle = "Spend"
     static let spendLabel = "Show this month's spend in the sidebar"
-    static let spendNote = "A dollar figure beside the gear, for what ran through this app on this Mac since the 1st. Click it for a breakdown by model. Off only hides it: the record is kept either way."
+    static let spendNote = "A dollar figure beside the gear, from this deployment's own spend source. Click it for a breakdown by model. A dash means no source is attached."
 
     static let teamCheckLabel = "Check for changes"
 

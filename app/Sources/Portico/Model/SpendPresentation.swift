@@ -1,10 +1,10 @@
 import Foundation
 
-/// v0.30: everything the sidebar's spend figure and its callout show, worked
-/// out from one `spend.summary`. Pure, so the copy and the number formats
-/// are tested without a view.
+/// v0.30.1: everything the sidebar's spend figure and its callout show, read
+/// from one `spend.summary` that a source has reported. Pure, so the copy
+/// and the number formats are tested without a view.
 struct SpendPresentation: Equatable {
-    /// How the month stands against the deployment's thresholds.
+    /// How the month stands against the thresholds the source handed over.
     enum Level: Equatable {
         /// Under the first threshold, or no thresholds.
         case plain
@@ -30,14 +30,15 @@ struct SpendPresentation: Equatable {
     /// "$412.80 of $2,200", or the total alone with no threshold.
     let totalLine: String
     let today: String
-    /// The shown chat's spend this month; `nil` when it has none.
-    let thisChat: String?
     let rows: [Row]
-    let footnote: String
+    /// The source's line about its prices; `nil` when it sent none.
+    let note: String?
+    /// "Worked out Nov 30 at 11:59 AM", in the Mac's own time; `nil` when the instant cannot be read.
+    let workedOut: String?
     /// What VoiceOver says for the footer's figure.
     let spoken: String
 
-    init(_ summary: SpendSummary, chat: Int?, locale: Locale = .current) {
+    init(_ summary: SpendSummary, locale: Locale = .current, timeZone: TimeZone = .current) {
         figure = Self.figure(summary.total)
         let first = summary.thresholds.first
         let second = summary.thresholds.count > 1 ? summary.thresholds[1] : nil
@@ -48,15 +49,17 @@ struct SpendPresentation: Equatable {
         } else {
             level = .plain
         }
-        let month = Self.monthName(summary.month, locale: locale)
+        let month = summary.month.flatMap { Self.monthName($0, locale: locale) }
         title = month.map { "Spend · \($0)" } ?? "Spend this month"
         totalLine = first.map { "\(Self.dollars(summary.total)) of \(Self.threshold($0))" } ?? Self.dollars(summary.total)
         today = Self.dollars(summary.today)
-        thisChat = chat.flatMap { number in summary.chats.first { $0.chat == number } }.map { Self.dollars($0.dollars) }
-        rows = summary.models.map {
-            Row(id: $0.model, name: $0.name, tokens: "\(Self.tokens($0.tokens)) tokens", dollars: Self.dollars($0.dollars))
+        // Rows are the source's, in its order; two may share a name, so the place is the id.
+        rows = summary.models.enumerated().map { index, row in
+            Row(id: String(index), name: row.name, tokens: "\(Self.tokens(row.tokens)) tokens", dollars: Self.dollars(row.dollars))
         }
-        footnote = Self.footnote(rates: summary.rates, plan: summary.plan)
+        let text = summary.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        note = text.isEmpty ? nil : text
+        workedOut = summary.asOf.flatMap { Self.localTime($0, locale: locale, timeZone: timeZone) }.map { "Worked out \($0)" }
         spoken = "Spend this month: \(Self.dollars(summary.total))"
     }
 
@@ -115,16 +118,13 @@ struct SpendPresentation: Equatable {
         return calendar.standaloneMonthSymbols[number - 1]
     }
 
-    static func footnote(rates: SpendSummary.Rates, plan: Bool) -> String {
-        var text: String
-        switch rates {
-        case .configured: text = "Rates: from this deployment's config."
-        case .list: text = "Rates: list price. An estimate."
-        case .mixed: text = "Rates: this deployment's config where set, list price elsewhere. An estimate."
-        }
-        if plan {
-            text += " On a Claude subscription the plan is what is billed, not this figure."
-        }
-        return text + " Covers what ran through this app on this Mac."
+    /// "Nov 30 at 11:59 AM" from "2026-11-30T16:59:30Z", in `timeZone`; `nil` when the text is not an instant.
+    static func localTime(_ instant: String, locale: Locale, timeZone: TimeZone) -> String? {
+        guard let date = ISO8601DateFormatter().date(from: instant) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate("MMMdjmm")
+        return formatter.string(from: date)
     }
 }

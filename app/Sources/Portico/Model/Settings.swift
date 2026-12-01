@@ -341,7 +341,7 @@ final class Settings: ObservableObject {
         didSet { defaults.set(gatewayAdvancedOpen, forKey: Key.gatewayAdvancedOpen) }
     }
     /// "Notify when a space is updated": the dot and the notification.
-    /// v0.30: Settings › General › Spend. Off by default; hiding it does not stop the gateway's record.
+    /// v0.30: Settings › General › Spend. Off by default. v0.30.1: the gateway is told how it stands (`spend.settings`).
     @Published var spendShown: Bool {
         didSet { defaults.set(spendShown, forKey: Key.spendShown) }
     }
