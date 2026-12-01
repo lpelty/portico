@@ -62,6 +62,7 @@ from claude_agent_sdk import (
 )
 
 from .artifacts import paths_in
+from .config import usable_claude_settings
 from .images import split_attachments, split_edited_note, user_message
 from .agents import AgentTracker
 from .threads import EMPTY_BRIEF, PEER_NOTICE, REFUSAL_PREFIX, SHARE_REFUSAL_PREFIX, TOOL_DESCRIPTION, peer_notice_text
@@ -254,6 +255,9 @@ class Engine(Protocol):
     # v0.18 (ruling 20): whether to start as an MCP Apps host (``[apps] enabled``),
     # set by the owner before ``start``.
     apps_host: bool
+    # v0.30.2: the deployment's Claude settings file (``claude_settings``; ``None``: unset),
+    # set by the owner before ``start``.
+    claude_settings: str | None
 
     async def start(
         self,
@@ -1236,6 +1240,7 @@ def build_options(
     extra_servers: Mapping[str, dict] | None = None,
     plugin_paths: list[str] | None = None,
     apps_host: bool = False,
+    claude_settings: str | None = None,
 ) -> ClaudeAgentOptions:
     """The SDK options for one chat. Never sets ``verbatim_prompts``.
 
@@ -1268,6 +1273,11 @@ def build_options(
     ``portico`` key among them is ignored), and ``plugin_paths`` local plugin
     directories, passed as ``plugins``. ``setting_sources`` is never changed
     for them.
+
+    v0.30.2: ``claude_settings`` is the deployment's own settings file, passed
+    as ``settings`` (the path; the engine's ``--settings``) only when it is a
+    JSON object right now (``usable_claude_settings``). Unset, missing or
+    unusable, the options carry no ``settings``.
     """
     pre_tool_use = [HookMatcher(matcher=QUESTION_TOOL, hooks=[noop_hook])]
     post_tool_use: list[Any] = []
@@ -1330,6 +1340,8 @@ def build_options(
         extra["plugins"] = [{"type": "local", "path": p} for p in plugin_paths]
     if model is not None:
         extra["model"] = model
+    if usable_claude_settings(claude_settings) is not None:
+        extra["settings"] = claude_settings
     return ClaudeAgentOptions(
         cwd=str(folder),
         add_dirs=add_dirs,
@@ -1578,6 +1590,7 @@ class SDKEngine:
         self.apps_capable = False
         # v0.18: the owner sets it from ``[apps] enabled`` before ``start``.
         self.apps_host = False
+        self.claude_settings: str | None = None
 
     async def start(
         self,
@@ -1605,6 +1618,7 @@ class SDKEngine:
                 extra_servers=extra_servers,
                 plugin_paths=plugin_paths,
                 apps_host=self.apps_host,
+                claude_settings=self.claude_settings,
             )
         )
         await self._client.connect()
@@ -1719,7 +1733,9 @@ class SDKEngine:
         return list(self._models) if self._models is not None else None
 
     @staticmethod
-    async def probe_models(folder: Path, setting_sources: list[str]) -> list[ModelChoice] | None:
+    async def probe_models(
+        folder: Path, setting_sources: list[str], claude_settings: str | None = None
+    ) -> list[ModelChoice] | None:
         """The ``/model`` list without a session (v0.15 amendment 11-02): connect, read the server info, disconnect.
 
         Built with the same ``build_options`` an engine uses, so the CLI reads
@@ -1731,7 +1747,7 @@ class SDKEngine:
         the deployment's ``SessionStart`` and ``SessionEnd`` hooks for a
         session nobody opened (verified 11-02; the list still comes back).
         """
-        options = build_options(folder, None, setting_sources, _ProbeCallbacks())
+        options = build_options(folder, None, setting_sources, _ProbeCallbacks(), claude_settings=claude_settings)
         options.settings = with_hooks_disabled(options.settings)
         client = ClaudeSDKClient(options)
         try:

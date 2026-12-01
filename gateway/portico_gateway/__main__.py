@@ -69,7 +69,7 @@ async def _run_server(config, state, port: int, engine_factory=None, plugins=Non
     if config.titles == "generated":
         from portico_gateway.titles import sdk_titler
 
-        titler = sdk_titler(state.path, config.setting_sources)
+        titler = sdk_titler(state.path, config.setting_sources, claude_settings=config.claude_settings)
     registry = ChatRegistry(
         index=state.load_index(), state=state, history_buffer=config.history_buffer, default_mode=config.permission_mode
     )
@@ -417,7 +417,9 @@ def cmd_capture_prompt(args: argparse.Namespace) -> int:
         return 1
     out = Path(args.out).expanduser() if args.out else None
     try:
-        path = asyncio.run(capture_prompt(state.path, list(config.setting_sources), out))
+        path = asyncio.run(
+            capture_prompt(state.path, list(config.setting_sources), out, claude_settings=config.claude_settings)
+        )
     except CaptureError as e:
         print(f"portico-gateway: {e}", file=sys.stderr)
         return 1

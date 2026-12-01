@@ -10,6 +10,7 @@ environment only.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import tomllib
@@ -620,6 +621,10 @@ class Config(BaseModel):
     # puts it first, so the engine and its MCP servers find npx, node, uvx
     # and the like. ``false`` keeps the inherited PATH.
     login_shell_path: bool = True
+    # v0.30.2: the deployment's own Claude settings file, an absolute path. Each
+    # session passes it to the engine (``--settings``) when, at that moment, it
+    # is a JSON object (``usable_claude_settings``); it need not exist at load.
+    claude_settings: str | None = None
     # v0.11: the Files pane (``[files] hide_session_folder``).
     files: FilesConfig = FilesConfig()
     # v0.11: the deployment's own session numbers (``[sessions] next_number``).
@@ -708,6 +713,16 @@ class Config(BaseModel):
             raise ConfigError(f"{info.field_name}: {path} is not a file")
         return str(path)
 
+    @field_validator("claude_settings")
+    @classmethod
+    def _claude_settings_absolute(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise ConfigError(f"claude_settings: {value!r} is relative; it must be an absolute path (~ is expanded)")
+        return str(path)
+
     @model_validator(mode="after")
     def _custom_has_a_file(self) -> Config:
         if self.system_prompt == "custom" and not self.system_prompt_file:
@@ -729,6 +744,29 @@ class Config(BaseModel):
                 )
             out.append(str(path))
         return out
+
+
+def usable_claude_settings(path: str | None) -> dict[str, Any] | None:
+    """``claude_settings``'s file as it is right now: its JSON object, or ``None`` when it cannot be used.
+
+    Read at every call and never kept, so a file the deployment rewrites is
+    seen by the next caller. Unset or missing says nothing. A file that
+    cannot be read, or is not a JSON object, is logged at WARNING with its
+    path: the engine would stop on it, so the caller goes on without it.
+    """
+    if path is None:
+        return None
+    try:
+        data: Any = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        log.warning("claude_settings: %s could not be read (%s); going on without it", path, e)
+        return None
+    if not isinstance(data, dict):
+        log.warning("claude_settings: %s is not a JSON object; going on without it", path)
+        return None
+    return data
 
 
 LOCAL_CONFIG_NAME = "config.local.toml"

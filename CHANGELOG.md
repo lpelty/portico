@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.30.2 (2026-11-30)
+
+A deployment can hand every chat its own Claude settings file.
+
+- **`claude_settings`, a new key in the gateway's config.** An absolute path
+  (`~` is expanded) to a Claude settings file the deployment writes: its
+  model keys, its compaction window, whatever it already passes to Claude
+  Code with `--settings` in the terminal. Every session the app starts now
+  gets the same file the same way, so a chat and a terminal session run on
+  the same settings. Unset by default; nothing changes until it is set.
+- **The file is looked at when a session starts.** A file the deployment
+  rewrites while the gateway runs is used by the next session that starts,
+  with no gateway restart.
+- **A file that cannot be used is left out.** Missing, unreadable, or not a
+  JSON object: the session starts without it, as before this release,
+  rather than not starting. The unreadable and not-an-object cases write a
+  warning with the path to the gateway log. Portico does not check what
+  the file says beyond that: a model it names that does not exist is the
+  engine's to report.
+- **Titles and the chat bar follow the file.** The session-title call (and
+  `capture-prompt`) reads the file's `env` after the other settings files,
+  so its values win, and the model's name in the chat bar is looked up in
+  the gateway's environment with the file's `env` laid over it.
+- A relative path is refused when the config is read, naming the key. The
+  app is unchanged; only the gateway needs the update.
+
 ## v0.30.1 (2026-11-30)
 
 The spend figure now shows what your organisation's own tracking says.

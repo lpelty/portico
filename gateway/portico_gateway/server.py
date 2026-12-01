@@ -379,7 +379,7 @@ from . import deployment_messages as dmsg
 from . import spaces as spaces_mod
 from .spaces import Space, SpaceError, SpacesWatcher
 from .viewer import MARKS_CAPABILITY, SHOW_CAPABILITY, STOPPED, VIEWER_CAPABILITY, ViewerBridge
-from .titles import REPLY_CHARS, TITLE_TIMEOUT, Titler, generate_title
+from .titles import REPLY_CHARS, TITLE_TIMEOUT, Titler, generate_title, settings_env
 from .team import INTERVALS as TEAM_INTERVALS
 from .team import TeamMonitor, TeamSource
 from .update import UPDATE_CHECK_SECONDS, check_for_update
@@ -2036,6 +2036,8 @@ class GatewayServer:
         engine.model = self.registry.model
         # v0.18 (ruling 20): an MCP Apps host only when ``[apps] enabled``.
         engine.apps_host = self.config.apps.enabled
+        # v0.30.2: the deployment's Claude settings file, looked at when the engine starts.
+        engine.claude_settings = self.config.claude_settings
         sources = list(self.config.setting_sources)
         extra_servers, plugin_paths = await self._person_mcp(chat, sources)
         session = await engine.start(
@@ -2179,9 +2181,12 @@ class GatewayServer:
         if not callable(probe):
             return
         folder = self._probe_folder()
+        # v0.30.2: named only when set, so a factory written before the key gets the call it knows.
+        settings = self.config.claude_settings
+        more = {} if settings is None else {"claude_settings": settings}
         try:
             choices = await asyncio.wait_for(
-                probe(folder, list(self.config.setting_sources)), self.model_probe_timeout
+                probe(folder, list(self.config.setting_sources), **more), self.model_probe_timeout
             )
         except asyncio.CancelledError:
             raise
@@ -2675,9 +2680,11 @@ class GatewayServer:
         percent, model = usage
         chat.context_percent = percent
         self.registry.persist()
+        # v0.30.2: the deployment's Claude settings file names models too; its env wins, as in the engine.
+        environ = {**os.environ, **settings_env([], None, self.config.claude_settings)}
         await self.broadcast(
             ContextUsage(
-                ts=_now(), chat=chat.number, percent=percent, model=model, model_name=friendly_model_name(model, os.environ)
+                ts=_now(), chat=chat.number, percent=percent, model=model, model_name=friendly_model_name(model, environ)
             )
         )
 

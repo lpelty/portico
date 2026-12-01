@@ -97,6 +97,7 @@ async def capture_prompt(
     query: Callable[..., Any] | None = None,
     version: Callable[[], str | None] | None = None,
     today: str | None = None,
+    claude_settings: str | None = None,
 ) -> Path:
     """Run the capture and write the file; returns its path. Raises ``CaptureError`` and writes nothing on failure."""
     from claude_agent_sdk import ClaudeAgentOptions
@@ -117,7 +118,7 @@ async def capture_prompt(
         scratch = Path(tmp) / "scratch"
         logdir = Path(tmp) / "logs"
         scratch.mkdir()
-        env = {**settings_env(setting_sources, None), "OTEL_LOG_RAW_API_BODIES": f"file:{logdir}"}
+        env = {**settings_env(setting_sources, None, claude_settings), "OTEL_LOG_RAW_API_BODIES": f"file:{logdir}"}
         options = ClaudeAgentOptions(
             cwd=str(scratch),
             system_prompt={"type": "preset", "preset": "claude_code"},
