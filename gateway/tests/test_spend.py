@@ -307,3 +307,48 @@ def test_a_config_with_v0300s_spend_table_still_loads_and_says_so_once(
 
 def test_spend_is_no_longer_a_config_key() -> None:
     assert "spend" not in Config.model_fields
+
+
+# --- the sample source (criterion 7) --------------------------------------------
+
+
+async def test_the_samples_body_is_accepted_and_reaches_the_app(server: GatewayServer) -> None:
+    now = datetime(2026, 11, 30, 11, 59, 30, tzinfo=UTC)
+    body = sample().body(now)
+    conn, _ = await attach_spend(server)
+    try:
+        status, answer = await http_post(server.port, "/v1/spend", body, server.token)
+        assert status == 200
+        summary = await recv(conn)
+        assert isinstance(summary, SpendSummary) and summary.reported
+        assert (summary.month, summary.total, summary.today, summary.thresholds) == ("2026-11", 350.2, 18.4, [2200, 5000])
+        assert [(m.name, m.tokens, m.dollars) for m in summary.models] == [
+            ("Opus 5.5", 41_200_000, 310.2), ("Sonnet 5.5", 12_000_000, 40.0),
+        ]
+        assert (summary.note, summary.as_of) == ("Example figures, not real spend", "2026-11-30T11:59:30Z")
+    finally:
+        await conn.close()
+
+
+async def test_the_sample_script_posts_to_a_running_gateway_and_reads_it_back(
+    server: GatewayServer, state_dir: StateDir
+) -> None:
+    conn, _ = await attach_spend(server)
+    try:
+        env = {"PORTICO_HOME": str(state_dir.path), "PATH": "/usr/bin:/bin"}
+
+        async def run(*args: str) -> tuple[int, dict]:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable, str(SAMPLE), *args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            )
+            out, err = await asyncio.wait_for(proc.communicate(), 20)
+            assert proc.returncode == 0, err.decode()
+            return proc.returncode, json.loads(out)
+
+        _, posted = await run()
+        summary = await recv(conn)
+        assert isinstance(summary, SpendSummary) and summary.reported and summary.total == 350.2
+        _, read = await run("--read")
+        assert read == posted and read["summary"]["as_of"] == summary.as_of
+    finally:
+        await conn.close()
