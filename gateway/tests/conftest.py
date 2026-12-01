@@ -221,6 +221,8 @@ class FakeEngine:
         self.apps_capable = False
         # Set by the owner from ``[apps] enabled`` before ``start``.
         self.apps_host = False
+        # Set by the owner from ``claude_settings`` before ``start``.
+        self.claude_settings: str | None = None
         self.mcp_status_value: list[dict[str, Any]] = []
         self.toggles: list[tuple[str, bool]] = []
         self.reconnects: list[str] = []

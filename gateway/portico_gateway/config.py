@@ -10,6 +10,7 @@ environment only.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import tomllib
@@ -743,6 +744,29 @@ class Config(BaseModel):
                 )
             out.append(str(path))
         return out
+
+
+def usable_claude_settings(path: str | None) -> dict[str, Any] | None:
+    """``claude_settings``'s file as it is right now: its JSON object, or ``None`` when it cannot be used.
+
+    Read at every call and never kept, so a file the deployment rewrites is
+    seen by the next caller. Unset or missing says nothing. A file that
+    cannot be read, or is not a JSON object, is logged at WARNING with its
+    path: the engine would stop on it, so the caller goes on without it.
+    """
+    if path is None:
+        return None
+    try:
+        data: Any = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        log.warning("claude_settings: %s could not be read (%s); going on without it", path, e)
+        return None
+    if not isinstance(data, dict):
+        log.warning("claude_settings: %s is not a JSON object; going on without it", path)
+        return None
+    return data
 
 
 LOCAL_CONFIG_NAME = "config.local.toml"

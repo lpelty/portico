@@ -2036,6 +2036,8 @@ class GatewayServer:
         engine.model = self.registry.model
         # v0.18 (ruling 20): an MCP Apps host only when ``[apps] enabled``.
         engine.apps_host = self.config.apps.enabled
+        # v0.30.2: the deployment's Claude settings file, looked at when the engine starts.
+        engine.claude_settings = self.config.claude_settings
         sources = list(self.config.setting_sources)
         extra_servers, plugin_paths = await self._person_mcp(chat, sources)
         session = await engine.start(
@@ -2179,9 +2181,12 @@ class GatewayServer:
         if not callable(probe):
             return
         folder = self._probe_folder()
+        # v0.30.2: named only when set, so a factory written before the key gets the call it knows.
+        settings = self.config.claude_settings
+        more = {} if settings is None else {"claude_settings": settings}
         try:
             choices = await asyncio.wait_for(
-                probe(folder, list(self.config.setting_sources)), self.model_probe_timeout
+                probe(folder, list(self.config.setting_sources), **more), self.model_probe_timeout
             )
         except asyncio.CancelledError:
             raise
