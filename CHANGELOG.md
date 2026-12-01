@@ -1,5 +1,39 @@
 # Changelog
 
+## v0.30.1 (2026-11-30)
+
+The spend figure now shows what your organisation's own tracking says.
+
+- **v0.30.0's figure is replaced.** It counted only what ran through the
+  Portico app on this Mac, so anything done in the terminal was missing,
+  and it repeated work Claude Code's own telemetry already does. Portico no
+  longer counts or prices anything. The figure in the sidebar's footer is
+  whatever the deployment's own spend source hands it, which can cover the
+  terminal and the app alike and keeps counting while Portico is closed.
+- **A dash until a source is attached.** With Settings › General › Spend on
+  (still off by default) and nothing reporting, the footer shows a dash,
+  and its tip says no spend source is attached. Once a source reports, the
+  figure appears, `$0.00` included.
+- **The breakdown shows what was handed over.** The month's total against
+  the first threshold, today, one line per model with its tokens and
+  dollars, a line from the source saying what the prices are, and when the
+  figures were worked out. The line for the conversation on screen is gone:
+  the source does not know Portico's conversations. Amber and red follow
+  the thresholds the source sends.
+- **Gone:** the `spend.jsonl` ledger and the `[spend]` config table (rates,
+  multiplier, thresholds). An old `spend.jsonl` is left where it is and can
+  be deleted. A config that still has `[spend]` starts as before; the table
+  is ignored, with one line in the gateway log.
+- For deployments: a source posts the month so far to `POST /v1/spend`, with
+  the same token as the producer endpoint, after each change and at least
+  once a minute; the gateway keeps only the last accepted body, in memory.
+  `GET /v1/spend` answers whether the person has Spend turned on.
+  `spend.summary` keeps its name and the `spend.v1` capability with a new
+  shape, and the app sends `spend.settings` (`protocol/PROTOCOL.md`).
+  `examples/spend-sample/` posts a made-up month to try it, and says how a
+  receiver for Claude Code's telemetry would do the same. Install the app
+  and the gateway together, as `bin/install` does.
+
 ## v0.30.0 (2026-11-30)
 
 The sidebar shows what you have spent this month.
