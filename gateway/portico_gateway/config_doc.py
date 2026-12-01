@@ -88,6 +88,11 @@ KEY_DOCS: dict[str, KeyDoc] = {
         'system_prompt_append = "~/my-deployment/prompt.md"', applies=FILE_APPLIES,
     ),
     "login_shell_path": KeyDoc("The engine gets the person's login-shell PATH first, so it finds npx, node, uvx; false keeps the inherited PATH.", "login_shell_path = true"),
+    "claude_settings": KeyDoc(
+        "An absolute path to the deployment's own Claude settings file, passed to every session's engine as `--settings` (its keys win over the user's and the project's settings). Its `env` also reaches the title call and the model's name in the chat bar. Looked at when each session starts: a file that is missing or is not a JSON object is left out, and the session starts without it.",
+        'claude_settings = "~/my-deployment/claude-settings.json"',
+        applies="the file's contents: the next session that starts; the key itself: gateway restart",
+    ),
     # --- brand ------------------------------------------------------------------------
     "brand.name": KeyDoc("The product name the app shows.", 'name = "Acme"'),
     "brand.agent_name": KeyDoc("What the agent is called in the app.", 'agent_name = "Ace"'),

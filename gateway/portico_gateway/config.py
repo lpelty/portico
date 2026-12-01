@@ -620,6 +620,10 @@ class Config(BaseModel):
     # puts it first, so the engine and its MCP servers find npx, node, uvx
     # and the like. ``false`` keeps the inherited PATH.
     login_shell_path: bool = True
+    # v0.30.2: the deployment's own Claude settings file, an absolute path. Each
+    # session passes it to the engine (``--settings``) when, at that moment, it
+    # is a JSON object (``usable_claude_settings``); it need not exist at load.
+    claude_settings: str | None = None
     # v0.11: the Files pane (``[files] hide_session_folder``).
     files: FilesConfig = FilesConfig()
     # v0.11: the deployment's own session numbers (``[sessions] next_number``).
@@ -706,6 +710,16 @@ class Config(BaseModel):
             )
         if not path.is_file():
             raise ConfigError(f"{info.field_name}: {path} is not a file")
+        return str(path)
+
+    @field_validator("claude_settings")
+    @classmethod
+    def _claude_settings_absolute(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise ConfigError(f"claude_settings: {value!r} is relative; it must be an absolute path (~ is expanded)")
         return str(path)
 
     @model_validator(mode="after")

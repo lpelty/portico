@@ -875,3 +875,26 @@ def test_unknown_elevenlabs_key_is_refused(tmp_path: Path) -> None:
     path.write_text('[voice.elevenlabs]\nenabled = true\napi_key = "x"\n')
     with pytest.raises(ConfigError):
         load_config(path)
+
+
+# --- v0.30.2 (PORT-95): the deployment's own Claude settings file ----------------
+
+
+def test_claude_settings_is_unset_by_default_and_a_tilde_is_expanded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / "config.toml"
+    path.write_text("")
+    assert load_config(path).claude_settings is None
+    # The file need not exist at load: it is looked at when a session is built.
+    path.write_text('claude_settings = "~/deploy/claude-settings.json"\n')
+    assert load_config(path).claude_settings == str(tmp_path / "deploy" / "claude-settings.json")
+
+
+@pytest.mark.parametrize("value", ["deploy/claude-settings.json", "./settings.json", ""])
+def test_a_relative_claude_settings_stops_the_load_naming_the_key(tmp_path: Path, value: str) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(f'claude_settings = "{value}"\n')
+    with pytest.raises(ConfigError) as e:
+        load_config(path)
+    assert "claude_settings" in str(e.value) and "absolute" in str(e.value)
+    assert e.value.keys == {"claude_settings"}

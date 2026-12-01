@@ -198,6 +198,15 @@ The engine gets the person's login-shell PATH first, so it finds npx, node, uvx;
 - **Applies:** gateway restart
 - **Belongs in:** the deployment's `config.toml`
 
+### `claude_settings`
+
+An absolute path to the deployment's own Claude settings file, passed to every session's engine as `--settings` (its keys win over the user's and the project's settings). Its `env` also reaches the title call and the model's name in the chat bar. Looked at when each session starts: a file that is missing or is not a JSON object is left out, and the session starts without it.
+
+- **Type:** text (optional) · **Default:** `not set`
+- **Example:** `claude_settings = "~/my-deployment/claude-settings.json"`
+- **Applies:** the file's contents: the next session that starts; the key itself: gateway restart
+- **Belongs in:** the deployment's `config.toml`
+
 ## [brand]
 
 ### `brand.name`
