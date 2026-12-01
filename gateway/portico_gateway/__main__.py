@@ -66,16 +66,10 @@ async def _run_server(config, state, port: int, engine_factory=None, plugins=Non
 
         engine_factory = SDKEngine
     titler = None
-    title_server: list[GatewayServer] = []
     if config.titles == "generated":
         from portico_gateway.titles import sdk_titler
 
-        # v0.30: a title call's usage goes to the spend ledger, once the server that owns it exists.
-        def title_usage(usage: dict) -> None:
-            if title_server:
-                title_server[0].note_usage(None, None, usage)
-
-        titler = sdk_titler(state.path, config.setting_sources, on_usage=title_usage)
+        titler = sdk_titler(state.path, config.setting_sources)
     registry = ChatRegistry(
         index=state.load_index(), state=state, history_buffer=config.history_buffer, default_mode=config.permission_mode
     )
@@ -89,7 +83,6 @@ async def _run_server(config, state, port: int, engine_factory=None, plugins=Non
         config_path=config_path,
         titler=titler,
     )
-    title_server.append(server)
     install_stop_signals(asyncio.get_running_loop(), server.request_stop)
     await server.serve(port)
     try:

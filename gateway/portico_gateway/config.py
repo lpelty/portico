@@ -10,6 +10,7 @@ environment only.
 
 from __future__ import annotations
 
+import logging
 import re
 import tomllib
 from dataclasses import dataclass
@@ -19,11 +20,12 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
-from .spend import Pricing
 from .messages import APPS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, FILES_EDITED_CAPABILITY, FILES_EXTRA_CAPABILITY, HISTORY_TIMES_CAPABILITY, SIGNIN_CAPABILITY, SPEND_CAPABILITY, MESSAGES_ATTACHMENTS_CAPABILITY, TASKS_CAPABILITY, THREADS_CAPABILITY, THREADS_NEW_CAPABILITY, RETITLE_CAPABILITY, Action, Brand, HelloServer, LabItem, PermissionMode, Person, Presentation, Root, TeamHello, ViewerDefaults, Voice, ELEVENLABS_LAB, READ_ALOUD_LAB
 
 if TYPE_CHECKING:
     from .plugins import Plugins
+
+log = logging.getLogger(__name__)
 
 EMPTY_SETTING_SOURCES_MESSAGE = (
     "setting_sources must not be empty: an empty list drops the folder's instructions and hooks"
@@ -639,8 +641,6 @@ class Config(BaseModel):
     voice: VoiceConfig = VoiceConfig()
     # v0.25: the sign-ins a turn waits on (``[signin.aws-sso]``, ``[signin.claude]``).
     signin: SigninConfig = Field(default_factory=SigninConfig)
-    # v0.30: how the spend ledger is priced, and the monthly thresholds (``[spend]``).
-    spend: Pricing = Field(default_factory=Pricing)
 
     @field_validator("title_model")
     @classmethod
@@ -847,6 +847,10 @@ def _from_local(layers: ConfigLayers | None, errors: Any) -> bool:
 
 
 def _validate(path: Path, data: dict[str, Any], layers: ConfigLayers | None = None) -> Config:
+    if "spend" in data:
+        # v0.30.1: v0.30.0's ``[spend]`` (rates, multiplier, thresholds) is gone; a config that still has it starts.
+        log.warning("%s: [spend] is no longer used (the spend figure comes from the deployment's own source); ignored", path)
+        data = {key: value for key, value in data.items() if key != "spend"}
     try:
         return Config.model_validate(data)
     except ConfigError:

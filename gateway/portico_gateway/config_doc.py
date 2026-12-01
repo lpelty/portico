@@ -43,7 +43,7 @@ class KeyDoc:
 # Grouping for ``config show`` and the reference, in the README's order; newer sections last.
 SECTION_ORDER: list[str] = [
     "general", "brand", "update", "deployment", "team", "actions", "services", "roots", "sessions", "threads",
-    "files", "viewer", "links", "apps", "mcp", "spaces", "person", "voice", "signin", "spend",
+    "files", "viewer", "links", "apps", "mcp", "spaces", "person", "voice", "signin",
 ]
 
 # Fields of shared models the gateway fills itself; never set in config.
@@ -225,25 +225,6 @@ KEY_DOCS: dict[str, KeyDoc] = {
     "signin.claude.body": KeyDoc(
         "The card's text. Unset: \"Your Claude sign-in has run out. Sign in in your browser; this conversation carries on by itself when you're done.\"",
         'body = "Your Claude sign-in has run out."',
-    ),
-    # --- spend ------------------------------------------------------------------------
-    "spend.multiplier": KeyDoc(
-        "Every dollar figure in the spend display is multiplied by this: 0.9 for ten percent off list price. Above 0.",
-        "multiplier = 0.9", scope="either",
-    ),
-    "spend.thresholds": KeyDoc(
-        "Up to two monthly dollar amounts, the lower first. The sidebar's month-to-date figure takes a warning colour past the "
-        "first and a stronger one past the second, and the breakdown shows the total against the first. Empty: no thresholds.",
-        "thresholds = [2200, 5000]", scope="either",
-    ),
-    "spend.rates": KeyDoc(
-        "Prices per model, in dollars per million tokens: `input` and `output`, and optionally `cache_read` (unset: a tenth of "
-        "`input`), `cache_write` (a five-minute cache write; unset: `input` times 1.25) and `cache_write_1h` (unset: "
-        "`cache_write` times 1.6). The key is the model's name (`claude-opus-5-5`) or any part of the id the provider sends "
-        "(a Bedrock id such as `us.anthropic.claude-opus-5-5-v1:0` is found by `claude-opus-5-5`). The whole ledger is priced "
-        "again from these each time it is read, so a rate entered later reprices the month. A model with no entry uses the "
-        "engine's own dollar figure (list price).",
-        'rates = { "claude-opus-5-5" = { input = 4.0, output = 20.0, cache_read = 0.4, cache_write = 5.0 } }', scope="either",
     ),
 }
 

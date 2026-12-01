@@ -80,6 +80,7 @@ EXPECTED_KEYS = {
     "server.chat.commands",
     "server.viewer.act",
     "client.viewer.settings",
+    "client.spend.settings",
     "client.viewer.result",
     # v0.12 spaces
     "server.spaces.list",
@@ -171,8 +172,8 @@ def test_every_type_has_schema_def_and_example():
     # v0.25's signin.wait, signin.open, signin.stop, signin.code
     # v0.27's team.* (11 app → gateway, 3 gateway → app)
     # v0.28's thread.discard, chat.retitle, team.share.card
-    # v0.30's spend.summary
-    assert len(ex) == 126
+    # v0.30's spend.summary; v0.30.1's spend.settings
+    assert len(ex) == 127
     assert set(ex) == EXPECTED_KEYS
 
 

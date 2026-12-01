@@ -91,11 +91,7 @@ class Pause:
 
 
 def fake_result(
-    is_error: bool = False,
-    session_id: str = "fake-session",
-    errors: list[str] | None = None,
-    result: str | None = None,
-    model_usage: dict[str, Any] | None = None,
+    is_error: bool = False, session_id: str = "fake-session", errors: list[str] | None = None, result: str | None = None
 ) -> ResultMessage:
     return ResultMessage(
         subtype="error_during_execution" if is_error else "success",
@@ -106,7 +102,6 @@ def fake_result(
         session_id=session_id,
         errors=errors,
         result=result,
-        model_usage=model_usage,
     )
 
 
@@ -329,10 +324,6 @@ class FakeEngine:
                 if peer is not None:
                     await cb.on_event(peer_notice(peer, self.chat, "2026-10-29T12:00:00Z", getattr(cb, "peer_label", None)))
                 self.errors.note(item)
-                # v0.30: a result's usage goes to the owner first, as in the real adapter.
-                note = getattr(cb, "on_usage", None)
-                if isinstance(item, ResultMessage) and note is not None and item.model_usage:
-                    await note(dict(item.model_usage), item.session_id)
                 for ev in translate(item, self.chat, self.turn, self.agents):
                     if isinstance(ev, TurnFinished):
                         self.finished_turn = ev.turn

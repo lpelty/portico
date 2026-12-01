@@ -2887,6 +2887,9 @@
           "$ref": "#/$defs/ViewerSettings"
         },
         {
+          "$ref": "#/$defs/SpendSettings"
+        },
+        {
           "$ref": "#/$defs/ViewerResult"
         },
         {
@@ -7920,79 +7923,39 @@
       "title": "SpacesList",
       "type": "object"
     },
-    "SpendChat": {
-      "additionalProperties": false,
-      "description": "v0.30: what one chat has spent this month.",
-      "properties": {
-        "chat": {
-          "title": "Chat",
-          "type": "integer"
-        },
-        "dollars": {
-          "title": "Dollars",
-          "type": "number"
-        }
-      },
-      "required": [
-        "chat",
-        "dollars"
-      ],
-      "title": "SpendChat",
-      "type": "object"
-    },
     "SpendModelRow": {
       "additionalProperties": false,
-      "description": "v0.30: one model's share of the month. ``tokens`` is the four counts added up.",
+      "description": "v0.30.1: one model's share of the month, as the source worked it out.",
       "properties": {
-        "cache_read": {
-          "title": "Cache Read",
-          "type": "integer"
-        },
-        "cache_write": {
-          "title": "Cache Write",
-          "type": "integer"
-        },
         "dollars": {
+          "ge": 0,
           "title": "Dollars",
           "type": "number"
         },
-        "input": {
-          "title": "Input",
-          "type": "integer"
-        },
-        "model": {
-          "title": "Model",
-          "type": "string"
-        },
         "name": {
+          "maxLength": 100,
+          "minLength": 1,
           "title": "Name",
           "type": "string"
         },
-        "output": {
-          "title": "Output",
-          "type": "integer"
-        },
         "tokens": {
+          "maximum": 9007199254740992,
+          "minimum": 0,
           "title": "Tokens",
           "type": "integer"
         }
       },
       "required": [
-        "model",
         "name",
         "tokens",
-        "input",
-        "output",
-        "cache_read",
-        "cache_write",
         "dollars"
       ],
       "title": "SpendModelRow",
       "type": "object"
     },
-    "SpendSummary": {
+    "SpendSettings": {
       "additionalProperties": false,
-      "description": "v0.30 (``spend.v1``): what ran through this gateway this month, in dollars.\n\nSent after ``hello`` and after each turn that spent anything. ``month``\nis the machine's local month (``2026-11``); ``total``, ``today`` and\n``models`` cover it, from local midnight on the 1st, and so does each\nchat's figure in ``chats``. Sent again when the local day changes. ``rates`` says where the prices came from:\n``configured`` (``[spend] rates``), ``list`` (the engine's own figure) or\n``mixed``. ``plan``: everything ran on a first-party sign-in with no API\nkey, so a subscription is what is billed. A reading, not history: no ``seq``.",
+      "description": "v0.30.1: whether the person's Spend switch is on; sent after ``hello`` and when it changes. Answered by nothing.",
       "properties": {
         "chat": {
           "anyOf": [
@@ -8006,17 +7969,79 @@
           "default": null,
           "title": "Chat"
         },
-        "chats": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/SpendChat"
-          },
-          "title": "Chats",
-          "type": "array"
-        },
-        "has_ledger": {
-          "title": "Has Ledger",
+        "enabled": {
+          "title": "Enabled",
           "type": "boolean"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "spend.settings",
+          "default": "spend.settings",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "enabled"
+      ],
+      "title": "SpendSettings",
+      "type": "object"
+    },
+    "SpendSummary": {
+      "additionalProperties": false,
+      "description": "v0.30.1 (``spend.v1``): the month's spend as the deployment's source last handed it over.\n\nSent after ``hello`` and after each accepted ``POST /v1/spend``.\n``reported`` false: no source has posted since this gateway started, and\nthe other fields are at their defaults. Otherwise they are the accepted\nbody's, unchanged. A reading, not history: no ``seq``.",
+      "properties": {
+        "as_of": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "As Of"
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
         },
         "id": {
           "anyOf": [
@@ -8039,23 +8064,32 @@
           "type": "array"
         },
         "month": {
-          "title": "Month",
-          "type": "string"
-        },
-        "plan": {
-          "default": false,
-          "title": "Plan",
-          "type": "boolean"
-        },
-        "rates": {
-          "default": "list",
-          "enum": [
-            "list",
-            "configured",
-            "mixed"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ],
-          "title": "Rates",
-          "type": "string"
+          "default": null,
+          "title": "Month"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        },
+        "reported": {
+          "title": "Reported",
+          "type": "boolean"
         },
         "seq": {
           "anyOf": [
@@ -8078,10 +8112,12 @@
           "type": "array"
         },
         "today": {
+          "default": 0,
           "title": "Today",
           "type": "number"
         },
         "total": {
+          "default": 0,
           "title": "Total",
           "type": "number"
         },
@@ -8098,10 +8134,7 @@
       },
       "required": [
         "ts",
-        "has_ledger",
-        "month",
-        "total",
-        "today"
+        "reported"
       ],
       "title": "SpendSummary",
       "type": "object"

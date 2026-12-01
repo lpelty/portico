@@ -1,339 +1,309 @@
-"""v0.30: the spend ledger, its pricing and the month's summary (``spend.py``)."""
+"""v0.30.1: a deployment's source hands the gateway the month's spend; an app with ``spend.v1`` hears it.
+
+The gateway meters nothing: it checks the body, keeps the last accepted one
+in memory and passes it on.
+"""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import asyncio
+import importlib.util
+import json
+import logging
+import subprocess
+import sys
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from typing import Any
 
 import pytest
-from pydantic import ValidationError
-
-from portico_gateway.spend import Entry, Ledger, Pricing, Rate, model_label
-
-CHICAGO = ZoneInfo("America/Chicago")
-TOKYO = ZoneInfo("Asia/Tokyo")
-
-
-def at(text: str) -> datetime:
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
-
-
-def usage(
-    input: int = 0, output: int = 0, read: int = 0, write: int = 0, cost: float = 0.0, **more: object
-) -> dict[str, object]:
-    return {
-        "inputTokens": input, "outputTokens": output, "cacheReadInputTokens": read,
-        "cacheCreationInputTokens": write, "costUSD": cost, "provider": "firstParty", **more,
-    }
-
-
-NOV = at("2026-11-15T18:00:00Z")
-
-
-def ledger(tmp_path: Path) -> Ledger:
-    return Ledger(tmp_path / "spend.jsonl")
-
-
-def test_a_turn_is_recorded_per_model(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    written = book.record(
-        3, "s1",
-        {
-            "claude-opus-5-5": usage(10, 20, 30, 40, 0.5, canonicalModel="claude-opus-5-5", costBasis="list"),
-            "claude-haiku-5-5": usage(1, 2, 3, 4, 0.01),
-        },
-        NOV,
-    )
-    assert [(e.model, e.input, e.output, e.cache_read, e.cache_write, e.cost) for e in written] == [
-        ("claude-opus-5-5", 10, 20, 30, 40, 0.5),
-        ("claude-haiku-5-5", 1, 2, 3, 4, 0.01),
-    ]
-    assert written[0].ts == "2026-11-15T18:00:00Z" and written[0].chat == 3 and written[0].session == "s1"
-    assert written[0].canonical == "claude-opus-5-5" and written[0].basis == "list" and written[0].provider == "firstParty"
-    assert len((tmp_path / "spend.jsonl").read_text().splitlines()) == 2
-
-
-def test_running_totals_record_only_the_difference(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(100, 10, cost=1.0)}, NOV)
-    second = book.record(1, "s1", {"m": usage(250, 15, cost=1.75)}, NOV)
-    assert [(e.input, e.output, e.cost) for e in second] == [(150, 5, 0.75)]
-    assert book.record(1, "s1", {"m": usage(250, 15, cost=1.75)}, NOV) == []  # the same totals again: nothing spent
-
-
-def test_a_resumed_session_is_not_counted_twice(tmp_path: Path) -> None:
-    ledger(tmp_path).record(1, "s1", {"m": usage(250, cost=2.5)}, NOV)
-    again = ledger(tmp_path)  # the gateway restarted; the engine resumed s1 with its totals
-    written = again.record(1, "s1", {"m": usage(300, cost=3.0)}, NOV)
-    assert [(e.input, e.cost) for e in written] == [(50, 0.5)]
-    assert sum(e.input for e in again.entries) == 300
-
-
-def test_totals_that_restart_are_counted_in_full(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(250, cost=2.5)}, NOV)
-    written = book.record(1, "s1", {"m": usage(40, cost=0.4)}, NOV)
-    assert [(e.input, e.cost) for e in written] == [(40, 0.4)]
-
-
-def test_a_call_with_no_session_is_taken_whole(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(None, None, {"m": usage(40, cost=0.4)}, NOV)
-    written = book.record(None, None, {"m": usage(30, cost=0.3)}, NOV)
-    assert [(e.input, e.chat) for e in written] == [(30, None)]
-
-
-def test_a_broken_line_is_skipped(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(100, cost=1.0)}, NOV)
-    with (tmp_path / "spend.jsonl").open("a") as f:
-        f.write('{"ts":"2026-11-15T18:00:01Z","model":"m","inp\n')
-    book.record(1, "s2", {"m": usage(7, cost=0.07)}, NOV)
-    assert [e.input for e in ledger(tmp_path).entries] == [100, 7]
-
-
-def test_usage_that_is_not_a_mapping_records_nothing(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    assert book.record(1, "s1", None, NOV) == []
-    assert book.record(1, "s1", {"m": "nonsense", "": usage(5)}, NOV) == []
-    assert not (tmp_path / "spend.jsonl").exists()
-
-
-def test_a_write_failure_does_not_raise(tmp_path: Path) -> None:
-    (tmp_path / "blocker").write_text("a file where the folder should be")
-    book = Ledger(tmp_path / "blocker" / "spend.jsonl")
-    written = book.record(1, "s1", {"m": usage(100, cost=1.0)}, NOV)
-    assert len(written) == 1  # still counted for this run
-    assert book.summary(Pricing(), NOV, CHICAGO).total == 1.0
-
-
-def test_the_month_resets_at_local_midnight(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(100, cost=1.0)}, at("2026-12-01T05:30:00Z"))  # Nov 30, 23:30 in Chicago
-    late_november = book.summary(Pricing(), at("2026-12-01T05:45:00Z"), CHICAGO)
-    assert (late_november.month, late_november.total, late_november.today) == ("2026-11", 1.0, 1.0)
-    book.record(1, "s1", {"m": usage(300, cost=3.0)}, at("2026-12-01T06:30:00Z"))  # Dec 1, 00:30 in Chicago
-    december = book.summary(Pricing(), at("2026-12-01T07:00:00Z"), CHICAGO)
-    assert (december.month, december.total, december.today) == ("2026-12", 2.0, 2.0)
-    assert [(r.input, r.dollars) for r in december.models] == [(200, 2.0)]
-
-
-def test_a_zone_ahead_of_utc(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(100, cost=1.0)}, at("2026-11-30T14:30:00Z"))  # Nov 30, 23:30 in Tokyo
-    book.record(1, "s1", {"m": usage(300, cost=3.0)}, at("2026-11-30T15:30:00Z"))  # Dec 1, 00:30 in Tokyo
-    found = book.summary(Pricing(), at("2026-11-30T16:00:00Z"), TOKYO)
-    assert (found.month, found.total) == ("2026-12", 2.0)
-
-
-def test_the_month_begins_at_its_own_midnight_across_a_clock_change(tmp_path: Path) -> None:
-    # Chicago left daylight time on 2026-11-01 at 02:00: the month began at 05:00Z, not 06:00Z.
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(100, cost=1.0)}, at("2026-11-01T04:30:00Z"))  # Oct 31, 23:30 CDT
-    book.record(1, "s1", {"m": usage(300, cost=3.0)}, at("2026-11-01T05:30:00Z"))  # Nov 1, 00:30 CDT
-    assert book.summary(Pricing(), NOV, CHICAGO).total == 2.0
-
-
-def test_today_is_the_local_day(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(100, cost=1.0)}, at("2026-11-15T05:30:00Z"))  # Nov 14, 23:30 in Chicago
-    book.record(1, "s1", {"m": usage(300, cost=3.0)}, at("2026-11-15T06:30:00Z"))  # Nov 15, 00:30
-    found = book.summary(Pricing(), NOV, CHICAGO)
-    assert (found.total, found.today) == (3.0, 2.0)
-
-
-def test_rates_reprice_the_month(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"claude-opus-5-5": usage(1_000_000, 100_000, 2_000_000, 400_000, cost=9.99)}, NOV)
-    listed = book.summary(Pricing(), NOV, CHICAGO)
-    assert (listed.total, listed.rates) == (9.99, "list")
-    rate = Rate(input=3.0, output=15.0, cache_read=0.25, cache_write=4.0)
-    priced = book.summary(Pricing(rates={"claude-opus-5-5": rate}), NOV, CHICAGO)
-    assert priced.total == pytest.approx(3.0 + 1.5 + 0.5 + 1.6) and priced.rates == "configured"
-
-
-def test_a_rates_defaults_follow_its_input_price() -> None:
-    entry = Entry(ts="2026-11-15T18:00:00Z", model="m", cache_read=1_000_000, cache_write=1_000_000)
-    assert Rate(input=4.0, output=20.0).dollars(entry) == pytest.approx(0.4 + 5.0)
-
-
-def test_cache_writes_split_by_lifetime(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(
-        1, "s1",
-        {"m": usage(write=3_000_000, cacheCreationEphemeral5mInputTokens=1_000_000, cacheCreationEphemeral1hInputTokens=2_000_000)},
-        NOV,
-    )
-    rate = Rate(input=4.0, output=20.0, cache_write=5.0, cache_write_1h=8.0)
-    assert book.summary(Pricing(rates={"m": rate}), NOV, CHICAGO).total == pytest.approx(5.0 + 16.0)
-    assert book.summary(Pricing(rates={"m": Rate(input=4.0, output=20.0)}), NOV, CHICAGO).total == pytest.approx(5.0 + 16.0)
-
-
-def test_a_bedrock_key_finds_its_rate(tmp_path: Path) -> None:
-    pricing = Pricing(rates={"claude-opus-5-5": Rate(input=3, output=15), "claude-opus": Rate(input=9, output=9)})
-    assert pricing.rate_for("us.anthropic.claude-opus-5-5-v1:0", None) is pricing.rates["claude-opus-5-5"]
-    assert pricing.rate_for("anything", "claude-opus-5-5") is pricing.rates["claude-opus-5-5"]
-    assert pricing.rate_for("us.anthropic.claude-sonnet-5-5-v1:0", None) is None
-
-
-def test_no_rate_uses_the_engines_figure_times_the_multiplier(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"a": usage(100, cost=10.0), "b": usage(100, cost=1.0)}, NOV)
-    found = book.summary(Pricing(multiplier=0.9, rates={"b": Rate(input=0, output=0)}), NOV, CHICAGO)
-    assert found.total == pytest.approx(9.0) and found.rates == "mixed"
-    assert [(r.model, r.dollars) for r in found.models] == [("a", 9.0), ("b", 0.0)]
-
-
-def test_a_chats_figure_is_the_months_like_the_rest(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(4, "s4", {"m": usage(100, cost=1.0)}, at("2026-10-20T12:00:00Z"))
-    book.record(4, "s4", {"m": usage(300, cost=3.0)}, NOV)
-    book.record(5, "s5", {"m": usage(100, cost=0.5)}, at("2026-10-20T12:00:00Z"))  # nothing this month: not listed
-    found = book.summary(Pricing(), NOV, CHICAGO)
-    assert found.total == 2.0
-    assert [(c.chat, c.dollars) for c in found.chats] == [(4, 2.0)]
-
-
-def test_totals_that_restarted_are_picked_up_exactly_after_a_gateway_restart(tmp_path: Path) -> None:
-    # 250, then a drop to 40 (taken whole): the lines add up to 290, but the engine stands at 40.
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(250, cost=2.5)}, NOV)
-    book.record(1, "s1", {"m": usage(40, cost=0.4)}, NOV)
-    again = ledger(tmp_path)
-    written = again.record(1, "s1", {"m": usage(60, cost=0.6)}, NOV)
-    assert [(e.input, e.cost) for e in written] == [(20, 0.2)]
-
-
-def test_a_resumed_session_the_ledger_never_saw_sets_its_starting_point_and_counts_nothing(tmp_path: Path) -> None:
-    # A chat from before the ledger existed: its totals hold its whole history.
-    book = ledger(tmp_path)
-    assert book.record(1, "old", {"m": usage(5_000_000, cost=80.0)}, NOV, resumed=True) == []
-    found = book.summary(Pricing(), NOV, CHICAGO)
-    assert (found.has_ledger, found.total, found.today, found.models, found.chats) == (False, 0.0, 0.0, [], [])
-    # From there on it is counted, also after a gateway restart.
-    written = ledger(tmp_path).record(1, "old", {"m": usage(5_000_100, cost=80.5)}, NOV, resumed=True)
-    assert [(e.input, e.cost) for e in written] == [(100, 0.5)]
-
-
-def test_a_starting_point_for_several_models_is_one_line(tmp_path: Path) -> None:
-    # Written whole or not at all: a write cut short cannot leave one model's history to be counted later.
-    book = ledger(tmp_path)
-    assert book.record(1, "old", {"a": usage(5_000_000, cost=80.0), "b": usage(3_000_000, cost=9.0)}, NOV, resumed=True) == []
-    assert len((tmp_path / "spend.jsonl").read_text().splitlines()) == 1
-    again = ledger(tmp_path)
-    written = again.record(1, "old", {"a": usage(5_000_000, cost=80.0), "b": usage(3_000_100, cost=9.5)}, NOV, resumed=True)
-    assert [(e.model, e.input, e.cost) for e in written] == [("b", 100, 0.5)]
-    found = again.summary(Pricing(), NOV, CHICAGO)
-    assert (found.total, [r.model for r in found.models]) == (0.5, ["b"])
-
-
-def test_a_starting_point_cut_short_is_set_again_by_the_next_result(tmp_path: Path) -> None:
-    path = tmp_path / "spend.jsonl"
-    path.write_text('{"ts":"2026-11-15T18:00:00Z","chat":1,"session":"old","model":"*","baseline":true,"models":{"a":{"inp')
-    book = ledger(tmp_path)
-    assert book.record(1, "old", {"a": usage(5_000_000, cost=80.0), "b": usage(3_000_000, cost=9.0)}, NOV, resumed=True) == []
-    assert book.summary(Pricing(), NOV, CHICAGO).total == 0.0
-
-
-def test_a_resumed_session_the_ledger_knows_is_counted_as_ever(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(100, cost=1.0)}, NOV)
-    again = ledger(tmp_path)
-    # A model it had not used before is new spend, not a starting point.
-    written = again.record(1, "s1", {"m": usage(150, cost=1.5), "other": usage(30, cost=0.3)}, NOV, resumed=True)
-    assert [(e.model, e.input) for e in written] == [("m", 50), ("other", 30)]
-
-
-def test_a_new_session_is_counted_from_its_first_turn(tmp_path: Path) -> None:
-    written = ledger(tmp_path).record(1, "fresh", {"m": usage(100, cost=1.0)}, NOV, resumed=False)
-    assert [(e.input, e.cost) for e in written] == [(100, 1.0)]
-
-
-def test_a_line_cut_short_does_not_take_the_next_line_with_it(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(100, cost=1.0)}, NOV)
-    with (tmp_path / "spend.jsonl").open("a") as f:
-        f.write('{"ts":"2026-11-15T18:00:01Z","model":"m","inp')  # the gateway stopped mid-write: no newline
-    book.record(None, None, {"m": usage(7, cost=0.07)}, NOV)
-    assert [e.input for e in ledger(tmp_path).entries] == [100, 7]
-
-
-def test_an_empty_ledger_says_so(tmp_path: Path) -> None:
-    found = ledger(tmp_path).summary(Pricing(thresholds=[2200, 5000]), NOV, CHICAGO)
-    assert (found.has_ledger, found.total, found.models, found.thresholds) == (False, 0.0, [], [2200, 5000])
-    assert found.plan is False
-
-
-def test_a_new_month_with_an_old_ledger_shows_zero(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(100, cost=1.0)}, at("2026-10-20T12:00:00Z"))
-    found = book.summary(Pricing(), NOV, CHICAGO)
-    assert (found.has_ledger, found.total) == (True, 0.0)
-
-
-def test_plan_means_first_party_and_no_key(tmp_path: Path) -> None:
-    book = ledger(tmp_path)
-    book.record(1, "s1", {"m": usage(100, cost=1.0)}, NOV)
-    assert book.summary(Pricing(), NOV, CHICAGO, environ={}).plan is True
-    assert book.summary(Pricing(), NOV, CHICAGO, environ={"ANTHROPIC_API_KEY": "k"}).plan is False
-    book.record(1, "s2", {"b": usage(100, cost=1.0, provider="bedrock")}, NOV)
-    assert book.summary(Pricing(), NOV, CHICAGO, environ={}).plan is False
-
-
-def test_model_labels() -> None:
-    assert model_label("claude-opus-5-5") == "Opus 5.5"
-    assert model_label("us.anthropic.claude-sonnet-5-5-v1:0") == "Sonnet 5.5"
-    assert model_label("claude-haiku-5-5-20261001") == "Haiku 5.5"
-    assert model_label("whatever", "claude-fable-5-2") == "Fable 5.2"
-    assert model_label("claude-3-7-sonnet-20250219") == "Sonnet 3.7"
-    assert model_label("my-proxy-model") == "my-proxy-model"
-
-
-def test_thresholds_are_at_most_two_and_ascending() -> None:
-    assert Pricing(thresholds=[2200, 5000]).thresholds == [2200, 5000]
-    for bad in ([5000, 2200], [1, 2, 3], [0], [100, 100]):
-        with pytest.raises(ValidationError):
-            Pricing(thresholds=bad)
-
-
-# --- [spend] in the config -------------------------------------------------------
-
-
-def test_the_config_reads_spend(tmp_path: Path) -> None:
-    from portico_gateway.config import load_config
-
+from websockets.asyncio.client import ClientConnection, connect
+
+from portico_gateway.config import Config, load_config
+from portico_gateway.messages import (
+    SPEND_CAPABILITY, ChatList, HelloClient, HelloServer, ServicesStatus, SpendSettings, SpendSummary, dump, parse_server,
+)
+from portico_gateway.server import GatewayServer
+from portico_gateway.state import StateDir
+from tests.test_artifacts import http_post
+from tests.test_server import attach, ws_url
+from tests.test_sessions import start_server
+from tests.test_turns import EngineFactory, recv
+
+TS = "2026-11-30T12:00:00Z"
+SAMPLE = Path(__file__).resolve().parents[2] / "examples" / "spend-sample" / "post_spend.py"
+
+BODY: dict[str, Any] = {
+    "month": "2026-11",
+    "total": 350.2,
+    "today": 18.4,
+    "models": [{"name": "Opus 5.5", "tokens": 41_200_000, "dollars": 310.2}],
+    "thresholds": [2200, 5000],
+    "note": "List prices, less ten percent",
+    "as_of": "2026-11-30T11:59:30Z",
+}
+
+
+def sample() -> Any:
+    spec = importlib.util.spec_from_file_location("post_spend", SAMPLE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+async def server(state_dir: StateDir) -> AsyncIterator[GatewayServer]:
+    srv = await start_server(state_dir, EngineFactory())
+    try:
+        yield srv
+    finally:
+        await srv.shutdown()
+
+
+async def attach_spend(server: GatewayServer) -> tuple[ClientConnection, SpendSummary]:
+    """Attach as an app that lists ``spend.v1``; the connection and the summary sent after ``chat.list``."""
+    conn = await connect(ws_url(server, server.token))
+    await conn.send(dump(HelloClient(ts=TS, app_version="0.30.1", capabilities=[SPEND_CAPABILITY])))
+    hello = parse_server(await conn.recv())
+    assert isinstance(hello, HelloServer) and SPEND_CAPABILITY in hello.capabilities
+    assert isinstance(parse_server(await conn.recv()), ChatList)
+    summary = parse_server(await conn.recv())
+    assert isinstance(summary, SpendSummary)
+    assert isinstance(parse_server(await conn.recv()), ServicesStatus)
+    return conn, summary
+
+
+async def http_get(port: int, path: str, token: str | None) -> tuple[int, dict]:
+    """One plain HTTP/1.1 GET with the token; status and the JSON body."""
+    auth = f"Authorization: Bearer {token}\r\n" if token else ""
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}Connection: close\r\n\r\n".encode())
+    await writer.drain()
+    raw = await asyncio.wait_for(reader.read(), 5)
+    writer.close()
+    head, _, body = raw.partition(b"\r\n\r\n")
+    return int(head.decode().split("\r\n")[0].split(" ")[1]), (json.loads(body) if body else {})
+
+
+def handed(summary: SpendSummary) -> dict[str, Any]:
+    """A summary's fields that came from the source."""
+    return summary.model_dump(mode="json", exclude={"type", "ts", "seq", "chat", "id", "reported"})
+
+
+# --- the app is told (criterion 3) ----------------------------------------------
+
+
+async def test_with_no_source_an_app_hears_that_none_has_reported(server: GatewayServer) -> None:
+    conn, summary = await attach_spend(server)
+    try:
+        assert (summary.reported, summary.month, summary.total, summary.models, summary.as_of, summary.seq) == (
+            False, None, 0, [], None, None,
+        )
+    finally:
+        await conn.close()
+
+
+async def test_an_accepted_post_reaches_the_attached_app_unchanged(server: GatewayServer) -> None:
+    conn, _ = await attach_spend(server)
+    try:
+        status, answer = await http_post(server.port, "/v1/spend", BODY, server.token)
+        assert status == 200 and answer == {"enabled": False, "summary": BODY}
+        summary = await recv(conn)
+        assert isinstance(summary, SpendSummary) and summary.reported
+        assert handed(summary) == BODY
+    finally:
+        await conn.close()
+
+
+async def test_an_app_that_connects_later_hears_the_last_accepted_post(server: GatewayServer) -> None:
+    assert (await http_post(server.port, "/v1/spend", {**BODY, "total": 1.0}, server.token))[0] == 200
+    assert (await http_post(server.port, "/v1/spend", BODY, server.token))[0] == 200
+    conn, summary = await attach_spend(server)
+    try:
+        assert summary.reported and handed(summary) == BODY
+    finally:
+        await conn.close()
+
+
+async def test_an_app_without_spend_v1_hears_no_summary(server: GatewayServer) -> None:
+    conn = await attach(server)  # the plain handshake has no ``spend.summary`` in it
+    try:
+        assert (await http_post(server.port, "/v1/spend", BODY, server.token))[0] == 200
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(conn.recv(), 0.2)
+    finally:
+        await conn.close()
+
+
+async def test_a_zero_month_is_a_report(server: GatewayServer) -> None:
+    body = {"month": "2026-12", "total": 0, "today": 0, "as_of": "2026-12-01T00:00:05+00:00"}
+    status, answer = await http_post(server.port, "/v1/spend", body, server.token)
+    assert status == 200
+    assert answer["summary"] == {**body, "models": [], "thresholds": [], "note": None, "as_of": "2026-12-01T00:00:05Z"}
+    conn, summary = await attach_spend(server)
+    try:
+        assert (summary.reported, summary.total, summary.thresholds) == (True, 0, [])
+    finally:
+        await conn.close()
+
+
+async def test_as_of_is_kept_as_utc_to_the_second(server: GatewayServer) -> None:
+    body = {**BODY, "as_of": "2026-11-30T06:59:30.250-05:00"}
+    _, answer = await http_post(server.port, "/v1/spend", body, server.token)
+    assert answer["summary"]["as_of"] == "2026-11-30T11:59:30Z"
+
+
+# --- what is refused (criterion 2) ----------------------------------------------
+
+
+async def test_the_spend_calls_need_the_token(server: GatewayServer) -> None:
+    assert (await http_post(server.port, "/v1/spend", BODY, None))[0] == 401
+    assert (await http_post(server.port, "/v1/spend", BODY, "wrong"))[0] == 401
+    assert (await http_get(server.port, "/v1/spend", None))[0] == 401
+    assert (await http_get(server.port, "/v1/spend", "wrong"))[0] == 401
+    assert server.spend_report is None
+
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"total": -1},
+        {"today": -0.01},
+        {"total": "350"},
+        {"total": True},
+        {"total": None},
+        {"total": 10**400},
+        {"month": "2026-13"},
+        {"month": "November"},
+        {"as_of": "2026-11-30T11:59:30"},
+        {"as_of": "yesterday"},
+        {"as_of": 1764500000},
+        {"thresholds": [1, 2, 3]},
+        {"thresholds": [5000, 2200]},
+        {"thresholds": [-1]},
+        {"models": [{"name": "Opus 5.5", "tokens": -1, "dollars": 1}]},
+        {"models": [{"name": "Opus 5.5", "tokens": 1.5, "dollars": 1}]},
+        {"models": [{"name": "", "tokens": 1, "dollars": 1}]},
+        {"models": [{"name": "Opus 5.5", "tokens": 1, "dollars": 1, "input": 1}]},
+        {"note": "x" * 201},
+        {"chats": []},
+    ],
+)
+async def test_a_body_that_does_not_validate_is_refused_and_changes_nothing(server: GatewayServer, change: dict) -> None:
+    assert (await http_post(server.port, "/v1/spend", BODY, server.token))[0] == 200
+    conn, _ = await attach_spend(server)
+    try:
+        status, answer = await http_post(server.port, "/v1/spend", {**BODY, **change}, server.token)
+        assert status == 400 and next(iter(change)) in answer["error"]
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(conn.recv(), 0.1)
+        assert (await http_get(server.port, "/v1/spend", server.token))[1]["summary"] == BODY
+    finally:
+        await conn.close()
+
+
+@pytest.mark.parametrize("missing", ["month", "total", "today", "as_of"])
+async def test_a_body_missing_a_required_part_is_refused(server: GatewayServer, missing: str) -> None:
+    body = {k: v for k, v in BODY.items() if k != missing}
+    status, answer = await http_post(server.port, "/v1/spend", body, server.token)
+    assert status == 400 and missing in answer["error"] and server.spend_report is None
+
+
+@pytest.mark.parametrize("body", [[], "spend", 3, None])
+async def test_a_body_that_is_not_an_object_is_refused(server: GatewayServer, body: Any) -> None:
+    status, _ = await http_post(server.port, "/v1/spend", body, server.token)
+    assert status == 400 and server.spend_report is None
+
+
+async def test_a_number_that_is_not_finite_is_refused(server: GatewayServer) -> None:
+    for word in ("NaN", "Infinity"):
+        payload = json.dumps(BODY).replace("350.2", word).encode()
+        reader, writer = await asyncio.open_connection("127.0.0.1", server.port)
+        writer.write(
+            (
+                f"POST /v1/spend HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {server.token}\r\n"
+                f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n"
+            ).encode()
+            + payload
+        )
+        await writer.drain()
+        raw = await asyncio.wait_for(reader.read(), 5)
+        writer.close()
+        assert raw.split(b" ")[1] == b"400"
+    assert server.spend_report is None
+
+
+# --- the switch (criterion 4) ---------------------------------------------------
+
+
+async def test_a_deployment_can_read_the_apps_switch(server: GatewayServer) -> None:
+    assert await http_get(server.port, "/v1/spend", server.token) == (200, {"enabled": False, "summary": None})
+    conn, _ = await attach_spend(server)
+    try:
+        await conn.send(dump(SpendSettings(ts=TS, enabled=True)))
+        for _ in range(50):
+            if server.spend_enabled:
+                break
+            await asyncio.sleep(0.01)
+        assert await http_get(server.port, "/v1/spend", server.token) == (200, {"enabled": True, "summary": None})
+        with pytest.raises(TimeoutError):  # acknowledged with nothing
+            await asyncio.wait_for(conn.recv(), 0.1)
+        await conn.send(dump(SpendSettings(ts=TS, enabled=False)))
+        for _ in range(50):
+            if not server.spend_enabled:
+                break
+            await asyncio.sleep(0.01)
+        assert (await http_get(server.port, "/v1/spend", server.token))[1]["enabled"] is False
+    finally:
+        await conn.close()
+
+
+# --- nothing is metered or kept (criterion 1) -----------------------------------
+
+
+async def test_the_gateway_writes_no_spend_file_and_leaves_an_old_one_alone(state_dir: StateDir) -> None:
+    old = state_dir.path / "spend.jsonl"
+    old.write_text('{"kind": "usage", "left": "from v0.30.0"}\n')
+    srv = await start_server(state_dir, EngineFactory())
+    try:
+        assert (await http_post(srv.port, "/v1/spend", BODY, srv.token))[0] == 200
+        conn, summary = await attach_spend(srv)
+        await conn.close()
+        assert summary.reported and summary.total == 350.2  # the post's, nothing from the old file
+    finally:
+        await srv.shutdown()
+    assert old.read_text() == '{"kind": "usage", "left": "from v0.30.0"}\n'
+    assert sorted(p.name for p in state_dir.path.iterdir() if "spend" in p.name) == ["spend.jsonl"]
+
+
+async def test_a_restarted_gateway_has_no_summary_until_the_source_posts_again(state_dir: StateDir) -> None:
+    first = await start_server(state_dir, EngineFactory())
+    assert (await http_post(first.port, "/v1/spend", BODY, first.token))[0] == 200
+    await first.shutdown()
+    second = await start_server(state_dir, EngineFactory())
+    try:
+        assert (await http_get(second.port, "/v1/spend", second.token))[1]["summary"] is None
+    finally:
+        await second.shutdown()
+
+
+def test_a_config_with_v0300s_spend_table_still_loads_and_says_so_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     path = tmp_path / "config.toml"
     path.write_text(
-        '[spend]\nmultiplier = 0.9\nthresholds = [2200, 5000]\n'
-        '[spend.rates."claude-opus-5-5"]\ninput = 3.0\noutput = 15.0\n'
-        '[spend.rates."claude-haiku-5-5"]\ninput = 0.1\noutput = 0.5\ncache_read = 0.01\n'
-    )
-    spend = load_config(path).spend
-    assert (spend.multiplier, spend.thresholds) == (0.9, [2200, 5000])
-    assert spend.rates["claude-opus-5-5"] == Rate(input=3.0, output=15.0)
-    assert load_config(tmp_path / "absent.toml").spend == Pricing()
-
-
-def test_a_persons_own_file_overrides_one_rate_and_keeps_the_others(tmp_path: Path) -> None:
-    from portico_gateway.config import load_config
-
-    path = tmp_path / "config.toml"
-    path.write_text(
-        '[spend]\nthresholds = [2200, 5000]\n'
+        'titles = "first_line"\n\n[spend]\nmultiplier = 0.9\nthresholds = [2200, 5000]\n\n'
         '[spend.rates."claude-opus-5-5"]\ninput = 4.0\noutput = 20.0\n'
-        '[spend.rates."claude-haiku-5-5"]\ninput = 0.1\noutput = 0.5\n'
     )
-    (tmp_path / "config.local.toml").write_text('[spend.rates."claude-opus-5-5"]\ninput = 3.0\n')
-    spend = load_config(path).spend
-    assert spend.rates["claude-opus-5-5"] == Rate(input=3.0, output=20.0)
-    assert spend.rates["claude-haiku-5-5"] == Rate(input=0.1, output=0.5) and spend.thresholds == [2200, 5000]
+    with caplog.at_level(logging.WARNING, logger="portico_gateway.config"):
+        config = load_config(path)
+    assert config.titles == "first_line" and not hasattr(config, "spend")
+    said = [r.getMessage() for r in caplog.records if "[spend]" in r.getMessage()]
+    assert len(said) == 1 and "no longer used" in said[0]
 
 
-def test_the_config_refuses_thresholds_out_of_order(tmp_path: Path) -> None:
-    from portico_gateway.config import ConfigError, load_config
-
-    path = tmp_path / "config.toml"
-    path.write_text("[spend]\nthresholds = [5000, 2200]\n")
-    with pytest.raises(ConfigError, match="spend"):
-        load_config(path)
+def test_spend_is_no_longer_a_config_key() -> None:
+    assert "spend" not in Config.model_fields

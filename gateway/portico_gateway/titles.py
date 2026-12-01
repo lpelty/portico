@@ -152,18 +152,12 @@ def settings_env(sources: Iterable[str], folder: Path | None) -> dict[str, str]:
     return env
 
 
-def sdk_titler(
-    cwd: Path,
-    setting_sources: Iterable[str] = (),
-    query: Callable[..., Any] | None = None,
-    on_usage: Callable[[dict[str, Any]], None] | None = None,
-) -> Titler:
+def sdk_titler(cwd: Path, setting_sources: Iterable[str] = (), query: Callable[..., Any] | None = None) -> Titler:
     """A ``Titler`` on the Agent SDK's one-shot ``query``, run from ``cwd`` (the state directory).
 
     Each call carries the ``env`` of the agent's ``setting_sources`` for the
     session's folder (``settings_env``) and loads no settings file itself.
-    ``query`` is the SDK's unless a test hands in its own. ``on_usage`` (v0.30)
-    hears each call's per-model usage, whether or not the answer was an error.
+    ``query`` is the SDK's unless a test hands in its own.
     """
     sources = list(setting_sources)
 
@@ -191,12 +185,6 @@ def sdk_titler(
                 if isinstance(message, AssistantMessage):
                     parts.extend(block.text for block in message.content if isinstance(block, TextBlock))
                 elif isinstance(message, ResultMessage):
-                    usage = getattr(message, "model_usage", None)
-                    if on_usage is not None and isinstance(usage, dict) and usage:
-                        try:
-                            on_usage(dict(usage))
-                        except Exception:
-                            log.exception("could not note a title call's usage")
                     if message.is_error:
                         raise RuntimeError(f"the model answered with an error ({message.subtype})")
                     result = message.result
