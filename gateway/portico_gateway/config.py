@@ -846,10 +846,16 @@ def _from_local(layers: ConfigLayers | None, errors: Any) -> bool:
     return bool(locs) and all(layers.source_of(loc) == LOCAL_CONFIG_NAME for loc in locs)
 
 
+_spend_said = False
+
+
 def _validate(path: Path, data: dict[str, Any], layers: ConfigLayers | None = None) -> Config:
     if "spend" in data:
         # v0.30.1: v0.30.0's ``[spend]`` (rates, multiplier, thresholds) is gone; a config that still has it starts.
-        log.warning("%s: [spend] is no longer used (the spend figure comes from the deployment's own source); ignored", path)
+        global _spend_said
+        if not _spend_said:  # once a process: doctor and the commands read the config many times
+            _spend_said = True
+            log.warning("%s: [spend] is no longer used (the spend figure comes from the deployment's own source); ignored", path)
         data = {key: value for key, value in data.items() if key != "spend"}
     try:
         return Config.model_validate(data)

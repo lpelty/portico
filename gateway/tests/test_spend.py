@@ -291,8 +291,9 @@ async def test_a_restarted_gateway_has_no_summary_until_the_source_posts_again(s
 
 
 def test_a_config_with_v0300s_spend_table_still_loads_and_says_so_once(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("portico_gateway.config._spend_said", False)
     path = tmp_path / "config.toml"
     path.write_text(
         'titles = "first_line"\n\n[spend]\nmultiplier = 0.9\nthresholds = [2200, 5000]\n\n'
@@ -300,6 +301,7 @@ def test_a_config_with_v0300s_spend_table_still_loads_and_says_so_once(
     )
     with caplog.at_level(logging.WARNING, logger="portico_gateway.config"):
         config = load_config(path)
+        assert load_config(path) == config  # read again, as doctor does: still one line
     assert config.titles == "first_line" and not hasattr(config, "spend")
     said = [r.getMessage() for r in caplog.records if "[spend]" in r.getMessage()]
     assert len(said) == 1 and "no longer used" in said[0]
