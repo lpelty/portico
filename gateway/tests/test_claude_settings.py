@@ -214,3 +214,120 @@ async def test_the_server_hands_the_probe_the_key_only_when_it_is_set(state_dir:
             assert factory.kwargs[-1] == expected, "a factory written before the key still gets the call it knows"
         finally:
             await srv.shutdown()
+
+
+# --- titles, the prompt capture and the model's name ------------------------------
+
+
+def test_settings_env_reads_the_file_last(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from portico_gateway.titles import settings_env
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home"))
+    folder = tmp_path / "folder"
+    (folder / ".claude").mkdir(parents=True)
+    (folder / ".claude" / "settings.json").write_text('{"env": {"MODEL": "project", "ONLY_PROJECT": "1"}}')
+    path = usable(tmp_path, {"env": {"MODEL": "deployment", "N": 3}})
+
+    assert settings_env(["project"], folder, path) == {"MODEL": "deployment", "ONLY_PROJECT": "1"}, "text values only"
+    assert settings_env([], None, path) == {"MODEL": "deployment"}
+    for content in ({"env": ["a"]}, {"model": "x"}, ["not", "an", "object"]):
+        usable(tmp_path, content)
+        assert settings_env(["project"], folder, path) == settings_env(["project"], folder)
+    assert settings_env(["project"], folder, str(tmp_path / "absent.json")) == settings_env(["project"], folder)
+
+
+async def test_the_title_call_carries_the_files_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from portico_gateway.titles import sdk_titler
+    from tests.test_titles import FakeQuery, result
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home"))
+    path = str(tmp_path / "claude-settings.json")
+    fake = FakeQuery(result(text="A title"))
+    titler = sdk_titler(tmp_path / "state", ["project"], query=fake, claude_settings=path)
+    await titler("prompt", "haiku", None)
+    assert fake.options.env == {}  # type: ignore[attr-defined]
+    usable(tmp_path, {"env": {"ANTHROPIC_DEFAULT_HAIKU_MODEL": "small-x"}})  # written after the gateway started
+    await titler("prompt", "haiku", None)
+    assert fake.options.env == {"ANTHROPIC_DEFAULT_HAIKU_MODEL": "small-x"}  # type: ignore[attr-defined]
+    assert fake.options.settings is None, "the title call still loads no settings file itself"  # type: ignore[attr-defined]
+
+
+async def test_the_gateway_makes_its_titler_with_the_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from portico_gateway.__main__ import _run_server
+    from tests.conftest import make_config
+
+    made: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    class Stopped:
+        """A server that has already been asked to stop."""
+
+        def __init__(self, **_: object) -> None:
+            self.stopping = asyncio.Event()
+            self.stopping.set()
+
+        def request_stop(self) -> None: ...
+
+        async def serve(self, port: int) -> None: ...
+
+        async def shutdown(self) -> None: ...
+
+    monkeypatch.setattr("portico_gateway.titles.sdk_titler", lambda *a, **k: made.append((a, k)))
+    monkeypatch.setattr("portico_gateway.server.GatewayServer", Stopped)
+    monkeypatch.setattr("portico_gateway.lifecycle.install_stop_signals", lambda *_: None)
+    path = usable(tmp_path)
+    state = StateDir(tmp_path / "state")
+    assert await _run_server(make_config(claude_settings=path), state, 0, engine_factory=EngineFactory()) == 0
+    ((args, kwargs),) = made
+    assert args == (state.path, ["project"]) and kwargs == {"claude_settings": path}
+
+
+def test_capture_prompt_carries_the_files_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import portico_gateway.prompt_capture as pc
+    from portico_gateway.__main__ import main
+    from tests.test_prompt_capture import fake_query, seen
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home"))
+    monkeypatch.setattr(pc, "DEFAULT_QUERY", fake_query())
+    monkeypatch.setattr(pc, "DEFAULT_VERSION", lambda: "9.9.1")
+    path = usable(tmp_path, {"env": {"ANTHROPIC_BASE_URL": "https://provider.example"}})
+    config = tmp_path / "config.toml"
+    config.write_text(f'claude_settings = "{path}"\n', encoding="utf-8")
+    args = ["capture-prompt", "--state", str(tmp_path / "state"), "--config", str(config), "--out", str(tmp_path / "x.md")]
+    assert main(args) == 0
+    assert seen["options"].env["ANTHROPIC_BASE_URL"] == "https://provider.example"
+
+
+async def test_the_model_name_reads_the_files_env_over_the_gateways(
+    state_dir: StateDir, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from portico_gateway.messages import ContextUsage, MessageSend, dump
+    from tests.test_turns import recv_until
+
+    monkeypatch.setenv("ANTHROPIC_DEFAULT_OPUS_MODEL", "provider/opus")
+    monkeypatch.setenv("ANTHROPIC_DEFAULT_OPUS_MODEL_NAME", "The gateway's name")
+    monkeypatch.setenv("ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME", "Only in the gateway's environment")
+    path = str(tmp_path / "claude-settings.json")
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    factory = EngineFactory()
+    srv = await start_server(state_dir, factory, claude_settings=path)
+    try:
+        conn = await attach(srv)
+        try:
+            number = await new_chat(conn, folder)
+
+            async def name_of(model: str) -> str | None:
+                factory.last.context = (10.0, model)
+                await conn.send(dump(MessageSend(ts="2026-11-30T12:00:00Z", chat=number, text="go")))
+                return (await recv_until(conn, ContextUsage))[-1].model_name  # type: ignore[union-attr]
+
+            assert await name_of("provider/opus") == "The gateway's name", "no file yet: the environment alone"
+            usable(tmp_path, {"env": {"ANTHROPIC_DEFAULT_OPUS_MODEL_NAME": "The file's name"}})
+            assert await name_of("provider/opus") == "The file's name", "the file wins, read at the lookup"
+            assert await name_of("haiku") == "Only in the gateway's environment", "laid over, not in place of"
+        finally:
+            await conn.close()
+    finally:
+        await srv.shutdown()

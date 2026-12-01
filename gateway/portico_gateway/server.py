@@ -379,7 +379,7 @@ from . import deployment_messages as dmsg
 from . import spaces as spaces_mod
 from .spaces import Space, SpaceError, SpacesWatcher
 from .viewer import MARKS_CAPABILITY, SHOW_CAPABILITY, STOPPED, VIEWER_CAPABILITY, ViewerBridge
-from .titles import REPLY_CHARS, TITLE_TIMEOUT, Titler, generate_title
+from .titles import REPLY_CHARS, TITLE_TIMEOUT, Titler, generate_title, settings_env
 from .team import INTERVALS as TEAM_INTERVALS
 from .team import TeamMonitor, TeamSource
 from .update import UPDATE_CHECK_SECONDS, check_for_update
@@ -2680,9 +2680,11 @@ class GatewayServer:
         percent, model = usage
         chat.context_percent = percent
         self.registry.persist()
+        # v0.30.2: the deployment's Claude settings file names models too; its env wins, as in the engine.
+        environ = {**os.environ, **settings_env([], None, self.config.claude_settings)}
         await self.broadcast(
             ContextUsage(
-                ts=_now(), chat=chat.number, percent=percent, model=model, model_name=friendly_model_name(model, os.environ)
+                ts=_now(), chat=chat.number, percent=percent, model=model, model_name=friendly_model_name(model, environ)
             )
         )
 

@@ -36,6 +36,8 @@ from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any
 
+from .config import usable_claude_settings
+
 log = logging.getLogger(__name__)
 
 TITLE_WORDS = 6
@@ -130,12 +132,14 @@ def _settings_files(sources: Iterable[str], folder: Path | None) -> list[Path]:
     return files
 
 
-def settings_env(sources: Iterable[str], folder: Path | None) -> dict[str, str]:
+def settings_env(sources: Iterable[str], folder: Path | None, claude_settings: str | None = None) -> dict[str, str]:
     """The ``env`` the agent's settings files give it, merged (a later file wins); text values only.
 
     ``sources`` is the config's ``setting_sources``; project and local are
     read from ``folder`` (none without one). A file that is missing or not
-    a JSON object is skipped.
+    a JSON object is skipped. ``claude_settings`` (v0.30.2) is the
+    deployment's own settings file, read last when it is usable right now
+    (``usable_claude_settings``), so its values win as they do in the engine.
     """
     env: dict[str, str] = {}
     for path in _settings_files(sources, folder):
@@ -149,14 +153,23 @@ def settings_env(sources: Iterable[str], folder: Path | None) -> dict[str, str]:
         block = data.get("env") if isinstance(data, dict) else None
         if isinstance(block, dict):
             env.update({k: v for k, v in block.items() if isinstance(k, str) and isinstance(v, str)})
+    block = (usable_claude_settings(claude_settings) or {}).get("env")
+    if isinstance(block, dict):
+        env.update({k: v for k, v in block.items() if isinstance(k, str) and isinstance(v, str)})
     return env
 
 
-def sdk_titler(cwd: Path, setting_sources: Iterable[str] = (), query: Callable[..., Any] | None = None) -> Titler:
+def sdk_titler(
+    cwd: Path,
+    setting_sources: Iterable[str] = (),
+    query: Callable[..., Any] | None = None,
+    claude_settings: str | None = None,
+) -> Titler:
     """A ``Titler`` on the Agent SDK's one-shot ``query``, run from ``cwd`` (the state directory).
 
     Each call carries the ``env`` of the agent's ``setting_sources`` for the
-    session's folder (``settings_env``) and loads no settings file itself.
+    session's folder, then of ``claude_settings`` (``settings_env``), and
+    loads no settings file itself.
     ``query`` is the SDK's unless a test hands in its own.
     """
     sources = list(setting_sources)
@@ -174,7 +187,7 @@ def sdk_titler(cwd: Path, setting_sources: Iterable[str] = (), query: Callable[.
             mcp_servers={},
             strict_mcp_config=True,
             cwd=str(cwd),
-            env=settings_env(sources, folder),
+            env=settings_env(sources, folder, claude_settings),
         )
         parts: list[str] = []
         result: str | None = None
