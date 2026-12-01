@@ -2488,6 +2488,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
     case sessionsClear(SessionsClear)
     case chatUnqueue(ChatUnqueue)
     case viewerSettings(ViewerSettings)
+    case spendSettings(SpendSettings)
     case viewerResult(ViewerResult)
     case spaceRefresh(SpaceRefresh)
     case spaceAct(SpaceAct)
@@ -2561,6 +2562,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .sessionsClear: SessionsClear.messageType
         case .chatUnqueue: ChatUnqueue.messageType
         case .viewerSettings: ViewerSettings.messageType
+        case .spendSettings: SpendSettings.messageType
         case .viewerResult: ViewerResult.messageType
         case .spaceRefresh: SpaceRefresh.messageType
         case .spaceAct: SpaceAct.messageType
@@ -2637,6 +2639,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case SessionsClear.messageType: self = .sessionsClear(try SessionsClear(from: decoder))
         case ChatUnqueue.messageType: self = .chatUnqueue(try ChatUnqueue(from: decoder))
         case ViewerSettings.messageType: self = .viewerSettings(try ViewerSettings(from: decoder))
+        case SpendSettings.messageType: self = .spendSettings(try SpendSettings(from: decoder))
         case ViewerResult.messageType: self = .viewerResult(try ViewerResult(from: decoder))
         case SpaceRefresh.messageType: self = .spaceRefresh(try SpaceRefresh(from: decoder))
         case SpaceAct.messageType: self = .spaceAct(try SpaceAct(from: decoder))
@@ -2715,6 +2718,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .sessionsClear(let m): try m.encode(to: encoder)
         case .chatUnqueue(let m): try m.encode(to: encoder)
         case .viewerSettings(let m): try m.encode(to: encoder)
+        case .spendSettings(let m): try m.encode(to: encoder)
         case .viewerResult(let m): try m.encode(to: encoder)
         case .spaceRefresh(let m): try m.encode(to: encoder)
         case .spaceAct(let m): try m.encode(to: encoder)

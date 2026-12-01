@@ -1,64 +1,50 @@
 import Foundation
 
-/// v0.30: one model's share of the month in `spend.summary`. `tokens` is
-/// the four counts added up; `name` is the gateway's short name ("Opus 5.5").
+/// v0.30.1: one model's share of the month in `spend.summary`, as the
+/// deployment's source worked it out. `name` is the row's label.
 struct SpendModelRow: Codable, Equatable, Sendable {
-    var model: String
     var name: String
     var tokens: Int
-    var input: Int
-    var output: Int
-    var cacheRead: Int
-    var cacheWrite: Int
-    var dollars: Double
-
-    enum CodingKeys: String, CodingKey {
-        case model, name, tokens, input, output, dollars
-        case cacheRead = "cache_read"
-        case cacheWrite = "cache_write"
-    }
-}
-
-/// v0.30: what one chat has spent this month.
-struct SpendChat: Codable, Equatable, Sendable {
-    var chat: Int
     var dollars: Double
 }
 
-/// `spend.summary` (v0.30): what ran through the gateway this month, in
-/// dollars. `month` is the gateway machine's local month ("2026-11");
-/// `total`, `today` and `models` count from local midnight. Each replaces
-/// the last. Not stamped: a reading, not history.
+/// `spend.summary` (v0.30.1): the month's spend as the deployment's own
+/// source last handed it to the gateway. Portico meters nothing; it shows
+/// this. Each replaces the last. Not stamped: a reading, not history.
 struct SpendSummary: Codable, Equatable, Sendable {
     static let messageType = "spend.summary"
     /// In the app's `hello.capabilities`; `spend.summary` goes only to such an app.
     static let capability = "spend.v1"
 
-    /// Where the dollars came from: the deployment's `[spend] rates`, the
-    /// engine's own figure (list price), or some of each.
-    enum Rates: String, Codable, Equatable, Sendable {
-        case list, configured, mixed
-    }
-
-    /// False until the gateway has recorded anything: the app shows no figure.
-    var hasLedger: Bool
-    var month: String
-    var total: Double
-    var today: Double
+    /// False: no source has posted since the gateway started, and the rest is empty.
+    var reported: Bool
+    /// The month the figures cover ("2026-11").
+    var month: String? = nil
+    var total: Double = 0
+    var today: Double = 0
     var models: [SpendModelRow] = []
-    var chats: [SpendChat] = []
-    /// Up to two monthly dollar amounts, the lower first.
+    /// None, one or two monthly dollar amounts, the lower first.
     var thresholds: [Double] = []
-    var rates: Rates = .list
-    /// Everything ran on a first-party sign-in with no API key: a subscription is what is billed.
-    var plan: Bool = false
+    /// The source's short line saying what the prices are.
+    var note: String? = nil
+    /// The instant the source worked this out, UTC ("2026-11-30T12:00:00Z").
+    var asOf: String? = nil
     var id: String? = nil
     var ts: String = ProtocolClock.now()
 
     enum CodingKeys: String, CodingKey {
-        case month, total, today, models, chats, thresholds, rates, plan, id, ts
-        case hasLedger = "has_ledger"
+        case reported, month, total, today, models, thresholds, note, id, ts
+        case asOf = "as_of"
     }
 
     var envelope: Envelope { Envelope(chat: nil, id: id, seq: nil) }
+}
+
+/// `spend.settings` (v0.30.1): whether Settings › General › Spend is on,
+/// sent after `hello` and when it changes, so the deployment's source can
+/// read it from the gateway. Answered by nothing.
+struct SpendSettings: Codable, Equatable, Sendable {
+    static let messageType = "spend.settings"
+    var enabled: Bool
+    var ts: String = ProtocolClock.now()
 }

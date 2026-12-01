@@ -322,8 +322,8 @@ final class AppModel: ObservableObject {
     /// Per chat, the latest `context.usage`: the percent for the card and
     /// the strip, and the model's name for the strip.
     @Published private(set) var contextUsage: [Int: ContextUsage] = [:]
-    /// v0.30: the latest `spend.summary`: the month's spend for the sidebar
-    /// footer and its breakdown. `nil` until a gateway with `spend.v1` sends one.
+    /// v0.30.1: the latest `spend.summary`: what the deployment's spend source last
+    /// handed the gateway, or that none has. `nil` until a gateway with `spend.v1` sends one.
     @Published private(set) var spend: SpendSummary?
     /// The model named by the most recent `context.usage` in any chat (its
     /// display name when the deployment gives one): the deployment's model
@@ -680,6 +680,21 @@ final class AppModel: ObservableObject {
             .sink { [weak self] canSee, checks in
                 MainActor.assumeIsolated { self?.sendViewerSettings(canSee: canSee, checks: checks) }
             }
+        // v0.30.1: so does a change to the Spend switch.
+        spendSwitchObserver = settings.$spendShown
+            .dropFirst()
+            .sink { [weak self] shown in
+                MainActor.assumeIsolated { self?.sendSpendSettings(enabled: shown) }
+            }
+    }
+
+    private var spendSwitchObserver: AnyCancellable?
+
+    /// v0.30.1: tell the gateway whether the Spend switch is on, for the deployment's
+    /// source to read. Only to a gateway that lists `spend.v1`.
+    func sendSpendSettings(enabled: Bool? = nil) {
+        guard hello?.capabilities.contains(SpendSummary.capability) == true else { return }
+        send(.spendSettings(SpendSettings(enabled: enabled ?? settings.spendShown)))
     }
 
     // MARK: - viewer vision and spaces (v0.12)
@@ -1228,6 +1243,7 @@ final class AppModel: ObservableObject {
                 send(frame)
             }
             sendViewerSettings()
+            sendSpendSettings()
             resumeSettingsLists()
 
         case .viewerAct(let act):
