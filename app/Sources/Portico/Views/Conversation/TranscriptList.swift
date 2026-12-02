@@ -427,6 +427,8 @@ final class TranscriptListController: NSObject, NSCollectionViewDataSource, NSCo
         // going never changes the rows' width, so no change of the document's height can
         // change the view's size under the cycle that made it.
         scroll.scrollerStyle = .overlay
+        // v0.31 (PORT-97): the viewer's thin bar, here as everywhere.
+        ThinScroller.adopt(in: scroll)
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
