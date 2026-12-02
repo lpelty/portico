@@ -306,6 +306,7 @@ struct ComposerTextViewFinder: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             hookSoon()
+            watch()
         }
 
         func hookSoon() {
@@ -318,12 +319,44 @@ struct ComposerTextViewFinder: NSViewRepresentable {
         /// The text view hooked last, to skip the search while it and the intake stand.
         weak var hooked: NSTextView?
 
-        func hook() {
-            guard let intake, let window else { return }
-            if let hooked, hooked.window === window, ComposerTextViewHook.intake(of: hooked) === intake { return }
-            guard let textView = ComposerTextViewFinder.textView(behind: self) else { return }
+        /// Whether the editor's text view is hooked to the intake now.
+        @discardableResult
+        func hook() -> Bool {
+            guard let intake, let window else { return false }
+            if let hooked, hooked.window === window, ComposerTextViewHook.intake(of: hooked) === intake { return true }
+            guard let textView = ComposerTextViewFinder.textView(behind: self) else { return false }
             ComposerTextViewHook.install(on: textView, intake: intake)
             hooked = textView
+            return true
+        }
+
+        /// v0.31.1 (PORT-105): one look was not enough. The editor's text
+        /// view can come into the window later than the next turn of the
+        /// run loop, and SwiftUI can put another in its place; an unhooked
+        /// text view takes a dropped file as its path. So while this view
+        /// is in a window it keeps looking: often until the text view is
+        /// found, then once a second (two pointer comparisons while the
+        /// hooked one stands).
+        private var watching = 0
+
+        private func watch() {
+            watching += 1
+            guard window != nil else { return }
+            look(after: Self.firstLook, round: watching)
+        }
+
+        static let firstLook: TimeInterval = 0.1
+        static let steadyLook: TimeInterval = 1
+
+        private func look(after delay: TimeInterval, round: Int) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.watching == round, self.window != nil else { return }
+                    // Not found: look again sooner, backing off to the steady pace.
+                    let next = self.hook() ? Self.steadyLook : min(delay * 2, Self.steadyLook)
+                    self.look(after: next, round: round)
+                }
+            }
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
