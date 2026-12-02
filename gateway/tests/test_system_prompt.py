@@ -124,7 +124,7 @@ def test_the_viewer_line_says_files_and_web_pages() -> None:
     assert VIEWER_PROMPT == (
         "The person sees files and web pages in Portico's viewer beside this conversation. To show one, "
         "call show_in_viewer with its path or its http(s) address; don't open files with the `open` command "
-        "or a browser."
+        "or a browser. When you create a document the person has not been shown, name it in your reply."
     )
 
 

@@ -1,5 +1,65 @@
 # Changelog
 
+## v0.31.0 (2026-12-01)
+
+The window and the viewer behave the way a Mac app's should.
+
+- **Double-click the header to zoom the window.** The main window has no
+  title bar of its own, so a double-click on an empty part of the header,
+  or on the band beside the traffic lights, now does what a double-click
+  on any Mac title bar does, following System Settings › Desktop & Dock ›
+  "Double-click a window's title bar to": zoom (and a second double-click
+  brings back the size and place it had), minimize, or nothing. Fill has
+  no call an app can make, so it zooms. The header's buttons keep their
+  own clicks, and dragging the header still moves the window.
+- **Copy file.** A Copy file button in the viewer's header, and Copy in
+  the right-click menu of a file in the sidebar (Folders, Bookmarks,
+  Changed this session), put the file on the clipboard as Finder's Copy
+  does: paste into a chat app to upload it, into an email to attach it.
+  The file as it is, no conversion. The viewer's button shows a tick for
+  a moment. Not shown for a web address.
+- **One scroll bar.** The sidebar, the conversation and every other
+  scrolling place in the app now have the viewer's thin bar: 4 points,
+  the border tone at rest and darker under the pointer, no track. Like
+  the viewer's, it is there whenever there is something to scroll. It
+  still floats over the content, so nothing loses width.
+- **The viewer keeps your place.**
+  - When the viewer went to a file by itself and the agent then removes
+    that file while it works (a temporary copy), the viewer goes back to
+    the last document you had open that is still there, instead of
+    "isn't on disk". It looks when a step of the agent's finishes and
+    when its turn ends. A file you opened yourself still says so.
+  - A turn in which the agent put marks on the open page no longer ends
+    by switching the viewer to another document.
+  - Every document the agent writes new with its file tool is named in
+    the conversation, in one quiet line ("Created critique.md,
+    summary.html"), whether or not the viewer went to it; each name opens
+    its file in the viewer. Not named: a file a script or a shell command
+    made, an edit of a file that was there, code and data files, a
+    scratch file outside the chat's folders, and a temporary copy gone by
+    the end of the turn. The lines of a conversation are kept while the gateway
+    runs; one reopened after a gateway restart does not get them back.
+  - The agent is asked, in the line Portico adds to its prompt, to name
+    a new document in its reply.
+- **The divider can be dragged in focus.** With the viewer in focus, the
+  line between the conversation and the viewer now drags like the others
+  (each side keeps at least 320 points). Focus remembers its own split;
+  the widths you had outside focus come back when you leave it, and a
+  double-click on the line goes back to the quarter split.
+- **A link that asks for a new window opens in your browser.** A link
+  with `target="_blank"` in a page in the viewer did nothing. It now
+  opens in the browser, for web and mail addresses only and only on your
+  own click on that link; the page in the viewer stays as it is. A page's
+  script cannot open your browser.
+- **Comments on ordered list items.** A report that Comment was sometimes
+  greyed out on a numbered item was not reproduced; tests now cover every
+  way such a selection arrives, and a greyed-out Comment writes its cause
+  (never the text) to the log.
+- For deployments: `chat.notice` gains `files` (`[{title, location}]`)
+  and the kind `files.created` (`protocol/PROTOCOL.md`); an older app
+  shows the text alone. Install the app and the gateway together, as
+  `bin/install` does.
+
 ## v0.30.2 (2026-11-30)
 
 A deployment can hand every chat its own Claude settings file.

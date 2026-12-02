@@ -449,6 +449,8 @@ struct FileRow: View {
                 Button("Open in viewer") { model.openArtifact(file: path, in: node.chat) }
                 Button("Add to chat") { model.attach([path], to: node.chat) }
                     .tip("Attach to the next message", in: .menu)
+                Button("Copy") { FileCopy.copy(path: path) }
+                    .disabled(!FileCopy.canCopy(path: path))
                 Divider()
             }
             Button(model.isBookmarked(path) ? "Remove bookmark" : "Bookmark") { model.toggleBookmark(path) }
@@ -605,6 +607,8 @@ struct ChangedFileRow: View {
             Button("Open in viewer") { model.reveal(file: path, in: chat) }
             Button("Add to chat") { model.attach([path], to: chat) }
                 .tip("Attach to the next message", in: .menu)
+            Button("Copy") { FileCopy.copy(path: path) }
+                .disabled(!FileCopy.canCopy(path: path))
             Divider()
             Button(model.isBookmarked(path) ? "Remove bookmark" : "Bookmark") { model.toggleBookmark(path) }
             if Obsidian.opens(path: path) {
@@ -767,6 +771,8 @@ struct BookmarkRow: View {
             if !isDirectory {
                 Button("Open in viewer") { model.reveal(file: path, in: chat) }
                 Button("Add to chat") { model.attach([path], to: chat) }
+                Button("Copy") { FileCopy.copy(path: path) }
+                    .disabled(!FileCopy.canCopy(path: path))
                 if Obsidian.opens(path: path) {
                     Button("Open in Obsidian") { Obsidian.open(path: path) }
                         .disabled(!Obsidian.isInstalled)

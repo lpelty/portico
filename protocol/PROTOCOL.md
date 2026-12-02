@@ -963,7 +963,10 @@ app should show now: the turn's artifacts are sent together just before
 `turn.finished` (including a `stopped` finish), one per location, and
 only the newest *viewable* one — `markdown`, `image`, `html`, `pdf`,
 `url` — carries `open: true`; `text` and `other` are listed and never
-auto-open, so scaffolding a project does not flap the viewer. A producer
+auto-open, so scaffolding a project does not flap the viewer. Since 0.31
+(gateway behaviour): a turn in which the agent marked the page the viewer
+shows (`viewer_mark`) gives no artifact `open`, so the person stays on
+the marked page; the turn's documents are still listed. A producer
 artifact is sent at once with `open: true`. Artifacts are kept with the
 chat in the index, so a later launch still lists them.
 
@@ -1120,6 +1123,21 @@ from the engine's transcript has one where the continue message was (the
 message itself is never drawn), between the two replies. The app draws it
 as its "Continued after sign-in" line, at most one per turn (it may already
 have drawn one on `current`). An older app shows it as a plain line.
+
+v0.31: `files?: [{title, location}]`, the files the line names, in the
+order `text` names them. With `kind` `files.created` it is the line for
+the documents a turn made: sent after the turn's `artifact.created`
+frames and before `turn.finished`, once per turn, only when there is one
+to name. A document here is a viewable file (`markdown`, `image`, `html`,
+`pdf`) the agent's `Write` tool named before the file existed. It is
+named whether or not it carries `open`, and whether or not it was shown
+during the turn. Not named: a file made any other way (a script, the
+shell), an edit or a rewrite of a file that was there, code and data
+files, a file outside the folders a file may be shown from (a scratch or
+temporary file), one gone again by the end of the turn, and a space's
+file. `text` is `Created a.md, b.html`, so an app that does not
+read `files` still shows the line; one that does makes each name open
+its file in the viewer.
 
 ### `config.stale` — `ConfigStale` *(v0.3)*
 No fields. `config.toml` is newer than when the gateway started (or it

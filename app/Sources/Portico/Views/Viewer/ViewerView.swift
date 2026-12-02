@@ -392,8 +392,9 @@ struct ViewerView: View {
         }
     }
 
-    /// Open externally, and Open in Obsidian before it for a file in a
-    /// vault; none for a file that isn't on disk (nothing to open).
+    /// Open externally, with Copy file before it (v0.31) and Open in
+    /// Obsidian first for a file in a vault; none for a file that isn't on
+    /// disk (nothing to open or copy), and no Copy file for a web address.
     @ViewBuilder
     private func openButtons(labelled: Bool) -> some View {
         if let outside = page.outside {
@@ -411,6 +412,9 @@ struct ViewerView: View {
                     Obsidian.open(path: path)
                 }
                 .disabled(!installed)
+            }
+            if let path = shown.fileURL?.path {
+                CopyFileButton(path: path, labelled: labelled)
             }
             headerButton("Open externally", icon: .symbol("arrow.up.right"), labelled: labelled,
                          help: shown.openLabel) {
@@ -557,6 +561,29 @@ enum ViewerHeader {
 enum ViewerHeaderIcon {
     case symbol(String)
     case image(NSImage)
+}
+
+/// Copy file in the viewer's header (v0.31, PORT-100): the open file goes
+/// on the pasteboard. Nothing else on screen changes, so its icon is a
+/// tick for a moment; the words stay, so the header does not shift.
+struct CopyFileButton: View {
+    let path: String
+    let labelled: Bool
+    @State private var copied = false
+
+    var body: some View {
+        ViewerHeaderButton(
+            title: FileCopy.title, icon: .symbol(copied ? "checkmark" : "doc.on.doc"), labelled: labelled,
+            help: copied ? "Copied" : FileCopy.help
+        ) {
+            guard FileCopy.copy(path: path) else { return }
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                copied = false
+            }
+        }
+    }
 }
 
 /// One of the header's open buttons (AG2/AG2b): icon and words on a

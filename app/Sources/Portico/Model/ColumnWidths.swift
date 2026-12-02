@@ -39,9 +39,19 @@ enum ColumnWidths {
     static let focusConversationMinimum: CGFloat = 320
 
     /// The viewer's width in focus: the window less the conversation's
-    /// share (at least its minimum), and never below the viewer's minimum.
-    static func focusViewer(window: CGFloat) -> CGFloat {
-        max(viewerMinimum, window - max(focusConversationMinimum, (window * focusConversationShare).rounded()))
+    /// width (the one the person dragged it to, else its share; at least
+    /// its minimum), and never below the viewer's minimum.
+    static func focusViewer(window: CGFloat, conversation: CGFloat? = nil) -> CGFloat {
+        let conversation = conversation ?? (window * focusConversationShare).rounded()
+        return max(viewerMinimum, window - max(focusConversationMinimum, conversation))
+    }
+
+    /// v0.31 (PORT-102): the conversation's width to remember when the
+    /// focus divider is dragged to leave the viewer `viewer` wide: at least
+    /// its focus minimum, and no wider than leaves the viewer its minimum.
+    static func focusConversation(viewer: CGFloat, window: CGFloat) -> CGFloat {
+        let widest = max(focusConversationMinimum, window - viewerMinimum)
+        return min(max(window - viewer, focusConversationMinimum), widest)
     }
 
     static func viewerDefault(for fit: Fit) -> CGFloat {

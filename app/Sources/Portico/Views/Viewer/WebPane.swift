@@ -546,7 +546,11 @@ struct WebPane: NSViewRepresentable {
         coordinator.detachAddress()
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        /// v0.31 (PORT-52): hands an address to the person's browser. A link
+        /// that asks for a new window (`target="_blank"`, `window.open`) has
+        /// no window to open in here, so it goes there.
+        var openOutside: (URL) -> Void = { NSWorkspace.shared.open($0) }
         /// The agent that may act in this pane (v0.12): the viewer's panes
         /// have one, the document view's do not.
         var agent: ViewerAgent?
@@ -596,6 +600,8 @@ struct WebPane: NSViewRepresentable {
         weak var comments: ViewerComments?
         /// v0.24 (sweep #2): the person's recent real clicks on action links.
         var trustedClicks = TrustedClicks()
+        /// v0.31 (PORT-52): the person's recent real clicks on new-window links.
+        var newWindowClicks = TrustedClicks()
         static let log = Logger(subsystem: "Portico", category: "viewer")
         /// v0.22 (S2): the last fragment request carried out, and one waiting
         /// for the page to finish loading.
@@ -633,6 +639,14 @@ struct WebPane: NSViewRepresentable {
                 source: Self.clickRecorder, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.clickWorld))
             configuration.userContentController.add(
                 SpaceActionClicks(self), contentWorld: Self.clickWorld, name: Self.spaceActionClickHandler)
+            // v0.31 (PORT-52): a page's script may not ask for a window, and a
+            // new-window link opens only on the person's own click, which a
+            // second recorder in the same world reports.
+            configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: Self.newWindowClickRecorder, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.clickWorld))
+            configuration.userContentController.add(
+                NewWindowClicks(self), contentWorld: Self.clickWorld, name: Self.newWindowClickHandler)
             return configuration
         }
 
@@ -740,6 +754,41 @@ struct WebPane: NSViewRepresentable {
             })();
             """
 
+        static let newWindowClickHandler = "newWindowClick"
+
+        /// v0.31 (PORT-52): tells the app of each real click (`isTrusted`) on
+        /// a link that asks for a new window (`target` set) and goes to a web
+        /// or mail address. A script's `a.click()`, a dispatched event or a
+        /// timer is never trusted, so it is never reported, and
+        /// `window.open` is not a link at all.
+        static let newWindowClickRecorder = """
+            (function () {
+              // The web or mail address of the new-window link `target` is in,
+              // or null. A link asks for a new window by its own `target`, or
+              // by the page's `<base target>`. An ordinary link is never
+              // reported.
+              function linkFor(target) {
+                if (!target || !target.closest) return null;
+                var a = target.closest("a[href], area[href]");
+                if (!a || typeof a.href !== "string" || !/^(https?:|mailto:)/i.test(a.href)) return null;
+                if (!a.hasAttribute("target") && !document.querySelector("base[target]")) return null;
+                return a.href;
+              }
+              window.__newWindowLinkFor = linkFor;
+              window.addEventListener("click", function (e) {
+                if (!e.isTrusted) return;
+                var href = linkFor(e.target);
+                if (href) window.webkit.messageHandlers.\(newWindowClickHandler).postMessage({ href: href });
+              }, true);
+            })();
+            """
+
+        /// The person's real click on a new-window link, reported by its recorder.
+        func trustedNewWindowClick(on link: URL, isMainFrame: Bool) {
+            guard isMainFrame else { return }
+            newWindowClicks.note(link, at: Date())
+        }
+
         /// The person's real click on `link`, reported by the click recorder.
         func trustedClick(on link: URL, isMainFrame: Bool) {
             guard isMainFrame else { return }
@@ -789,6 +838,7 @@ struct WebPane: NSViewRepresentable {
         @discardableResult
         func attach(_ view: WKWebView) -> WKWebView {
             view.navigationDelegate = self
+            view.uiDelegate = self
             view.setValue(false, forKey: "drawsBackground")
             urlObservation = view.observe(\.url, options: [.new]) { [weak self] view, _ in
                 // WebKit reports it on the main thread.
@@ -1105,6 +1155,37 @@ struct WebPane: NSViewRepresentable {
             decisionHandler(.allow)
         }
 
+        /// v0.31 (PORT-52): a link that asks for a new window. The viewer
+        /// never makes one. An address a link may have (http, https, mailto)
+        /// opens in the person's browser when the person really clicked that
+        /// link within the last second (the recorder's report, used once),
+        /// from the main frame; the page stays as it is. Anything else (a
+        /// script's `window.open` or `click()`, a frame, the agent acting)
+        /// opens nothing.
+        func webView(
+            _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if let url = navigationAction.request.url,
+               Self.opensOutside(
+                   url, agentActing: agent?.actingChat != nil,
+                   trustedClick: newWindowClicks.take(url, at: Date()),
+                   sourceIsMainFrame: navigationAction.sourceFrame.isMainFrame)
+            {
+                openOutside(url)
+            } else {
+                Self.log.notice("a new-window request was not opened: not the person's click on a web or mail link")
+            }
+            return nil
+        }
+
+        /// Whether a new-window request leaves for the browser: the person's
+        /// own click on that link, in the main frame, to a scheme any link
+        /// may have, and never while the viewer agent acts.
+        static func opensOutside(_ url: URL, agentActing: Bool, trustedClick: Bool, sourceIsMainFrame: Bool) -> Bool {
+            trustedClick && sourceIsMainFrame && !agentActing && Linkify.allowed(url)
+        }
+
         /// v0.22: whether a `space-action:` navigation runs: a link click,
         /// from and into the main frame, while the pane shows the space's own
         /// page, and not while the viewer agent acts. v0.24 (sweep #2): and
@@ -1223,6 +1304,23 @@ private final class CommentsMessages: NSObject, WKScriptMessageHandler {
             }
             comments.attach(view, world: ViewerCommentsScript.world)
             comments.received(message.body)
+        }
+    }
+}
+
+/// v0.31 (PORT-52): the new-window click recorder's handler, reachable only
+/// from the recorders' content world. Holds its pane weakly.
+private final class NewWindowClicks: NSObject, WKScriptMessageHandler {
+    weak var coordinator: WebPane.Coordinator?
+
+    init(_ coordinator: WebPane.Coordinator) {
+        self.coordinator = coordinator
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        MainActor.assumeIsolated {
+            guard let href = (message.body as? [String: Any])?["href"] as? String, let link = URL(string: href) else { return }
+            coordinator?.trustedNewWindowClick(on: link, isMainFrame: message.frameInfo.isMainFrame)
         }
     }
 }

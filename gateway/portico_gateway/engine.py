@@ -127,7 +127,7 @@ OPEN_SHOWN_REASON = "Shown in Portico's viewer instead of opening it."
 VIEWER_PROMPT = (
     "The person sees files and web pages in Portico's viewer beside this conversation. To show one, "
     "call show_in_viewer with its path or its http(s) address; don't open files with the `open` command "
-    "or a browser."
+    "or a browser. When you create a document the person has not been shown, name it in your reply."
 )
 # v0.12: appended after the viewer line when the deployment has a spaces folder.
 SPACES_PROMPT = (

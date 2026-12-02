@@ -76,6 +76,9 @@ enum TranscriptItem: Equatable, Sendable, Identifiable {
     case compacted(id: String, trigger: String)
     /// A quiet line from the gateway (`chat.notice`), e.g. an unknown command.
     case notice(id: String, text: String)
+    /// v0.31 (PORT-98): the documents a turn made (`chat.notice` `files.created`),
+    /// each name a link that opens it in the viewer.
+    case filesCreated(id: String, files: [NoticeFile])
     /// Where the agent started subagents or a workflow (v0.10 decisions 1
     /// and 3): "Started 3 agents" while the turn runs, then the folded record.
     case agents(AgentGroup)
@@ -91,6 +94,7 @@ enum TranscriptItem: Equatable, Sendable, Identifiable {
         case .turnMarker(let marker): "turn:\(marker.turn)"
         case .compacted(let id, _): "compacted:\(id)"
         case .notice(let id, _): "notice:\(id)"
+        case .filesCreated(let id, _): "created:\(id)"
         case .agents(let group): "agents:\(group.id)"
         case .signinContinued(let id, _): "signin:\(id)"
         }
@@ -122,6 +126,9 @@ enum TranscriptItem: Equatable, Sendable, Identifiable {
             return a == b
         case .notice(let a, _):
             guard case .notice(let b, _) = other else { return false }
+            return a == b
+        case .filesCreated(let a, _):
+            guard case .filesCreated(let b, _) = other else { return false }
             return a == b
         case .agents(let a):
             guard case .agents(let b) = other else { return false }
@@ -220,6 +227,17 @@ final class AppModel: ObservableObject {
     /// set to show, hidden otherwise (`isViewerShown`). An auto-open
     /// or a pick from the history opens it again.
     @Published private(set) var viewerVisible: [Int: Bool] = [:]
+    /// v0.31 (PORT-98): where to go back to from `from`, the artifact the
+    /// viewer switched to by itself: the documents shown before it, newest
+    /// last, and whether the viewer had nothing in it when the run of
+    /// automatic opens began. Only meant while `from` is what the viewer shows.
+    struct ViewerReturn: Equatable {
+        static let limit = 8
+        var from: String
+        var places: [Artifact]
+        var startedOnNothing: Bool
+    }
+    private(set) var viewerReturn: [Int: ViewerReturn] = [:]
     /// Whether the sidebar column (chats and files) is shown.
     @Published var sidebarVisible: Bool = true
     /// Focus (V3): the viewer has most of the window and the sidebar is
@@ -1580,7 +1598,7 @@ final class AppModel: ObservableObject {
             case .tool(let row): if row.turn == turn { return true }
             case .userText(let user): if user.turn == turn { return false }
             case .turnMarker: return false
-            case .compacted, .notice, .signinContinued: continue
+            case .compacted, .notice, .filesCreated, .signinContinued: continue
             }
         }
         return false
@@ -1748,6 +1766,8 @@ final class AppModel: ObservableObject {
             }
 
         case .toolFinished(let finished):
+            // v0.31 (PORT-98): a step of the agent's is where a temporary copy is removed.
+            if !replayingHistory { returnFromVanished(chat: chat) }
             if let index = items.lastIndex(where: { if case .tool(let r) = $0 { return r.toolUseId == finished.toolUseId } else { return false } }),
                 case .tool(var row) = items[index]
             {
@@ -1770,6 +1790,7 @@ final class AppModel: ObservableObject {
             }
 
         case .turnFinished(let finished):
+            if !replayingHistory { returnFromVanished(chat: chat) }
             // v0.25: a wait already running for this turn (re-sent before its history) keeps it paused.
             let paused = finished.reason == SigninPresentation.expiredReason
                 && signinWaits[chat].map { $0.turn == finished.turn && $0.state == .waiting } == true
@@ -1846,7 +1867,11 @@ final class AppModel: ObservableObject {
             // lets it, overall and per kind. Non-viewable kinds never pass
             // `shouldAutoOpen`, whatever `open` says.
             if artifact.open && settings.shouldAutoOpen(media: artifact.media.rawValue) {
+                // v0.31 (PORT-98): what was shown before is remembered, so the
+                // viewer can go back if this file is removed.
+                let place = replayingHistory ? nil : placeBefore(artifact, in: chat)
                 show(artifact, in: chat)
+                viewerReturn[chat] = place
             } else if launchViewer[chat] == artifact.id {
                 // The artifact that was showing when the app quit (v0.6).
                 current[chat] = artifact
@@ -1869,6 +1894,10 @@ final class AppModel: ObservableObject {
             if !Self.hasSigninNoteSinceLastReply(items) {
                 items.append(.signinContinued(id: "\(chat):\(notice.ts):\(items.count)", at: notice.ts))
             }
+
+        case .chatNotice(let notice) where notice.kind == ChatNotice.filesCreated && notice.files?.isEmpty == false:
+            // v0.31 (PORT-98): the documents the turn made, each a link.
+            items.append(.filesCreated(id: Self.itemId(&nextItemId), files: notice.files ?? []))
 
         case .chatNotice(let notice):
             items.append(.notice(id: Self.itemId(&nextItemId), text: notice.text))
@@ -2150,6 +2179,53 @@ final class AppModel: ObservableObject {
         current[chat] = artifact
         viewerVisible[chat] = true
         send(.artifactOpened(ArtifactOpened(chat: chat, artifactId: artifact.id, id: Self.requestId())))
+    }
+
+    /// v0.31 (PORT-98): the places to go back to once the viewer shows
+    /// `artifact` by itself. What is showing now joins the documents shown
+    /// before it, newest last, unless it is the same file under another id
+    /// (the agent rewrote the open document: the place has not changed).
+    /// The list carries on only while the viewer still shows what the last
+    /// automatic open put there; anything the person opened starts it anew.
+    private func placeBefore(_ artifact: Artifact, in chat: Int) -> ViewerReturn {
+        let before = current[chat]
+        var place = viewerReturn[chat].flatMap { $0.from == before?.id ? $0 : nil }
+            ?? ViewerReturn(from: artifact.id, places: [], startedOnNothing: before == nil)
+        place.from = artifact.id
+        if let before, before.location != artifact.location {
+            place.places.removeAll { $0.location == before.location }
+            place.places.append(before)
+            if place.places.count > ViewerReturn.limit { place.places.removeFirst(place.places.count - ViewerReturn.limit) }
+        }
+        return place
+    }
+
+    /// v0.31 (PORT-98): the file the viewer went to by itself is gone (a
+    /// temporary copy the agent removed): go back to the newest document
+    /// shown before it that is still on disk, and say nothing; the column
+    /// stays open or collapsed as it is. With nothing open before, the
+    /// viewer closes (and focus ends, as on every close). Only for a file the viewer
+    /// switched to automatically and still shows: a file the person opened
+    /// that then disappears keeps its "isn't on disk" page, and so does the
+    /// viewer when every earlier document is gone too. Asked when a step
+    /// of the agent's finishes and when its turn ends.
+    func returnFromVanished(chat: Int) {
+        guard let place = viewerReturn[chat] else { return }
+        guard let shown = current[chat], shown.id == place.from else {
+            viewerReturn[chat] = nil
+            return
+        }
+        guard ArtifactPresentation(artifact: shown).isMissing else { return }
+        viewerReturn[chat] = nil
+        if let back = place.places.last(where: { !ArtifactPresentation(artifact: $0).isMissing }) {
+            // Only the document changes. Whether the column is open or
+            // collapsed is the person's, and stays as it is now.
+            current[chat] = back
+        } else if place.startedOnNothing && place.places.isEmpty {
+            current[chat] = nil
+            viewerVisible[chat] = false
+            if viewerFocus?.chat == chat { endFocus() }
+        }
     }
 
     /// Something newer is in `chat`'s viewer: nothing remembered may

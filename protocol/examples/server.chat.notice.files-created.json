@@ -1,0 +1,18 @@
+{
+  "chat": 1,
+  "files": [
+    {
+      "location": "/Users/sam/work/critique.md",
+      "title": "critique.md"
+    },
+    {
+      "location": "/Users/sam/work/summary.html",
+      "title": "summary.html"
+    }
+  ],
+  "kind": "files.created",
+  "seq": 55,
+  "text": "Created critique.md, summary.html",
+  "ts": "2026-10-27T12:00:00Z",
+  "type": "chat.notice"
+}

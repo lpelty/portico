@@ -106,6 +106,7 @@ final class Settings: ObservableObject {
         static let readingWidth = "viewerWidth.reading"
         static let canvasWidth = "viewerWidth.canvas"
         static let spaceWidth = "viewerWidth.space"
+        static let focusConversationWidth = "viewerWidth.focusConversation"
         static let viewerAtQuit = "viewerAtQuit"
         static let voiceInputEnabled = "voice.inputEnabled"
         static let sendWhenStopTalking = "voice.sendWhenStopTalking"
@@ -242,6 +243,17 @@ final class Settings: ObservableObject {
     }
     @Published var canvasWidth: CGFloat {
         didSet { defaults.set(Double(canvasWidth), forKey: Key.canvasWidth) }
+    }
+    /// v0.31 (PORT-102): the conversation's width in focus as last dragged;
+    /// unset, it keeps its share of the window.
+    @Published var focusConversationWidth: CGFloat? {
+        didSet {
+            if let focusConversationWidth {
+                defaults.set(Double(focusConversationWidth), forKey: Key.focusConversationWidth)
+            } else {
+                defaults.removeObject(forKey: Key.focusConversationWidth)
+            }
+        }
     }
 
     // MARK: voice (v0.9 decisions 1, 2; AE2 Voice pane)
@@ -420,6 +432,7 @@ final class Settings: ObservableObject {
         readingWidth = Self.width(Key.readingWidth, in: defaults) ?? ColumnWidths.viewerDefault
         canvasWidth = Self.width(Key.canvasWidth, in: defaults) ?? ColumnWidths.canvasDefault
         spaceWidth = Self.width(Key.spaceWidth, in: defaults) ?? ColumnWidths.spaceDefault
+        focusConversationWidth = Self.width(Key.focusConversationWidth, in: defaults)
         voiceInputEnabled = defaults.object(forKey: Key.voiceInputEnabled) as? Bool ?? true
         sendWhenStopTalking = defaults.object(forKey: Key.sendWhenStopTalking) as? Bool ?? false
         holdToTalk = defaults.string(forKey: Key.holdToTalk).flatMap(HoldToTalk.init(rawValue:)) ?? .none

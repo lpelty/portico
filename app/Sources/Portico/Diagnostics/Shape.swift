@@ -65,6 +65,7 @@ extension EntryShape {
         case .turnMarker: return EntryShape(id: id, kind: .turnMarker)
         case .compacted: return EntryShape(id: id, kind: .compacted)
         case .notice: return EntryShape(id: id, kind: .notice)
+        case .filesCreated: return EntryShape(id: id, kind: .notice)
         case .agents: return EntryShape(id: id, kind: .agents)
         case .signinContinued: return EntryShape(id: id, kind: .signin)
         }

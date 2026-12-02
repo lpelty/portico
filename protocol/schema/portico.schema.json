@@ -2129,6 +2129,21 @@
           "title": "Chat",
           "type": "integer"
         },
+        "files": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/NoticeFile"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Files"
+        },
         "id": {
           "anyOf": [
             {
@@ -5335,6 +5350,25 @@
         "ts"
       ],
       "title": "Models",
+      "type": "object"
+    },
+    "NoticeFile": {
+      "description": "A file a ``chat.notice`` names (v0.31): what to call it and where it is.",
+      "properties": {
+        "location": {
+          "title": "Location",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "location"
+      ],
+      "title": "NoticeFile",
       "type": "object"
     },
     "Option": {

@@ -25,6 +25,29 @@ final class ArtifactFocusTests: XCTestCase {
         XCTAssertEqual(ColumnWidths.focusViewer(window: 600), ColumnWidths.viewerMinimum, "the viewer keeps its own minimum")
     }
 
+    /// v0.31 (PORT-102): the focus divider can be dragged; the split is
+    /// focus's own, kept between launches, and the other widths stay.
+    func testTheFocusSplitCanBeDraggedWithinBothMinimums() throws {
+        XCTAssertEqual(ColumnWidths.focusConversation(viewer: 900, window: 1440), 540)
+        XCTAssertEqual(ColumnWidths.focusConversation(viewer: 1400, window: 1440), ColumnWidths.focusConversationMinimum)
+        XCTAssertEqual(ColumnWidths.focusConversation(viewer: 100, window: 1440), 1440 - ColumnWidths.viewerMinimum)
+        XCTAssertEqual(ColumnWidths.focusViewer(window: 1440, conversation: 540), 900)
+        XCTAssertEqual(ColumnWidths.focusViewer(window: 700, conversation: 540), ColumnWidths.viewerMinimum,
+                       "a window narrower than the remembered split keeps the viewer's minimum")
+
+        let name = "portico-focus-split-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        let settings = Settings(defaults: defaults)
+        XCTAssertNil(settings.focusConversationWidth, "unset: the quarter share")
+        let reading = settings.readingWidth
+        settings.focusConversationWidth = 540
+        XCTAssertEqual(Settings(defaults: defaults).focusConversationWidth, 540)
+        XCTAssertEqual(settings.readingWidth, reading, "the width out of focus is not touched")
+        settings.focusConversationWidth = nil
+        XCTAssertNil(Settings(defaults: defaults).focusConversationWidth, "a double-click goes back to the share")
+    }
+
     /// v0.26.5: show-sidebar in focus leaves focus and opens the sidebar in
     /// one step, whether or not the sidebar was open before the focus; out
     /// of focus it is the plain toggle.
