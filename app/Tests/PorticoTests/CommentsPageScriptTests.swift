@@ -160,6 +160,110 @@ final class CommentsPageScriptTests: XCTestCase {
         XCTAssertEqual(info?["refusal"] as? String, "crosses")
     }
 
+    // MARK: - v0.31 (PORT-51): an ordered list item, every way a selection of it arrives
+
+    /// Sets a selection from JavaScript that names `start` and `end` as
+    /// [node, offset], and returns what the page says of it.
+    private func orderedListInfo(_ markdown: String, _ range: String, in view: WKWebView? = nil) async throws -> [String: Any]? {
+        let view = try await (view == nil ? page(markdown) : view!)
+        _ = try await js("""
+            var ol = document.querySelector('#body ol'), lis = ol.querySelectorAll(':scope > li');
+            var textIn = function (el, last) {
+              var w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), n, found = null;
+              while ((n = w.nextNode())) { if (/\\S/.test(n.data)) { if (!found || last) found = n; if (!last) break; } }
+              return found;
+            };
+            var r = document.createRange();
+            \(range)
+            var s = getSelection(); s.removeAllRanges(); s.addRange(r); return true;
+            """, in: view)
+        return try await js("return window.__porticoComments.selectionInfo();", in: view) as? [String: Any]
+    }
+
+    private static let tight = "Intro.\n\n1. first item here\n2. second item here\n3. third item here\n\nAfter.\n"
+    private static let loose = "Intro.\n\n1. first item here\n\n2. second item here\n\n3. third item here\n\nAfter.\n"
+
+    /// The shapes a double click, a drag and a triple click leave in WebKit
+    /// on the second item: inside its text, the whole text, to the start of
+    /// the next item's text, to the next item as an element, to the list's
+    /// own child offset, and from the item as an element.
+    private static let shapes: [(String, String)] = [
+        ("a word", "var t = textIn(lis[1]); r.setStart(t, 0); r.setEnd(t, 6);"),
+        ("the whole text", "var t = textIn(lis[1]); r.setStart(t, 0); r.setEnd(t, t.data.length);"),
+        ("to the next item's text start", "r.setStart(textIn(lis[1]), 0); r.setEnd(textIn(lis[2]), 0);"),
+        ("to the next item, as an element", "r.setStart(textIn(lis[1]), 0); r.setEnd(lis[2], 0);"),
+        ("to the list's child offset", "r.setStart(textIn(lis[1]), 0); r.setEnd(ol, [...ol.childNodes].indexOf(lis[2]));"),
+        ("from the item as an element", "r.setStart(lis[1], 0); r.setEnd(lis[2], 0);"),
+        ("from the list's child offset", "r.setStart(ol, [...ol.childNodes].indexOf(lis[1])); r.setEnd(ol, [...ol.childNodes].indexOf(lis[2]));"),
+    ]
+
+    func testAnOrderedListItemCanBeCommentedHoweverItWasSelected() async throws {
+        for (list, markdown) in [("tight", Self.tight), ("loose", Self.loose)] {
+            for (name, range) in Self.shapes {
+                let info = try await orderedListInfo(markdown, range)
+                XCTAssertNil(info?["refusal"] as? String, "\(list) list, \(name)")
+                let text = try XCTUnwrap(info?["text"] as? String, "\(list) list, \(name)")
+                XCTAssertTrue("second item here".hasPrefix(text), "\(list) list, \(name): \(text)")
+            }
+        }
+    }
+
+    func testTheLastOrderedItemSelectedToTheNextParagraphCanBeCommented() async throws {
+        for (list, markdown) in [("tight", Self.tight), ("loose", Self.loose)] {
+            let info = try await orderedListInfo(markdown, """
+                var after = [...document.querySelectorAll('#body p')].pop();
+                r.setStart(textIn(lis[2]), 0); r.setEnd(after, 0);
+                """)
+            XCTAssertNil(info?["refusal"] as? String, list)
+            XCTAssertEqual(info?["text"] as? String, "third item here", list)
+        }
+    }
+
+    func testAnOrderedItemWithFormattingAndANestedListCanBeCommented() async throws {
+        let markdown = "1. first **bold** and [a link](https://example.com) here\n   1. nested one\n   2. nested two\n2. second item here\n"
+        // The parent item's own line, selected to the nested list's start.
+        var info = try await orderedListInfo(markdown, "r.setStart(textIn(lis[0]), 0); r.setEnd(lis[0].querySelector('ol'), 0);")
+        XCTAssertNil(info?["refusal"] as? String, "the parent's line")
+        // A nested item, to the next nested item's start.
+        info = try await orderedListInfo(markdown, """
+            var inner = lis[0].querySelectorAll('ol > li');
+            r.setStart(textIn(inner[0]), 0); r.setEnd(inner[1], 0);
+            """)
+        XCTAssertNil(info?["refusal"] as? String, "a nested item")
+        XCTAssertEqual(info?["text"] as? String, "nested one")
+    }
+
+    /// The second check: the app finds the page's selection in the Markdown
+    /// source, by the block's lines and how many earlier matches the block
+    /// has. The source of an ordered list has its numbers in it; the page's
+    /// text does not. (A lone digit that is also the item's own number is
+    /// found at the number: portico/PORT-101, not covered here.)
+    func testAnOrderedItemsSelectionIsFoundInTheSource() async throws {
+        let cases: [(String, String, String, String, Int)] = [
+            ("plain", Self.tight, "var t = textIn(lis[1]); r.setStart(t, 0); r.setEnd(t, t.data.length);", "second item here", 3),
+            ("loose", Self.loose, "var t = textIn(lis[1]); r.setStart(t, 0); r.setEnd(t, t.data.length);", "second item here", 4),
+            ("a repeated word in the third item", Self.tight, "var t = textIn(lis[2]); r.setStart(t, 6); r.setEnd(t, 10);", "item", 4),
+        ]
+        for (name, markdown, range, expected, expectedLine) in cases {
+            let got = try await orderedListInfo(markdown, range)
+            let info = try XCTUnwrap(got, name)
+            XCTAssertNil(info["refusal"] as? String, name)
+            XCTAssertEqual(info["text"] as? String, expected, name)
+            let selection = try XCTUnwrap(ViewerComments.selection(info), name)
+            switch CommentAnchoring.locate(selection, in: markdown) {
+            case .success(let found):
+                let source = markdown as NSString
+                XCTAssertEqual(source.substring(with: NSRange(location: found.lowerBound, length: found.count)), expected, name)
+                let line = source.substring(to: found.lowerBound).components(separatedBy: "\n").count - 1
+                XCTAssertEqual(line, expectedLine, "\(name): block \(selection.lines), occurrence \(selection.occurrence)")
+                let column = found.lowerBound - (source.substring(to: found.lowerBound) as NSString).range(of: "\n", options: .backwards).upperBoundOrZero
+                XCTAssertGreaterThanOrEqual(column, 3, "\(name): past the item's own number")
+            case .failure(let refusal):
+                XCTFail("\(name): refused \(refusal), lines \(selection.lines), occurrence \(selection.occurrence)")
+            }
+        }
+    }
+
     /// v0.26.2 follow-up (Larry, 11-09 demos): selecting a whole line (a
     /// triple click, or a drag past its end) left Comment greyed out; one
     /// word worked. WebKit ends such a selection at the start of the next
@@ -736,4 +840,9 @@ final class CommentsPageScriptTests: XCTestCase {
         let focus = try await sent(view).filter { $0["type"] as? String == "marginFocus" }.last
         XCTAssertEqual(focus?["on"] as? Bool, false)
     }
+}
+
+private extension NSRange {
+    /// The offset just past the range, or 0 when nothing was found.
+    var upperBoundOrZero: Int { location == NSNotFound ? 0 : location + length }
 }

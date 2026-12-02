@@ -1,3 +1,4 @@
+import OSLog
 import AppKit
 import Foundation
 import SwiftUI
@@ -615,12 +616,24 @@ final class ViewerComments: ObservableObject {
 
     // MARK: the menu and the draft
 
+    static let log = Logger(subsystem: "Portico", category: "comments")
+
     /// What the menu shows for the page's selection (`selectionInfo()`, or nil for none).
     func menuContext(selection: [String: Any]?, editMode: Bool, trustSelection: Bool = false) -> CommentMenu.Context {
         guard let selection, let text = selection["text"] as? String, !text.isEmpty else {
             return .init(editMode: editMode, hasSelection: false, readOnly: readOnly, refusal: nil)
         }
         var refusal: String?
+        // v0.31 (PORT-51): a greyed-out Comment names its cause in the log
+        // (the kind and where, never the text), so a sighting can be traced.
+        defer {
+            if refusal != nil {
+                let kind = selection["refusal"] as? String ?? "not found in the source"
+                let lines = (selection["lines"] as? [NSNumber])?.map(\.intValue) ?? []
+                let occurrence = (selection["occurrence"] as? NSNumber)?.intValue ?? 0
+                Self.log.notice("comment refused: \(kind, privacy: .public), lines \(lines, privacy: .public), occurrence \(occurrence), \(text.utf16.count) units selected")
+            }
+        }
         switch selection["refusal"] as? String {
         case "ignored": refusal = CommentAnchoring.reason(.insideIgnored)
         case "atom": refusal = CommentAnchoring.reason(.insideAtom)
