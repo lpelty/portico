@@ -240,6 +240,7 @@ from .messages import (
     ChatList,
     ChatLive,
     ChatNotice,
+    NoticeFile,
     ChatNew,
     ChatOpen,
     ChatQueue,
@@ -435,6 +436,9 @@ READ_ONLY_ALLOW_NOTE = "Only reads; runs without asking"
 READ_ONLY_LOOKUP_TIMEOUT = 5.0
 PORTICO_COMMANDS: frozenset[str] = frozenset({"new", "log", *SETTINGS_COMMANDS})
 
+# v0.31 (PORT-98): the ``chat.notice`` that names the documents a turn made.
+CREATED_NOTICE_KIND = "files.created"
+CREATED_NOTICE_PREFIX = "Created "
 # The ``chat.notice`` a log step that did not finish cleanly leaves (v0.7).
 LOG_STEP_UNFINISHED = "The log step didn't finish; the session isn't logged"
 
@@ -2797,12 +2801,30 @@ class GatewayServer:
         never = self._spaces_folders()
         artifacts = collector.finish(chat.folder, open_within=self._shown_folders(chat, spaces=False), never_open=never)
         if not artifacts:
+            # A document shown during the turn is already listed; it may still have been made by it.
+            await self._note_created(chat, collector)
             return
         for artifact in artifacts:
             artifact.space = self._space_of(artifact)
             chat.artifacts.append(artifact)
             await self.emit(chat, ArtifactCreated(ts=_now(), chat=chat.number, artifact=artifact))
+        await self._note_created(chat, collector)
         self.registry.persist()
+
+    async def _note_created(self, chat: Chat, collector: TurnCollector) -> None:
+        """v0.31 (PORT-98): one quiet line naming the documents the turn made, each a link in the app.
+
+        Whether or not the viewer went to one of them: a document is never
+        made without the conversation saying so. A space's file is not
+        named (talking about a space switches to it, it is not a document
+        of the chat's).
+        """
+        files = [a for a in collector.created if self._space_of(a) is None]
+        if not files:
+            return
+        text = CREATED_NOTICE_PREFIX + ", ".join(a.title for a in files)
+        named = [NoticeFile(title=a.title, location=a.location) for a in files]
+        await self.emit(chat, ChatNotice(ts=_now(), chat=chat.number, text=text, kind=CREATED_NOTICE_KIND, files=named))
 
     def _spaces_folders(self) -> list[Path]:
         """The spaces folder (resolved) as a list: empty when none is configured."""

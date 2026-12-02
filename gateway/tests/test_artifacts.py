@@ -23,6 +23,7 @@ from portico_gateway.artifacts import TurnCollector, from_tool, is_viewable, med
 from portico_gateway.chats import Chat, ChatRegistry
 from portico_gateway.config import Config
 from portico_gateway.messages import (
+    ChatNotice,
     ArtifactCreated,
     ArtifactOpened,
     ChatState,
@@ -469,6 +470,43 @@ async def test_newest_viewable_opens_at_finish_only(
         chat = server.registry.get(number)
         assert [m.seq for m in chat.ring] == list(range(1, chat.seq + 1))
         assert [x.location for x in chat.artifacts] == [str(a), str(b)]
+    finally:
+        await conn.close()
+
+
+async def test_the_documents_a_turn_made_are_named_in_one_notice_before_it_finishes(
+    server: GatewayServer, factory: EngineFactory, folder: Path, state_dir: StateDir
+) -> None:
+    """v0.31 (PORT-98): one ``chat.notice`` ``files.created`` with each document, stamped, so it replays."""
+    conn = await attach(server)
+    try:
+        number = await new_chat(conn, folder)
+        engine = factory.last
+        critique = touch(folder / "critique.md")
+        page = touch(folder / "summary.html")
+        code = touch(folder / "main.py")
+        frames = await run_turn(
+            conn,
+            number,
+            engine,
+            write_tool(critique, "toolu_1"),
+            tool_result("toolu_1", "ok"),
+            write_tool(code, "toolu_2"),
+            tool_result("toolu_2", "ok"),
+            write_tool(page, "toolu_3"),
+            tool_result("toolu_3", "ok"),
+        )
+        notices = [m for m in frames if isinstance(m, ChatNotice)]
+        assert len(notices) == 1
+        notice = notices[0]
+        assert notice.kind == "files.created" and notice.text == "Created critique.md, summary.html"
+        assert [(f.title, f.location) for f in notice.files or []] == [
+            ("critique.md", str(critique)),
+            ("summary.html", str(page)),
+        ]
+        kinds = [type(m) for m in frames]
+        assert max(i for i, k in enumerate(kinds) if k is ArtifactCreated) < kinds.index(ChatNotice) < kinds.index(TurnFinished)
+        assert notice.seq is not None and notice in server.registry.get(number).ring
     finally:
         await conn.close()
 

@@ -158,6 +158,10 @@ def title_for(location: str) -> str:
 # --- detection --------------------------------------------------------------------
 
 
+# The tail of the viewer's mark tool's name, however the engine prefixes it.
+MARK_TOOL = "viewer_mark"
+
+
 def from_tool(tool: str, input: dict[str, Any]) -> Path | None:
     """The file a file-writing tool call names, or ``None`` for every other tool."""
     key = FILE_TOOLS.get(tool)
@@ -282,6 +286,15 @@ def _changed_since(path: Path, started: float) -> bool:
         return False
 
 
+def _born_since(path: Path, started: float) -> bool:
+    """Whether the file at ``path`` was made during the turn, by the file system's own record of its birth."""
+    try:
+        born = getattr(os.stat(path), "st_birthtime", None)
+    except OSError:
+        return False
+    return born is not None and born >= started - MTIME_SLACK_SECONDS
+
+
 def _stamp(path: Path) -> tuple[float, int] | None:
     """A file's modification time and size, for telling it was written again."""
     try:
@@ -317,14 +330,27 @@ class TurnCollector:
         # ("text", str) for a text delta, ("shown", Path) for a file shown
         # in the viewer during the turn.
         self._signals: list[tuple[str, Any]] = []
+        # v0.31 (PORT-98): the agent marked the page the viewer shows during
+        # this turn, so the person is looking at it: nothing the turn wrote
+        # takes the viewer when the turn ends.
+        self.marked = False
+        # Files a writing tool named before they existed (resolved): made by this turn.
+        self._new: set[str] = set()
+        # What ``finish`` found the turn to have made: viewable files, where a
+        # file may be shown, oldest first. The conversation gets a line of them.
+        self.created: list[Artifact] = []
 
     def note_shown(self, path: Path) -> None:
         """A file was shown in the viewer during the turn (already reported, ``open``)."""
         self._signals.append(("shown", Path(path)))
 
     def note_tool(self, tool: str, input: dict[str, Any]) -> None:
+        if tool.endswith(MARK_TOOL):
+            self.marked = True
         path = from_tool(tool, input)
         if path is not None:
+            if tool == "Write" and not path.exists():
+                self._new.add(_same_file(str(path)))
             self._signals.append(("tool", path))
 
     def note_text(self, text: str) -> None:
@@ -384,7 +410,13 @@ class TurnCollector:
         ordered = sorted(found.items(), key=lambda item: item[1][1])
         artifacts = [artifact_for_location(location, source=source) for location, (source, _) in ordered]
         artifacts = [a for a in artifacts if not self._already_listed(a)]
-        for artifact in reversed(artifacts):
+        self.created = [
+            artifact_for_location(location, source=source)
+            for location, (source, _) in ordered
+            if self._made_here(location, open_within, never_open)
+        ]
+        # v0.31: a turn that marked the open page leaves the viewer on it.
+        for artifact in [] if self.marked else reversed(artifacts):
             if not is_viewable(artifact.media):
                 continue
             if artifact.source == "text" and artifact.kind == "file" and not _changed_since(Path(artifact.location), self.started):
@@ -402,6 +434,30 @@ class TurnCollector:
                 if stamp is not None:
                     self.chat.artifact_stamps[_same_file(artifact.location)] = stamp
         return out
+
+    def _made_here(self, location: str, open_within: list[Path] | None, never_open: list[Path] | None) -> bool:
+        """Whether ``location`` is a document this turn made, where the person could be shown it (v0.31).
+
+        A viewable file, not a web address; inside the folders a file may be
+        shown from (a scratch or temporary file elsewhere is not named) and
+        outside the spaces folder; still there; and new: a ``Write`` named it
+        before it existed, or the file system says it was born during the
+        turn and the chat has never listed it.
+        """
+        if is_url(location):
+            return False
+        path = Path(location)
+        if not is_viewable(media_for(path)) or not path.is_file():
+            return False
+        if open_within is not None and not _inside(location, open_within):
+            return False
+        if never_open and _inside(location, never_open):
+            return False
+        key = _same_file(location)
+        if key in self._new:
+            return True
+        listed = any(a.kind == "file" and _same_file(a.location) == key for a in self.chat.artifacts)
+        return not listed and _born_since(path, self.started)
 
     def _already_listed(self, artifact: Artifact) -> bool:
         """A file the chat already lists at this location and not written since: no new entry.

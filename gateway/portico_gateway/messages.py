@@ -1309,6 +1309,13 @@ class FilesResults(Envelope):
     hits: list[Hit] = []
 
 
+class NoticeFile(BaseModel):
+    """A file a ``chat.notice`` names (v0.31): what to call it and where it is."""
+
+    title: str
+    location: str
+
+
 class ChatNotice(Envelope):
     """A quiet line in the conversation from the gateway, e.g. an unknown command."""
 
@@ -1318,6 +1325,11 @@ class ChatNotice(Envelope):
     # v0.19: what the notice is about, when the app may treat it apart
     # (``attachment.not_image``); absent for a plain line.
     kind: str | None = None
+    # v0.31: the files the line names, in the order ``text`` names them, so
+    # the app can make each name a link that opens it in the viewer. With
+    # ``kind`` ``files.created``: the documents the turn made. Absent on
+    # every other notice; an older app shows ``text`` alone.
+    files: list[NoticeFile] | None = None
 
 
 class ChatQueued(Envelope):
@@ -2905,6 +2917,18 @@ def example_variants() -> dict[str, BaseModel]:
         # v0.26 (review L5, L8): the note where a turn carried on after a sign-in.
         "server.chat.notice.signin-continued": ChatNotice(
             ts=_TS, chat=1, seq=54, text="Continued after sign-in", kind="signin.continued"
+        ),
+        # v0.31 (PORT-98): the documents a turn made, each a link in the app.
+        "server.chat.notice.files-created": ChatNotice(
+            ts=_TS,
+            chat=1,
+            seq=55,
+            text="Created critique.md, summary.html",
+            kind="files.created",
+            files=[
+                NoticeFile(title="critique.md", location="/Users/sam/work/critique.md"),
+                NoticeFile(title="summary.html", location="/Users/sam/work/summary.html"),
+            ],
         ),
     }
 
