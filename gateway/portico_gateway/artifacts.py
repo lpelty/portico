@@ -286,15 +286,6 @@ def _changed_since(path: Path, started: float) -> bool:
         return False
 
 
-def _born_since(path: Path, started: float) -> bool:
-    """Whether the file at ``path`` was made during the turn, by the file system's own record of its birth."""
-    try:
-        born = getattr(os.stat(path), "st_birthtime", None)
-    except OSError:
-        return False
-    return born is not None and born >= started - MTIME_SLACK_SECONDS
-
-
 def _stamp(path: Path) -> tuple[float, int] | None:
     """A file's modification time and size, for telling it was written again."""
     try:
@@ -334,7 +325,7 @@ class TurnCollector:
         # this turn, so the person is looking at it: nothing the turn wrote
         # takes the viewer when the turn ends.
         self.marked = False
-        # Files a writing tool named before they existed (resolved): made by this turn.
+        # Files a ``Write`` named before they existed (resolved): made by this turn.
         self._new: set[str] = set()
         # What ``finish`` found the turn to have made: viewable files, where a
         # file may be shown, oldest first. The conversation gets a line of them.
@@ -438,26 +429,23 @@ class TurnCollector:
     def _made_here(self, location: str, open_within: list[Path] | None, never_open: list[Path] | None) -> bool:
         """Whether ``location`` is a document this turn made, where the person could be shown it (v0.31).
 
-        A viewable file, not a web address; inside the folders a file may be
-        shown from (a scratch or temporary file elsewhere is not named) and
-        outside the spaces folder; still there; and new: a ``Write`` named it
-        before it existed, or the file system says it was born during the
-        turn and the chat has never listed it.
+        One signal only: a ``Write`` named the path before the file existed
+        (``note_tool`` runs when the tool starts). A file made any other way
+        (a script, the shell) is not named, and neither is an edit or a
+        rewrite of a file that was there: a file's dates cannot tell those
+        apart, since many tools save by writing a new file over the old one.
+        Also: a viewable file, inside the folders a file may be shown from
+        (a scratch file elsewhere is not named), outside the spaces folder,
+        and still there when the turn ends.
         """
-        if is_url(location):
+        if is_url(location) or _same_file(location) not in self._new:
             return False
         path = Path(location)
         if not is_viewable(media_for(path)) or not path.is_file():
             return False
         if open_within is not None and not _inside(location, open_within):
             return False
-        if never_open and _inside(location, never_open):
-            return False
-        key = _same_file(location)
-        if key in self._new:
-            return True
-        listed = any(a.kind == "file" and _same_file(a.location) == key for a in self.chat.artifacts)
-        return not listed and _born_since(path, self.started)
+        return not (never_open and _inside(location, never_open))
 
     def _already_listed(self, artifact: Artifact) -> bool:
         """A file the chat already lists at this location and not written since: no new entry.

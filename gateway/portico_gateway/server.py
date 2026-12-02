@@ -2801,7 +2801,7 @@ class GatewayServer:
         never = self._spaces_folders()
         artifacts = collector.finish(chat.folder, open_within=self._shown_folders(chat, spaces=False), never_open=never)
         if not artifacts:
-            # A document shown during the turn is already listed; it may still have been made by it.
+            # A document the turn wrote new and then showed is already listed; it is still named.
             await self._note_created(chat, collector)
             return
         for artifact in artifacts:
@@ -2814,10 +2814,10 @@ class GatewayServer:
     async def _note_created(self, chat: Chat, collector: TurnCollector) -> None:
         """v0.31 (PORT-98): one quiet line naming the documents the turn made, each a link in the app.
 
-        Whether or not the viewer went to one of them: a document is never
-        made without the conversation saying so. A space's file is not
-        named (talking about a space switches to it, it is not a document
-        of the chat's).
+        The documents the agent wrote new with its ``Write`` tool
+        (``TurnCollector.created``), whether or not the viewer went to one
+        of them. A space's file is not named (talking about a space
+        switches to it, it is not a document of the chat's).
         """
         files = [a for a in collector.created if self._space_of(a) is None]
         if not files:

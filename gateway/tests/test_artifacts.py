@@ -475,16 +475,23 @@ async def test_newest_viewable_opens_at_finish_only(
 
 
 async def test_the_documents_a_turn_made_are_named_in_one_notice_before_it_finishes(
-    server: GatewayServer, factory: EngineFactory, folder: Path, state_dir: StateDir
+    server: GatewayServer, factory: EngineFactory, folder: Path, state_dir: StateDir, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """v0.31 (PORT-98): one ``chat.notice`` ``files.created`` with each document, stamped, so it replays."""
     conn = await attach(server)
     try:
         number = await new_chat(conn, folder)
         engine = factory.last
-        critique = touch(folder / "critique.md")
-        page = touch(folder / "summary.html")
-        code = touch(folder / "main.py")
+        critique, page, code = folder / "critique.md", folder / "summary.html", folder / "main.py"
+        # The gateway hears of a Write when the tool starts, before the file is there; the tool then writes it.
+        heard = TurnCollector.note_tool
+
+        def hear_then_write(self: TurnCollector, tool: str, input: dict) -> None:
+            heard(self, tool, input)
+            if tool == "Write":
+                touch(Path(input["file_path"]))
+
+        monkeypatch.setattr(TurnCollector, "note_tool", hear_then_write)
         frames = await run_turn(
             conn,
             number,

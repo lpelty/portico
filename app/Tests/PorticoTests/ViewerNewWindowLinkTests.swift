@@ -59,37 +59,85 @@ final class ViewerNewWindowLinkTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(400))
     }
 
-    func testALinkWithATargetOpensInTheBrowserOnceAndThePageStays() async throws {
-        let (_, view, opened) = try await pane()
+    private static let join = URL(string: "https://example.com/join?room=1")!
+
+    /// A real click cannot be made from a test (a script's click is never
+    /// trusted, which is the point), so the recorder's report is given by
+    /// hand, as the space-action tests do; the click that follows is the
+    /// navigation WebKit then asks about.
+    func testThePersonsClickOnALinkWithATargetOpensInTheBrowserOnceAndThePageStays() async throws {
+        let (coordinator, view, opened) = try await pane()
         let before = view.url
 
+        coordinator.trustedNewWindowClick(on: Self.join, isMainFrame: true)
         try await click("join", in: view)
         try await poll("the address is handed over") { !opened().isEmpty }
         XCTAssertEqual(opened().map(\.absoluteString), ["https://example.com/join?room=1"])
         XCTAssertEqual(view.url, before, "the viewer's own page does not change")
+
+        // The click is used up: the same link asked for again by script opens nothing.
+        try await click("join", in: view)
+        XCTAssertEqual(opened().count, 1)
+    }
+
+    func testAScriptsClickOnTheLinkOpensNothing() async throws {
+        let (_, view, opened) = try await pane()
+        try await click("join", in: view)
+        XCTAssertEqual(opened(), [], "no real click was reported")
+    }
+
+    func testAPagesOwnScriptCannotOpenTheBrowser() async throws {
+        let (_, view, opened) = try await pane()
+        _ = try await view.callAsyncJavaScript(
+            """
+            var s = document.createElement('script');
+            s.textContent = "setTimeout(function(){ window.open('https://example.com/timer'); document.getElementById('join').click(); }, 30);";
+            document.body.appendChild(s);
+            """, arguments: [:], in: nil, contentWorld: .page)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(opened(), [])
+    }
+
+    func testAClickReportedFromAFrameDoesNotCount() async throws {
+        let (coordinator, view, opened) = try await pane()
+        coordinator.trustedNewWindowClick(on: Self.join, isMainFrame: false)
+        try await click("join", in: view)
+        XCTAssertEqual(opened(), [])
     }
 
     func testAMailLinkWithATargetOpensToo() async throws {
-        let (_, view, opened) = try await pane()
+        let (coordinator, view, opened) = try await pane()
+        coordinator.trustedNewWindowClick(on: URL(string: "mailto:someone@example.com")!, isMainFrame: true)
         try await click("mail", in: view)
         try await poll("the address is handed over") { !opened().isEmpty }
         XCTAssertEqual(opened().map(\.absoluteString), ["mailto:someone@example.com"])
     }
 
     func testAnAddressALinkMayNotHaveOpensNothing() async throws {
-        let (_, view, opened) = try await pane()
+        let (coordinator, view, opened) = try await pane()
         let before = view.url
+        coordinator.trustedNewWindowClick(on: URL(string: "file:///etc/hosts")!, isMainFrame: true)
         try await click("bad", in: view)
         XCTAssertEqual(opened(), [])
         XCTAssertEqual(view.url, before)
     }
 
+    func testThePageMayNotOpenWindowsByItself() async throws {
+        let (_, view, _) = try await pane()
+        XCTAssertFalse(view.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
+    }
+
     func testTheRule() {
         let web = URL(string: "https://example.com/a")!
-        XCTAssertTrue(WebPane.Coordinator.opensOutside(web, agentActing: false))
-        XCTAssertFalse(WebPane.Coordinator.opensOutside(web, agentActing: true), "the agent's clicks do not open the person's browser")
-        XCTAssertFalse(WebPane.Coordinator.opensOutside(URL(string: "javascript:alert(1)")!, agentActing: false))
-        XCTAssertFalse(WebPane.Coordinator.opensOutside(URL(string: "file:///etc/hosts")!, agentActing: false))
-        XCTAssertFalse(WebPane.Coordinator.opensOutside(URL(string: "space-action:run")!, agentActing: false))
+        func opens(_ url: URL, acting: Bool = false, click: Bool = true, main: Bool = true) -> Bool {
+            WebPane.Coordinator.opensOutside(url, agentActing: acting, trustedClick: click, sourceIsMainFrame: main)
+        }
+        XCTAssertTrue(opens(web))
+        XCTAssertFalse(opens(web, click: false), "only the person's own click")
+        XCTAssertFalse(opens(web, main: false), "not from a frame")
+        XCTAssertFalse(opens(web, acting: true), "the agent's clicks do not open the person's browser")
+        XCTAssertFalse(opens(URL(string: "javascript:alert(1)")!))
+        XCTAssertFalse(opens(URL(string: "file:///etc/hosts")!))
+        XCTAssertFalse(opens(URL(string: "space-action:run")!))
     }
 }

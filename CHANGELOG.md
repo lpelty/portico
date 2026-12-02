@@ -24,25 +24,28 @@ The window and the viewer behave the way a Mac app's should.
   the viewer's, it is there whenever there is something to scroll. It
   still floats over the content, so nothing loses width.
 - **The viewer keeps your place.**
-  - When the viewer went to a file by itself and that file then
-    disappears (a temporary copy the agent removed), it goes back to
-    what you had open, instead of "isn't on disk". A file you opened
-    yourself still says so.
+  - When the viewer went to a file by itself and the agent then removes
+    that file while it works (a temporary copy), the viewer goes back to
+    the last document you had open that is still there, instead of
+    "isn't on disk". It looks when a step of the agent's finishes and
+    when its turn ends. A file you opened yourself still says so.
   - A turn in which the agent put marks on the open page no longer ends
     by switching the viewer to another document.
-  - Every document a turn makes is named in the conversation, in one
-    quiet line ("Created critique.md, summary.html"), whether or not the
-    viewer went to it; each name opens its file in the viewer. Not named:
-    an edit of a file that was there, code and data files, a scratch file
-    outside the chat's folders, and a temporary copy gone by the end of
-    the turn. The lines of a conversation are kept while the gateway
+  - Every document the agent writes new with its file tool is named in
+    the conversation, in one quiet line ("Created critique.md,
+    summary.html"), whether or not the viewer went to it; each name opens
+    its file in the viewer. Not named: a file a script or a shell command
+    made, an edit of a file that was there, code and data files, a
+    scratch file outside the chat's folders, and a temporary copy gone by
+    the end of the turn. The lines of a conversation are kept while the gateway
     runs; one reopened after a gateway restart does not get them back.
   - The agent is asked, in the line Portico adds to its prompt, to name
     a new document in its reply.
 - **A link that asks for a new window opens in your browser.** A link
   with `target="_blank"` in a page in the viewer did nothing. It now
-  opens in the browser, for web and mail addresses only, and the page in
-  the viewer stays as it is.
+  opens in the browser, for web and mail addresses only and only on your
+  own click on that link; the page in the viewer stays as it is. A page's
+  script cannot open your browser.
 - **Comments on ordered list items.** A report that Comment was sometimes
   greyed out on a numbered item was not reproduced; tests now cover every
   way such a selection arrives, and a greyed-out Comment writes its cause

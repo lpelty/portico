@@ -227,13 +227,15 @@ final class AppModel: ObservableObject {
     /// set to show, hidden otherwise (`isViewerShown`). An auto-open
     /// or a pick from the history opens it again.
     @Published private(set) var viewerVisible: [Int: Bool] = [:]
-    /// v0.31 (PORT-98): where the viewer was before it switched by itself
-    /// to `from`: the artifact (`nil`: nothing) and whether the viewer was
-    /// showing. Only meant while `from` is still what the viewer shows.
+    /// v0.31 (PORT-98): where to go back to from `from`, the artifact the
+    /// viewer switched to by itself: the documents shown before it, newest
+    /// last, and whether the viewer had nothing in it when the run of
+    /// automatic opens began. Only meant while `from` is what the viewer shows.
     struct ViewerReturn: Equatable {
+        static let limit = 8
         var from: String
-        var to: Artifact?
-        var wasVisible: Bool
+        var places: [Artifact]
+        var startedOnNothing: Bool
     }
     private(set) var viewerReturn: [Int: ViewerReturn] = [:]
     /// Whether the sidebar column (chats and files) is shown.
@@ -1764,6 +1766,8 @@ final class AppModel: ObservableObject {
             }
 
         case .toolFinished(let finished):
+            // v0.31 (PORT-98): a step of the agent's is where a temporary copy is removed.
+            if !replayingHistory { returnFromVanished(chat: chat) }
             if let index = items.lastIndex(where: { if case .tool(let r) = $0 { return r.toolUseId == finished.toolUseId } else { return false } }),
                 case .tool(var row) = items[index]
             {
@@ -1786,6 +1790,7 @@ final class AppModel: ObservableObject {
             }
 
         case .turnFinished(let finished):
+            if !replayingHistory { returnFromVanished(chat: chat) }
             // v0.25: a wait already running for this turn (re-sent before its history) keeps it paused.
             let paused = finished.reason == SigninPresentation.expiredReason
                 && signinWaits[chat].map { $0.turn == finished.turn && $0.state == .waiting } == true
@@ -1862,16 +1867,11 @@ final class AppModel: ObservableObject {
             // lets it, overall and per kind. Non-viewable kinds never pass
             // `shouldAutoOpen`, whatever `open` says.
             if artifact.open && settings.shouldAutoOpen(media: artifact.media.rawValue) {
-                // v0.31 (PORT-98): what the person had open is remembered, so
-                // the viewer can go back if this file disappears. A run of
-                // automatic opens keeps the first place.
-                let before = current[chat]
-                let earlier = viewerReturn[chat].flatMap { $0.from == before?.id ? $0 : nil }
-                let place = ViewerReturn(
-                    from: artifact.id, to: earlier.map(\.to) ?? before,
-                    wasVisible: earlier?.wasVisible ?? (viewerVisible[chat] ?? false))
+                // v0.31 (PORT-98): what was shown before is remembered, so the
+                // viewer can go back if this file is removed.
+                let place = replayingHistory ? nil : placeBefore(artifact, in: chat)
                 show(artifact, in: chat)
-                viewerReturn[chat] = replayingHistory ? nil : place
+                viewerReturn[chat] = place
             } else if launchViewer[chat] == artifact.id {
                 // The artifact that was showing when the app quit (v0.6).
                 current[chat] = artifact
@@ -2181,24 +2181,46 @@ final class AppModel: ObservableObject {
         send(.artifactOpened(ArtifactOpened(chat: chat, artifactId: artifact.id, id: Self.requestId())))
     }
 
+    /// v0.31 (PORT-98): the places to go back to once the viewer shows
+    /// `artifact` by itself. What is showing now joins the documents shown
+    /// before it, newest last, unless it is the same file under another id
+    /// (the agent rewrote the open document: the place has not changed).
+    /// The list carries on only while the viewer still shows what the last
+    /// automatic open put there; anything the person opened starts it anew.
+    private func placeBefore(_ artifact: Artifact, in chat: Int) -> ViewerReturn {
+        let before = current[chat]
+        var place = viewerReturn[chat].flatMap { $0.from == before?.id ? $0 : nil }
+            ?? ViewerReturn(from: artifact.id, places: [], startedOnNothing: before == nil)
+        place.from = artifact.id
+        if let before, before.location != artifact.location {
+            place.places.removeAll { $0.location == before.location }
+            place.places.append(before)
+            if place.places.count > ViewerReturn.limit { place.places.removeFirst(place.places.count - ViewerReturn.limit) }
+        }
+        return place
+    }
+
     /// v0.31 (PORT-98): the file the viewer went to by itself is gone (a
-    /// temporary copy the agent removed, a file it moved): go back to what
-    /// the person had open, as it was, and say nothing. Only for a file the
-    /// viewer switched to automatically and still shows; a file the person
-    /// opened that then disappears keeps its "isn't on disk" page.
+    /// temporary copy the agent removed): go back to the newest document
+    /// shown before it that is still on disk, and say nothing. With
+    /// nothing open before, the viewer closes. Only for a file the viewer
+    /// switched to automatically and still shows: a file the person opened
+    /// that then disappears keeps its "isn't on disk" page, and so does the
+    /// viewer when every earlier document is gone too. Asked when a step
+    /// of the agent's finishes and when its turn ends.
     func returnFromVanished(chat: Int) {
-        guard let place = viewerReturn[chat], let shown = current[chat], shown.id == place.from else {
-            if let place = viewerReturn[chat], current[chat]?.id != place.from { viewerReturn[chat] = nil }
+        guard let place = viewerReturn[chat] else { return }
+        guard let shown = current[chat], shown.id == place.from else {
+            viewerReturn[chat] = nil
             return
         }
         guard ArtifactPresentation(artifact: shown).isMissing else { return }
         viewerReturn[chat] = nil
-        if let back = place.to, !ArtifactPresentation(artifact: back).isMissing {
+        if let back = place.places.last(where: { !ArtifactPresentation(artifact: $0).isMissing }) {
             current[chat] = back
-            viewerVisible[chat] = place.wasVisible
-        } else {
-            // Nothing was open before (or it is gone too): the viewer closes on nothing.
-            current[chat] = place.to
+            viewerVisible[chat] = true
+        } else if place.startedOnNothing && place.places.isEmpty {
+            current[chat] = nil
             viewerVisible[chat] = false
         }
     }

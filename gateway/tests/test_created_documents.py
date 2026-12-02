@@ -58,8 +58,9 @@ def test_several_are_named_once_each_in_the_order_last_written(tmp_path: Path) -
 def test_an_edit_of_a_file_that_was_there_is_not_created(tmp_path: Path) -> None:
     folder = tmp_path / "proj"
     folder.mkdir()
-    deck = old_file(folder / "deck.html")
-    collector = TurnCollector(make_chat(folder), started=time.time() + 5)
+    deck = folder / "deck.html"
+    deck.write_text("x")
+    collector = TurnCollector(make_chat(folder))
     collector.note_tool("Edit", {"file_path": str(deck), "old_string": "x", "new_string": "y"})
     deck.write_text("y")
     collector.note_tool("Write", {"file_path": str(deck), "content": "z"})
@@ -110,26 +111,74 @@ def test_a_spaces_file_is_not_named(tmp_path: Path) -> None:
     assert collector.created == []
 
 
-def test_a_document_made_in_the_shell_and_named_in_the_reply_is_created(tmp_path: Path) -> None:
+def test_a_document_made_in_the_shell_is_not_named(tmp_path: Path) -> None:
+    """Only a ``Write`` that named the path before it existed counts: a file's dates cannot tell a new file from a saved one."""
     folder = tmp_path / "proj"
     folder.mkdir()
     collector = TurnCollector(make_chat(folder))
     report = folder / "report.md"
     report.write_text("# R")
     collector.note_text(f"I wrote {report} for you.")
-    collector.finish(folder, open_within=[folder.resolve()])
-    assert [a.title for a in collector.created] == ["report.md"]
+    artifacts = collector.finish(folder, open_within=[folder.resolve()])
+    assert [a.title for a in artifacts] == ["report.md"], "it is listed, and may open"
+    assert collector.created == []
 
 
-def test_an_old_document_the_reply_only_names_is_not_created(tmp_path: Path) -> None:
+def test_an_edit_that_saves_by_replacing_the_file_is_not_created(tmp_path: Path) -> None:
+    """``sed -i``, git and many editors write a new file over the old one, which gives it a new birth time."""
     folder = tmp_path / "proj"
     folder.mkdir()
-    earlier = old_file(folder / "earlier.md")
-    # The file's birth is the file system's; make the turn start after it.
-    collector = TurnCollector(make_chat(folder), started=time.time() + 5)
-    collector.note_text(f"See {earlier}.")
+    notes = old_file(folder / "notes.md")
+    collector = TurnCollector(make_chat(folder))
+    replacement = folder / "notes.md.tmp"
+    replacement.write_text("fixed")
+    os.replace(replacement, notes)
+    collector.note_tool("Edit", {"file_path": str(notes), "old_string": "x", "new_string": "fixed"})
+    collector.note_text(f"Updated {notes}.")
     collector.finish(folder, open_within=[folder.resolve()])
     assert collector.created == []
+
+
+def test_a_write_over_a_file_that_was_there_is_not_created(tmp_path: Path) -> None:
+    folder = tmp_path / "proj"
+    folder.mkdir()
+    notes = folder / "notes.md"
+    notes.write_text("just made, before the turn")
+    collector = TurnCollector(make_chat(folder))
+    collector.note_tool("Write", {"file_path": str(notes), "content": "rewritten"})
+    notes.write_text("rewritten")
+    collector.finish(folder, open_within=[folder.resolve()])
+    assert collector.created == []
+
+
+def test_a_document_written_new_and_then_shown_is_still_named(tmp_path: Path) -> None:
+    """The show lists it at once (``show_files``); the turn's end still names it."""
+    from portico_gateway.artifacts import artifact_for_location
+
+    folder = tmp_path / "proj"
+    folder.mkdir()
+    chat = make_chat(folder)
+    collector = TurnCollector(chat)
+    deck = write_during_turn(collector, folder / "deck.html")
+    chat.artifacts.append(artifact_for_location(str(deck), source="tool", open=True))
+    collector.note_shown(deck)
+    assert collector.finish(folder, open_within=[folder.resolve()]) == [], "already reported by the show"
+    assert [a.title for a in collector.created] == ["deck.html"]
+
+
+def test_a_document_a_script_made_and_the_agent_showed_is_not_named(tmp_path: Path) -> None:
+    from portico_gateway.artifacts import artifact_for_location
+
+    folder = tmp_path / "proj"
+    folder.mkdir()
+    chat = make_chat(folder)
+    collector = TurnCollector(chat)
+    report = folder / "report.html"
+    report.write_text("<p>built by a script</p>")
+    chat.artifacts.append(artifact_for_location(str(report), source="tool", open=True))
+    collector.note_shown(report)
+    collector.finish(folder, open_within=[folder.resolve()])
+    assert collector.created == [], "the person was shown it; the line is for what the Write tool made"
 
 
 # --- marks: the person is looking at the marked page ---------------------------------------

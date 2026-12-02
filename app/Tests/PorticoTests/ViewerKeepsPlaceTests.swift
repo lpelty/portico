@@ -39,6 +39,15 @@ final class ViewerKeepsPlaceTests: XCTestCase {
             title: URL(fileURLWithPath: path).lastPathComponent, source: .tool, open: true))))
     }
 
+    /// A step of the agent's finished, as the gateway reports it.
+    private func stepFinished(in model: AppModel, chat: Int = 1) {
+        model.apply(.toolFinished(ToolFinished(chat: chat, turn: 1, toolUseId: "t-\(UUID().uuidString)", ok: true, summary: "ok")))
+    }
+
+    private func turnFinished(in model: AppModel, chat: Int = 1) {
+        model.apply(.turnFinished(TurnFinished(chat: chat, turn: 1, outcome: .done)))
+    }
+
     // MARK: - a vanished file gives the place back
 
     func testATemporaryCopyThatDisappearsGivesBackTheDeckThePersonHadOpen() throws {
@@ -50,10 +59,65 @@ final class ViewerKeepsPlaceTests: XCTestCase {
         XCTAssertEqual(model.current[1]?.location, temp, "the viewer went to the copy by itself")
 
         try FileManager.default.removeItem(atPath: temp)
-        model.returnFromVanished(chat: 1)
+        // The step that removed it finishes: that is when the app looks.
+        stepFinished(in: model)
         XCTAssertEqual(model.current[1]?.location, deck, "back on the deck")
         XCTAssertTrue(model.isViewerShown(for: 1))
         XCTAssertNil(model.viewerReturn[1])
+    }
+
+    func testTheEndOfTheTurnLooksToo() throws {
+        let model = try makeModel()
+        let deck = try file("deck.html")
+        model.openArtifact(file: deck, in: 1)
+        let temp = try file("deck.tmp.html")
+        autoOpen("a-temp", temp, in: model)
+        try FileManager.default.removeItem(atPath: temp)
+        XCTAssertEqual(model.current[1]?.location, temp, "nothing has looked yet")
+        turnFinished(in: model)
+        XCTAssertEqual(model.current[1]?.location, deck)
+    }
+
+    func testAStepThatFinishesWhileTheFileIsThereChangesNothing() throws {
+        let model = try makeModel()
+        let deck = try file("deck.html")
+        model.openArtifact(file: deck, in: 1)
+        let temp = try file("deck.tmp.html")
+        autoOpen("a-temp", temp, in: model)
+        stepFinished(in: model)
+        turnFinished(in: model)
+        XCTAssertEqual(model.current[1]?.location, temp)
+    }
+
+    /// The scenario of the ticket: the person reads the critique the last
+    /// turn opened, then a temporary copy comes and goes. Back to the
+    /// critique, not past it to the deck.
+    func testItGoesBackToTheDocumentShownJustBeforeNotToTheFirstOne() throws {
+        let model = try makeModel()
+        let deck = try file("deck.html")
+        model.openArtifact(file: deck, in: 1)
+        let critique = try file("critique.md")
+        autoOpen("a-critique", critique, in: model)
+        turnFinished(in: model)
+        let temp = try file("deck.tmp.html")
+        autoOpen("a-temp", temp, in: model)
+        try FileManager.default.removeItem(atPath: temp)
+        stepFinished(in: model)
+        XCTAssertEqual(model.current[1]?.location, critique)
+    }
+
+    /// The agent rewrote the document the person has open (the gateway lists
+    /// it under its own id), then the file is deleted: the person chose that
+    /// document, so it says it isn't on disk; the viewer does not close.
+    func testARewriteOfTheOpenDocumentThatIsThenDeletedKeepsItsPage() throws {
+        let model = try makeModel()
+        let deck = try file("deck.html")
+        model.openArtifact(file: deck, in: 1)
+        autoOpen("g-deck", deck, in: model)
+        try FileManager.default.removeItem(atPath: deck)
+        stepFinished(in: model)
+        XCTAssertTrue(model.isViewerShown(for: 1))
+        XCTAssertEqual(model.current[1]?.location, deck)
     }
 
     func testARunOfTemporaryCopiesKeepsTheFirstPlace() throws {
@@ -116,7 +180,7 @@ final class ViewerKeepsPlaceTests: XCTestCase {
         XCTAssertNil(model.viewerReturn[1])
     }
 
-    func testThePreviousDocumentGoneTooClosesTheViewer() throws {
+    func testWithEveryEarlierDocumentGoneTooTheViewerStaysAsItIs() throws {
         let model = try makeModel()
         let deck = try file("deck.html")
         model.openArtifact(file: deck, in: 1)
@@ -125,7 +189,8 @@ final class ViewerKeepsPlaceTests: XCTestCase {
         try FileManager.default.removeItem(atPath: temp)
         try FileManager.default.removeItem(atPath: deck)
         model.returnFromVanished(chat: 1)
-        XCTAssertFalse(model.isViewerShown(for: 1))
+        XCTAssertTrue(model.isViewerShown(for: 1), "there was a document before: the viewer is not closed on the person")
+        XCTAssertEqual(model.current[1]?.location, temp)
     }
 
     func testAnotherChatsViewerIsNotTouched() throws {

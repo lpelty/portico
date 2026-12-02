@@ -617,6 +617,8 @@ final class ViewerComments: ObservableObject {
     // MARK: the menu and the draft
 
     static let log = Logger(subsystem: "Portico", category: "comments")
+    /// What the last refused Comment was logged as (`nil` after one that was allowed).
+    private(set) var lastRefusalCause: String?
 
     /// What the menu shows for the page's selection (`selectionInfo()`, or nil for none).
     func menuContext(selection: [String: Any]?, editMode: Bool, trustSelection: Bool = false) -> CommentMenu.Context {
@@ -624,16 +626,10 @@ final class ViewerComments: ObservableObject {
             return .init(editMode: editMode, hasSelection: false, readOnly: readOnly, refusal: nil)
         }
         var refusal: String?
-        // v0.31 (PORT-51): a greyed-out Comment names its cause in the log
-        // (the kind and where, never the text), so a sighting can be traced.
-        defer {
-            if refusal != nil {
-                let kind = selection["refusal"] as? String ?? "not found in the source"
-                let lines = (selection["lines"] as? [NSNumber])?.map(\.intValue) ?? []
-                let occurrence = (selection["occurrence"] as? NSNumber)?.intValue ?? 0
-                Self.log.notice("comment refused: \(kind, privacy: .public), lines \(lines, privacy: .public), occurrence \(occurrence), \(text.utf16.count) units selected")
-            }
-        }
+        // v0.31 (PORT-51): why Comment is greyed out, for the log: the page's
+        // own kind, or what the look in the source said, or that there was
+        // nothing to look in. Never the text.
+        var cause: String?
         switch selection["refusal"] as? String {
         case "ignored": refusal = CommentAnchoring.reason(.insideIgnored)
         case "atom": refusal = CommentAnchoring.reason(.insideAtom)
@@ -646,10 +642,23 @@ final class ViewerComments: ObservableObject {
             } else if let sel = Self.selection(selection), let file,
                 let source = try? String(contentsOf: file, encoding: .utf8)
             {
-                if case .failure(let r) = CommentAnchoring.locate(sel, in: source) { refusal = CommentAnchoring.reason(r) }
+                if case .failure(let r) = CommentAnchoring.locate(sel, in: source) {
+                    refusal = CommentAnchoring.reason(r)
+                    cause = "source: \(r)"
+                }
             } else {
                 refusal = CommentAnchoring.reason(.crossesBlocks)
+                cause = "no file or lines to look in"
             }
+        }
+        if refusal != nil {
+            let named = cause ?? "page: \(selection["refusal"] as? String ?? "?")"
+            let lines = (selection["lines"] as? [NSNumber])?.map(\.intValue) ?? []
+            let occurrence = (selection["occurrence"] as? NSNumber)?.intValue ?? 0
+            lastRefusalCause = named
+            Self.log.notice("comment refused: \(named, privacy: .public), lines \(lines, privacy: .public), occurrence \(occurrence), \(text.utf16.count) units selected")
+        } else {
+            lastRefusalCause = nil
         }
         return .init(editMode: editMode, hasSelection: true, readOnly: readOnly, refusal: refusal)
     }

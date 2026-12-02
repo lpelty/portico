@@ -180,4 +180,37 @@ final class CommentAnchoringTests: XCTestCase {
         let context = comments.menuContext(selection: ["text": "alpha", "refusal": "atom"], editMode: true)
         XCTAssertEqual(context.refusal, "Select text within one paragraph, outside links and formatting.")
     }
+
+    /// v0.31 (PORT-51): a greyed-out Comment is logged with its real cause:
+    /// the page's own kind, what the look in the source said, or that there
+    /// was nothing to look in.
+    @MainActor
+    func testARefusedCommentIsLoggedWithItsRealCause() throws {
+        let name = "CommentAnchoringTests-\(UUID().uuidString)"
+        let comments = ViewerComments(defaults: UserDefaults(suiteName: name)!)
+
+        _ = comments.menuContext(selection: ["text": "alpha", "refusal": "atom"], editMode: true)
+        XCTAssertEqual(comments.lastRefusalCause, "page: atom")
+
+        // The page accepted it, and there is no file to look in.
+        let noFile = comments.menuContext(selection: ["text": "alpha", "lines": [0, 0], "occurrence": 0], editMode: true)
+        XCTAssertNotNil(noFile.refusal)
+        XCTAssertEqual(comments.lastRefusalCause, "no file or lines to look in")
+
+        // The page accepted it, and the source does not have it.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("note.md")
+        try "Only this line.\n".write(to: file, atomically: true, encoding: .utf8)
+        comments.show(file: file)
+        let missing = comments.menuContext(selection: ["text": "absent words", "lines": [0, 0], "occurrence": 0], editMode: true)
+        XCTAssertNotNil(missing.refusal)
+        XCTAssertEqual(comments.lastRefusalCause, "source: notFound")
+
+        // One that is allowed clears it.
+        let fine = comments.menuContext(selection: ["text": "this line", "lines": [0, 0], "occurrence": 0], editMode: true)
+        XCTAssertNil(fine.refusal)
+        XCTAssertNil(comments.lastRefusalCause)
+    }
 }

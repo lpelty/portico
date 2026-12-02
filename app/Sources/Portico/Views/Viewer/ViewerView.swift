@@ -532,10 +532,6 @@ struct ViewerView: View {
             ArtifactContent(artifact: current)
                 // v0.23: a comment written here re-reads the page in place (paneRevision), keeping the reader's place.
                 .id(comments.paneKey(ArtifactPresentation(artifact: current).contentIdentity))
-                // v0.31 (PORT-98): a file the viewer went to by itself that is now gone gives the place back.
-                .task(id: "\(current.id)|\(ArtifactPresentation(artifact: current).isMissing)") {
-                    model.returnFromVanished(chat: chat)
-                }
                 .environment(\.viewerAgent, model.viewerAgent)
                 .environment(\.viewerSlot, .work)
                 .environment(\.viewerComments, comments)

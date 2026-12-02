@@ -1129,12 +1129,13 @@ order `text` names them. With `kind` `files.created` it is the line for
 the documents a turn made: sent after the turn's `artifact.created`
 frames and before `turn.finished`, once per turn, only when there is one
 to name. A document here is a viewable file (`markdown`, `image`, `html`,
-`pdf`) that is new: a `Write` named it before it existed, or it was born
-during the turn and the chat had not listed it. It is named whether or
-not it carries `open`. Not named: an edit of a file that was there, code
-and data files, a file outside the folders a file may be shown from (a
-scratch or temporary file), one gone again by the end of the turn, and a
-space's file. `text` is `Created a.md, b.html`, so an app that does not
+`pdf`) the agent's `Write` tool named before the file existed. It is
+named whether or not it carries `open`, and whether or not it was shown
+during the turn. Not named: a file made any other way (a script, the
+shell), an edit or a rewrite of a file that was there, code and data
+files, a file outside the folders a file may be shown from (a scratch or
+temporary file), one gone again by the end of the turn, and a space's
+file. `text` is `Created a.md, b.html`, so an app that does not
 read `files` still shows the line; one that does makes each name open
 its file in the viewer.
 
