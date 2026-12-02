@@ -155,8 +155,7 @@ struct SidebarColumn: View {
         VStack(spacing: 0) {
             Color.clear
                 .frame(height: Theme.sidebarBandHeight)
-                .contentShape(Rectangle())
-                .gesture(WindowDragGesture())
+                .standsInForTitleBar()
             if model.isSinglePresentation {
                 // S1: the session card and the History row, then the files.
                 SessionSidebar()
@@ -224,8 +223,8 @@ struct MainColumn: View {
 /// The 52-high bar over the conversation: collapse the sidebar, the brand
 /// (icon and name), the spaces switcher (when there are spaces), and
 /// collapse the viewer. The chat's title is not here: the session card
-/// names the session. The whole bar drags the window, since there is no
-/// title bar.
+/// names the session. The whole bar stands in for the title bar, since
+/// there is none: it drags the window, and a double-click zooms it (v0.31).
 struct MainToolbar: View {
     @EnvironmentObject private var model: AppModel
     /// The header image follows the window's appearance (v0.26.7).
@@ -249,8 +248,7 @@ struct MainToolbar: View {
         .padding(.trailing, 16)
         .frame(height: Theme.toolbarHeight)
         .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
-        .gesture(WindowDragGesture())
+        .standsInForTitleBar()
     }
 
     @ViewBuilder
@@ -275,6 +273,9 @@ struct MainToolbar: View {
                         .truncationMode(.tail)
                 }
             }
+            // The brand is not a control: a press or a double-click on it
+            // goes through to the title bar's stand-in behind (v0.31).
+            .allowsHitTesting(false)
         case .switcher:
             // The brand's name truncates first when the column is narrow.
             SpaceSwitcher().layoutPriority(1)
