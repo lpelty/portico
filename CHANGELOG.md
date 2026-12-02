@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.31.1 (2026-12-02)
+
+- **The dividers are easier to grab.** The area that takes a drag is now
+  24 points wide on both column dividers (it was 14): between the sidebar and
+  the conversation, and between the conversation and the viewer (in
+  focus too). The divider beside the
+  viewer also asks for the resize pointer the way the sidebar's does, so
+  the pointer changes across the same width on both (PORT-104).
+
 ## v0.31.0 (2026-12-01)
 
 The window and the viewer behave the way a Mac app's should.

@@ -89,6 +89,9 @@ struct MainWindow: View {
                             settings.setViewerWidth(ColumnWidths.viewerDefault(for: viewerFit), for: viewerFit)
                         })
                         .frame(width: ColumnDivider.grip)
+                        // v0.31.1 (PORT-104): the resize pointer the way the sidebar divider
+                        // asks for it, as well as the AppKit view's own.
+                        .pointerStyle(.columnResize)
                         .padding(.leading, Self.viewerGripLeading(window: geometry.size.width, viewer: viewer))
                 }
             }

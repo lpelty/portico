@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The 1-point line between two panes, with a 14-point invisible grip
+/// The 1-point line between two panes, with a 24-point invisible grip
 /// centred on it (drawn above both neighbours, so all of it answers):
 /// drag it to resize the pane beside it, double-click it to put that pane
 /// back to its default size. The pointer shows the resize cursor over the
@@ -25,7 +25,8 @@ struct ColumnDivider: View {
     let onEnd: () -> Void
     let onReset: () -> Void
 
-    static let grip: CGFloat = 14
+    /// v0.31.1 (PORT-104): 24 points on every divider (14 before).
+    static let grip: CGFloat = 24
     private static let line: CGFloat = 1
 
     /// Where the grip runs across the line, in the line's coordinates (the
@@ -79,7 +80,7 @@ struct ColumnDivider: View {
 /// v0.28: a column divider's grip as an AppKit view, for a line with an
 /// AppKit view beside it (the viewer's web view). Laid over the window, it
 /// is above that view, so the pointer on the line and on both sides of it
-/// shows the resize cursor and a drag from there resizes. The same 14
+/// shows the resize cursor and a drag from there resizes. The same 24
 /// points as `ColumnDivider`'s grip; a double click resets.
 struct DividerGrip: NSViewRepresentable {
     /// The drag so far, in points: positive to the right.
