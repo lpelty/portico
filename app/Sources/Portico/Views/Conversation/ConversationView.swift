@@ -715,6 +715,8 @@ struct TranscriptItemView: View {
             CompactedLine()
         case .notice(_, let text):
             NoticeLine(text: text)
+        case .filesCreated(_, let files):
+            CreatedFilesLine(files: files, chat: chat)
         case .agents(let group):
             if let chat {
                 AgentGroupView(group: group, chat: chat, folder: folder)
@@ -1002,6 +1004,57 @@ struct CompactedLine: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// v0.31 (PORT-98): the documents a turn made, as a quiet line like any
+/// notice, each name a link that opens the file in the viewer. It is there
+/// whether or not the viewer went to one of them.
+struct CreatedFilesLine: View {
+    let files: [NoticeFile]
+    let chat: Int?
+    @EnvironmentObject private var model: AppModel
+
+    static let lead = "Created"
+
+    /// The line read aloud and copied: "Created a.md, b.html".
+    static func text(_ files: [NoticeFile]) -> String {
+        lead + " " + files.map(\.title).joined(separator: ", ")
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "doc.badge.plus")
+                .font(Theme.iconFont(11))
+                .foregroundStyle(Theme.text3)
+            Text(Self.lead)
+                .scaledFont(12)
+                .foregroundStyle(Theme.text3)
+            ForEach(Array(files.enumerated()), id: \.offset) { index, file in
+                HStack(spacing: 0) {
+                    Button { open(file) } label: {
+                        Text(file.title)
+                            .scaledFont(12)
+                            .underline()
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.text2)
+                    .tip(file.location)
+                    .accessibilityLabel("Open \(file.title) in the viewer")
+                    if index < files.count - 1 {
+                        Text(",").scaledFont(12).foregroundStyle(Theme.text3)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func open(_ file: NoticeFile) {
+        guard let chat else { return }
+        model.reveal(file: file.location, in: chat)
     }
 }
 

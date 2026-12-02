@@ -1663,15 +1663,25 @@ struct StatusSet: Codable, Equatable, Sendable {
     var envelope: Envelope { Envelope(chat: chat, id: id, seq: seq) }
 }
 
+/// A file a `chat.notice` names (v0.31): what to call it and where it is.
+struct NoticeFile: Codable, Equatable, Sendable {
+    var title: String
+    var location: String
+}
+
 /// A quiet line in the conversation from the gateway, e.g. an unknown command.
 struct ChatNotice: Codable, Equatable, Sendable {
     static let messageType = "chat.notice"
     /// v0.26 (review L5): the turn carried on after a sign-in wait.
     static let signinContinued = "signin.continued"
+    /// v0.31 (PORT-98): the documents the turn made; `files` names them.
+    static let filesCreated = "files.created"
     var chat: Int
     var text: String
     /// v0.19: what the notice is about (`attachment.not_image`, v0.26 `signin.continued`); nil for a plain line.
     var kind: String? = nil
+    /// v0.31: the files the line names, in the order `text` names them; nil on every other notice.
+    var files: [NoticeFile]? = nil
     var id: String? = nil
     var seq: Int? = nil
     var ts: String = ProtocolClock.now()
