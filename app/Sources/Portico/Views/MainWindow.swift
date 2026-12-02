@@ -68,17 +68,24 @@ struct MainWindow: View {
                 if let viewer = widths.viewer {
                     DividerGrip(
                         onDrag: { dx in
-                            // In focus the split is fixed; the widths to come back to stay as they were.
-                            guard !focused else { return }
                             let start = dragStart ?? viewer
                             dragStart = start
+                            // In focus the drag moves focus's own split; the widths to come back to stay as they were.
+                            guard !focused else {
+                                settings.focusConversationWidth = ColumnWidths.focusConversation(
+                                    viewer: start - dx, window: geometry.size.width)
+                                return
+                            }
                             settings.setViewerWidth(
                                 ColumnWidths.clampViewer(start - dx, sidebar: widths.sidebar ?? 0, window: geometry.size.width),
                                 for: viewerFit)
                         },
                         onEnd: { dragStart = nil },
                         onReset: {
-                            guard !focused else { return }
+                            guard !focused else {
+                                settings.focusConversationWidth = nil
+                                return
+                            }
                             settings.setViewerWidth(ColumnWidths.viewerDefault(for: viewerFit), for: viewerFit)
                         })
                         .frame(width: ColumnDivider.grip)
@@ -129,7 +136,7 @@ struct MainWindow: View {
     /// The remembered widths of the columns that are shown, fitted to the
     /// window; in focus, no sidebar and the viewer's focus width.
     private func columnWidths(window: CGFloat) -> (sidebar: CGFloat?, viewer: CGFloat?) {
-        if focused { return (nil, ColumnWidths.focusViewer(window: window)) }
+        if focused { return (nil, ColumnWidths.focusViewer(window: window, conversation: settings.focusConversationWidth)) }
         return ColumnWidths.fit(
             sidebar: model.sidebarShown ? settings.sidebarWidth : nil,
             viewer: viewerShown ? settings.viewerWidth(for: viewerFit) : nil,

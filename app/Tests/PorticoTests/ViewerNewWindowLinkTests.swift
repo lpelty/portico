@@ -124,8 +124,7 @@ final class ViewerNewWindowLinkTests: XCTestCase {
 
     /// Which element the recorder reports a click on. The click itself
     /// cannot be made here; the choice of link can be asked.
-    func testTheRecorderReportsAnyWebOrMailLinkWithOrWithoutItsOwnTarget() async throws {
-        let (_, view, _) = try await pane()
+    private func recorderChoices(in view: WKWebView) async throws -> [String?] {
         let found = try await view.callAsyncJavaScript(
             """
             function link(html) {
@@ -136,16 +135,39 @@ final class ViewerNewWindowLinkTests: XCTestCase {
             }
             return [
               link('<a class="hit" href="https://example.com/plain">no target of its own</a>'),
-              link('<a href="https://example.com/inner"><b class="hit">inside</b></a>'),
+              link('<a target="_blank" href="https://example.com/inner"><b class="hit">inside</b></a>'),
               link('<a class="hit" target="_blank" href="mailto:someone@example.com">mail</a>'),
               link('<a class="hit" target="_blank" href="javascript:void(0)">script</a>'),
               link('<span class="hit">not a link</span>')
             ];
             """, arguments: [:], in: nil, contentWorld: WebPane.Coordinator.clickWorld)
-        let list = try XCTUnwrap(found as? [Any])
-        XCTAssertEqual(list.map { $0 as? String }, [
-            "https://example.com/plain", "https://example.com/inner", "mailto:someone@example.com", nil, nil,
-        ])
+        return try XCTUnwrap(found as? [Any]).map { $0 as? String }
+    }
+
+    func testTheRecorderReportsOnlyLinksThatAskForANewWindow() async throws {
+        let (_, view, _) = try await pane()
+        let choices = try await recorderChoices(in: view)
+        XCTAssertEqual(choices, [nil, "https://example.com/inner", "mailto:someone@example.com", nil, nil],
+                       "an ordinary link is not reported")
+    }
+
+    /// A page that sends every link to a new window with `<base target>`:
+    /// its links have no `target` of their own, are reported, and open.
+    func testALinkMadeNewWindowByThePagesBaseTargetOpens() async throws {
+        let (coordinator, view, opened) = try await pane()
+        _ = try await view.callAsyncJavaScript(
+            """
+            var b = document.createElement('base'); b.target = '_blank'; document.head.appendChild(b);
+            var a = document.createElement('a'); a.id = 'plain'; a.href = 'https://example.com/plain';
+            a.textContent = 'plain'; document.body.appendChild(a);
+            """, arguments: [:], in: nil, contentWorld: .page)
+        let choices = try await recorderChoices(in: view)
+        XCTAssertEqual(choices.first ?? nil, "https://example.com/plain", "reported now that the page asks")
+
+        coordinator.trustedNewWindowClick(on: URL(string: "https://example.com/plain")!, isMainFrame: true)
+        try await click("plain", in: view)
+        try await poll("the address is handed over") { !opened().isEmpty }
+        XCTAssertEqual(opened().map(\.absoluteString), ["https://example.com/plain"])
     }
 
     func testThePageMayNotOpenWindowsByItself() async throws {

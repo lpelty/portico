@@ -229,16 +229,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var viewerVisible: [Int: Bool] = [:]
     /// v0.31 (PORT-98): where to go back to from `from`, the artifact the
     /// viewer switched to by itself: the documents shown before it, newest
-    /// last, whether the viewer had nothing in it when the run of automatic
-    /// opens began, and what the person had said about the column then
-    /// (`viewerVisible`, unset when they had said nothing). Only meant while
-    /// `from` is what the viewer shows.
+    /// last, and whether the viewer had nothing in it when the run of
+    /// automatic opens began. Only meant while `from` is what the viewer shows.
     struct ViewerReturn: Equatable {
         static let limit = 8
         var from: String
         var places: [Artifact]
         var startedOnNothing: Bool
-        var visibleBefore: Bool?
     }
     private(set) var viewerReturn: [Int: ViewerReturn] = [:]
     /// Whether the sidebar column (chats and files) is shown.
@@ -2193,7 +2190,7 @@ final class AppModel: ObservableObject {
     private func placeBefore(_ artifact: Artifact, in chat: Int) -> ViewerReturn {
         let before = current[chat]
         var place = viewerReturn[chat].flatMap { $0.from == before?.id ? $0 : nil }
-            ?? ViewerReturn(from: artifact.id, places: [], startedOnNothing: before == nil, visibleBefore: viewerVisible[chat])
+            ?? ViewerReturn(from: artifact.id, places: [], startedOnNothing: before == nil)
         place.from = artifact.id
         if let before, before.location != artifact.location {
             place.places.removeAll { $0.location == before.location }
@@ -2205,8 +2202,9 @@ final class AppModel: ObservableObject {
 
     /// v0.31 (PORT-98): the file the viewer went to by itself is gone (a
     /// temporary copy the agent removed): go back to the newest document
-    /// shown before it that is still on disk, and say nothing. With
-    /// nothing open before, the viewer closes. Only for a file the viewer
+    /// shown before it that is still on disk, and say nothing; the column
+    /// stays open or collapsed as it is. With nothing open before, the
+    /// viewer closes (and focus ends, as on every close). Only for a file the viewer
     /// switched to automatically and still shows: a file the person opened
     /// that then disappears keeps its "isn't on disk" page, and so does the
     /// viewer when every earlier document is gone too. Asked when a step
@@ -2220,14 +2218,13 @@ final class AppModel: ObservableObject {
         guard ArtifactPresentation(artifact: shown).isMissing else { return }
         viewerReturn[chat] = nil
         if let back = place.places.last(where: { !ArtifactPresentation(artifact: $0).isMissing }) {
+            // Only the document changes. Whether the column is open or
+            // collapsed is the person's, and stays as it is now.
             current[chat] = back
-            // The column goes back to how it was before the automatic open
-            // (collapsed stays collapsed). Collapsed by the person since
-            // then, it is left collapsed.
-            if viewerVisible[chat] != false { viewerVisible[chat] = place.visibleBefore }
         } else if place.startedOnNothing && place.places.isEmpty {
             current[chat] = nil
             viewerVisible[chat] = false
+            if viewerFocus?.chat == chat { endFocus() }
         }
     }
 

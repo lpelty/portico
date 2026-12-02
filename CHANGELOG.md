@@ -41,6 +41,11 @@ The window and the viewer behave the way a Mac app's should.
     runs; one reopened after a gateway restart does not get them back.
   - The agent is asked, in the line Portico adds to its prompt, to name
     a new document in its reply.
+- **The divider can be dragged in focus.** With the viewer in focus, the
+  line between the conversation and the viewer now drags like the others
+  (each side keeps at least 320 points). Focus remembers its own split;
+  the widths you had outside focus come back when you leave it, and a
+  double-click on the line goes back to the quarter split.
 - **A link that asks for a new window opens in your browser.** A link
   with `target="_blank"` in a page in the viewer did nothing. It now
   opens in the browser, for web and mail addresses only and only on your

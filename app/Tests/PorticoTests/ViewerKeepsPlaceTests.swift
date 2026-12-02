@@ -81,20 +81,54 @@ final class ViewerKeepsPlaceTests: XCTestCase {
         XCTAssertFalse(model.isViewerShown(for: 1), "and it stays collapsed")
     }
 
-    /// The viewer was collapsed before the automatic open, which opened it:
-    /// once the copy is gone it is collapsed again, on the deck.
-    func testAViewerCollapsedBeforeTheCopyGoesBackToCollapsed() throws {
+    /// Going back changes the document only: a viewer the automatic open
+    /// opened stays open on the deck, focus and all.
+    func testGoingBackLeavesTheColumnAndFocusAsTheyAre() throws {
         let model = try makeModel()
         let deck = try file("deck.html")
         model.openArtifact(file: deck, in: 1)
         model.setViewer(visible: false, for: 1)
         let temp = try file("deck.tmp.html")
         autoOpen("a-temp", temp, in: model)
-        XCTAssertTrue(model.isViewerShown(for: 1), "the automatic open shows it")
+        model.selected = 1
+        model.toggleFocus(chat: 1)
+        XCTAssertTrue(model.isFocused(chat: 1))
         try FileManager.default.removeItem(atPath: temp)
         stepFinished(in: model)
         XCTAssertEqual(model.current[1]?.location, deck)
-        XCTAssertFalse(model.isViewerShown(for: 1))
+        XCTAssertTrue(model.isViewerShown(for: 1))
+        XCTAssertTrue(model.isFocused(chat: 1))
+    }
+
+    /// Two automatic opens in a row, from a collapsed viewer: the person is
+    /// reading the critique when the copy comes and goes, and keeps it.
+    func testAfterTwoAutomaticOpensTheViewerStaysOpenOnTheDocumentBefore() throws {
+        let model = try makeModel()
+        model.setViewer(visible: false, for: 1)
+        let critique = try file("critique.md")
+        autoOpen("a-critique", critique, in: model)
+        turnFinished(in: model)
+        let temp = try file("deck.tmp.html")
+        autoOpen("a-temp", temp, in: model)
+        try FileManager.default.removeItem(atPath: temp)
+        stepFinished(in: model)
+        XCTAssertEqual(model.current[1]?.location, critique)
+        XCTAssertTrue(model.isViewerShown(for: 1))
+    }
+
+    /// Collapsed and opened again by hand while the copy showed: it stays open.
+    func testAViewerThePersonOpenedAgainStaysOpen() throws {
+        let model = try makeModel()
+        let deck = try file("deck.html")
+        model.openArtifact(file: deck, in: 1)
+        let temp = try file("deck.tmp.html")
+        autoOpen("a-temp", temp, in: model)
+        model.setViewer(visible: false, for: 1)
+        model.setViewer(visible: true, for: 1)
+        try FileManager.default.removeItem(atPath: temp)
+        stepFinished(in: model)
+        XCTAssertEqual(model.current[1]?.location, deck)
+        XCTAssertTrue(model.isViewerShown(for: 1))
     }
 
     func testTheEndOfTheTurnLooksToo() throws {
