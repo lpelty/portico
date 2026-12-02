@@ -122,6 +122,32 @@ final class ViewerNewWindowLinkTests: XCTestCase {
         XCTAssertEqual(view.url, before)
     }
 
+    /// Which element the recorder reports a click on. The click itself
+    /// cannot be made here; the choice of link can be asked.
+    func testTheRecorderReportsAnyWebOrMailLinkWithOrWithoutItsOwnTarget() async throws {
+        let (_, view, _) = try await pane()
+        let found = try await view.callAsyncJavaScript(
+            """
+            function link(html) {
+              var d = document.createElement('div');
+              d.innerHTML = html;
+              document.body.appendChild(d);
+              return window.__newWindowLinkFor(d.querySelector('.hit'));
+            }
+            return [
+              link('<a class="hit" href="https://example.com/plain">no target of its own</a>'),
+              link('<a href="https://example.com/inner"><b class="hit">inside</b></a>'),
+              link('<a class="hit" target="_blank" href="mailto:someone@example.com">mail</a>'),
+              link('<a class="hit" target="_blank" href="javascript:void(0)">script</a>'),
+              link('<span class="hit">not a link</span>')
+            ];
+            """, arguments: [:], in: nil, contentWorld: WebPane.Coordinator.clickWorld)
+        let list = try XCTUnwrap(found as? [Any])
+        XCTAssertEqual(list.map { $0 as? String }, [
+            "https://example.com/plain", "https://example.com/inner", "mailto:someone@example.com", nil, nil,
+        ])
+    }
+
     func testThePageMayNotOpenWindowsByItself() async throws {
         let (_, view, _) = try await pane()
         XCTAssertFalse(view.configuration.preferences.javaScriptCanOpenWindowsAutomatically)

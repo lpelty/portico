@@ -763,12 +763,25 @@ struct WebPane: NSViewRepresentable {
         /// `window.open` is not a link at all.
         static let newWindowClickRecorder = """
             (function () {
-              window.addEventListener("click", function (e) {
-                if (!e.isTrusted || !e.target || !e.target.closest) return;
-                var a = e.target.closest("a[target], area[target]");
-                if (!a || typeof a.href !== "string" || !/^(https?:|mailto:)/i.test(a.href)) return;
-                window.webkit.messageHandlers.\(newWindowClickHandler).postMessage({ href: a.href });
-              }, true);
+              // The web or mail address of the link `target` is in, or null. Any
+              // link, not only one with its own `target`: a page's
+              // `<base target>` or a middle click asks for a new window too,
+              // and the report only counts if WebKit then asks for a window
+              // for that address.
+              function linkFor(target) {
+                if (!target || !target.closest) return null;
+                var a = target.closest("a[href], area[href]");
+                if (!a || typeof a.href !== "string" || !/^(https?:|mailto:)/i.test(a.href)) return null;
+                return a.href;
+              }
+              window.__newWindowLinkFor = linkFor;
+              function report(e) {
+                if (!e.isTrusted) return;
+                var href = linkFor(e.target);
+                if (href) window.webkit.messageHandlers.\(newWindowClickHandler).postMessage({ href: href });
+              }
+              window.addEventListener("click", report, true);
+              window.addEventListener("auxclick", report, true);
             })();
             """
 

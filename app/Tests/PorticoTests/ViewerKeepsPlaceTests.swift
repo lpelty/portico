@@ -66,6 +66,37 @@ final class ViewerKeepsPlaceTests: XCTestCase {
         XCTAssertNil(model.viewerReturn[1])
     }
 
+    /// The person collapsed the viewer while it showed the copy: going back
+    /// does not open it on them.
+    func testAViewerCollapsedWhileTheCopyShowedStaysCollapsed() throws {
+        let model = try makeModel()
+        let deck = try file("deck.html")
+        model.openArtifact(file: deck, in: 1)
+        let temp = try file("deck.tmp.html")
+        autoOpen("a-temp", temp, in: model)
+        model.setViewer(visible: false, for: 1)
+        try FileManager.default.removeItem(atPath: temp)
+        stepFinished(in: model)
+        XCTAssertEqual(model.current[1]?.location, deck, "the deck is what it holds")
+        XCTAssertFalse(model.isViewerShown(for: 1), "and it stays collapsed")
+    }
+
+    /// The viewer was collapsed before the automatic open, which opened it:
+    /// once the copy is gone it is collapsed again, on the deck.
+    func testAViewerCollapsedBeforeTheCopyGoesBackToCollapsed() throws {
+        let model = try makeModel()
+        let deck = try file("deck.html")
+        model.openArtifact(file: deck, in: 1)
+        model.setViewer(visible: false, for: 1)
+        let temp = try file("deck.tmp.html")
+        autoOpen("a-temp", temp, in: model)
+        XCTAssertTrue(model.isViewerShown(for: 1), "the automatic open shows it")
+        try FileManager.default.removeItem(atPath: temp)
+        stepFinished(in: model)
+        XCTAssertEqual(model.current[1]?.location, deck)
+        XCTAssertFalse(model.isViewerShown(for: 1))
+    }
+
     func testTheEndOfTheTurnLooksToo() throws {
         let model = try makeModel()
         let deck = try file("deck.html")

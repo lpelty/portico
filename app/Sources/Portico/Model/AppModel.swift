@@ -229,13 +229,16 @@ final class AppModel: ObservableObject {
     @Published private(set) var viewerVisible: [Int: Bool] = [:]
     /// v0.31 (PORT-98): where to go back to from `from`, the artifact the
     /// viewer switched to by itself: the documents shown before it, newest
-    /// last, and whether the viewer had nothing in it when the run of
-    /// automatic opens began. Only meant while `from` is what the viewer shows.
+    /// last, whether the viewer had nothing in it when the run of automatic
+    /// opens began, and what the person had said about the column then
+    /// (`viewerVisible`, unset when they had said nothing). Only meant while
+    /// `from` is what the viewer shows.
     struct ViewerReturn: Equatable {
         static let limit = 8
         var from: String
         var places: [Artifact]
         var startedOnNothing: Bool
+        var visibleBefore: Bool?
     }
     private(set) var viewerReturn: [Int: ViewerReturn] = [:]
     /// Whether the sidebar column (chats and files) is shown.
@@ -2190,7 +2193,7 @@ final class AppModel: ObservableObject {
     private func placeBefore(_ artifact: Artifact, in chat: Int) -> ViewerReturn {
         let before = current[chat]
         var place = viewerReturn[chat].flatMap { $0.from == before?.id ? $0 : nil }
-            ?? ViewerReturn(from: artifact.id, places: [], startedOnNothing: before == nil)
+            ?? ViewerReturn(from: artifact.id, places: [], startedOnNothing: before == nil, visibleBefore: viewerVisible[chat])
         place.from = artifact.id
         if let before, before.location != artifact.location {
             place.places.removeAll { $0.location == before.location }
@@ -2218,7 +2221,10 @@ final class AppModel: ObservableObject {
         viewerReturn[chat] = nil
         if let back = place.places.last(where: { !ArtifactPresentation(artifact: $0).isMissing }) {
             current[chat] = back
-            viewerVisible[chat] = true
+            // The column goes back to how it was before the automatic open
+            // (collapsed stays collapsed). Collapsed by the person since
+            // then, it is left collapsed.
+            if viewerVisible[chat] != false { viewerVisible[chat] = place.visibleBefore }
         } else if place.startedOnNothing && place.places.isEmpty {
             current[chat] = nil
             viewerVisible[chat] = false
