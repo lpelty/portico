@@ -4,15 +4,15 @@ import XCTest
 @testable import Portico
 
 /// Fix I-1 (v0.14 §6b.2): the viewer divider's grip reaches over the
-/// conversation (11.5 pt since v0.31.1, when the grip became 24 points; 6.5 from
+/// conversation (11.5 pt since v0.31.1, when that grip became 24 points; 6.5 from
 /// v0.28, when it was centred on the line; 13 before), so the conversation's scrollers move left by as much while the
 /// viewer is shown; a drag on the scroller then scrolls.
 @MainActor
 final class ScrollerClearanceTests: XCTestCase {
     func testTheOverhangIsTheGripsReachPastTheLine() {
-        XCTAssertEqual(ColumnDivider.overhang(.leading), 23)
+        XCTAssertEqual(ColumnDivider.overhang(.leading), 13)
         XCTAssertEqual(ColumnDivider.overhang(.leading), -ColumnDivider.gripSpan(.leading).lowerBound)
-        XCTAssertEqual(ColumnDivider.overhang(.centred), 11.5)
+        XCTAssertEqual(ColumnDivider.overhang(.centred), 6.5)
     }
 
     func testClearanceOnlyWhileTheViewerIsShown() {

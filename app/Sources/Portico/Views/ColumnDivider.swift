@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The 1-point line between two panes, with a 24-point invisible grip
+/// The 1-point line between two panes, with a 14-point invisible grip
 /// centred on it (drawn above both neighbours, so all of it answers):
 /// drag it to resize the pane beside it, double-click it to put that pane
 /// back to its default size. The pointer shows the resize cursor over the
@@ -25,24 +25,23 @@ struct ColumnDivider: View {
     let onEnd: () -> Void
     let onReset: () -> Void
 
-    /// v0.31.1 (PORT-104): 24 points on every divider (14 before).
-    static let grip: CGFloat = 24
+    static let grip: CGFloat = 14
     private static let line: CGFloat = 1
 
     /// Where the grip runs across the line, in the line's coordinates (the
     /// line itself is `0...1`).
-    static func gripSpan(_ side: GripSide) -> ClosedRange<CGFloat> {
-        let start = (line - grip) / 2 + offset(side)
+    static func gripSpan(_ side: GripSide, grip: CGFloat = grip) -> ClosedRange<CGFloat> {
+        let start = (line - grip) / 2 + offset(side, grip: grip)
         return start...(start + grip)
     }
 
     /// How far the grip reaches past the line's leading (left or top) edge.
-    static func overhang(_ side: GripSide) -> CGFloat {
-        -gripSpan(side).lowerBound
+    static func overhang(_ side: GripSide, grip: CGFloat = grip) -> CGFloat {
+        -gripSpan(side, grip: grip).lowerBound
     }
 
     /// How far the grip moves from centred on the line: negative is left (or up).
-    static func offset(_ side: GripSide) -> CGFloat {
+    static func offset(_ side: GripSide, grip: CGFloat = grip) -> CGFloat {
         switch side {
         case .centred: 0
         case .leading: -(grip - line) / 2
@@ -80,8 +79,8 @@ struct ColumnDivider: View {
 /// v0.28: a column divider's grip as an AppKit view, for a line with an
 /// AppKit view beside it (the viewer's web view). Laid over the window, it
 /// is above that view, so the pointer on the line and on both sides of it
-/// shows the resize cursor and a drag from there resizes. The same 24
-/// points as `ColumnDivider`'s grip; a double click resets.
+/// shows the resize cursor and a drag from there resizes. As wide as its
+/// frame (`MainWindow.viewerGrip`); a double click resets.
 struct DividerGrip: NSViewRepresentable {
     /// The drag so far, in points: positive to the right.
     let onDrag: (CGFloat) -> Void

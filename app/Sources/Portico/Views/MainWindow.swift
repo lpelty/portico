@@ -19,17 +19,21 @@ struct MainWindow: View {
     /// so the web view no longer takes the half over it (v0.14 kept the
     /// whole grip on the conversation side for that reason).
     static let viewerDividerGripSide: ColumnDivider.GripSide = .centred
+    /// v0.31.1 (PORT-104): the viewer divider's grip is 24 points wide
+    /// (the sidebar divider's stays 14: wider, it would lie over the ends
+    /// of the sidebar's rows and its scroll bar).
+    static let viewerGrip: CGFloat = 24
 
     /// Where the viewer divider's grip starts, from the window's left edge:
     /// the line is the point before the viewer column.
     static func viewerGripLeading(window: CGFloat, viewer: CGFloat) -> CGFloat {
-        window - viewer - 1 + ColumnDivider.gripSpan(viewerDividerGripSide).lowerBound
+        window - viewer - 1 + ColumnDivider.gripSpan(viewerDividerGripSide, grip: viewerGrip).lowerBound
     }
 
     /// How far the conversation's scrollers keep from its right edge: the
     /// viewer grip's reach while the viewer is shown, else nothing (fix I-1).
     static func scrollerClearance(viewerShown: Bool) -> CGFloat {
-        viewerShown ? ColumnDivider.overhang(viewerDividerGripSide) : 0
+        viewerShown ? ColumnDivider.overhang(viewerDividerGripSide, grip: viewerGrip) : 0
     }
 
     var body: some View {
@@ -88,10 +92,7 @@ struct MainWindow: View {
                             }
                             settings.setViewerWidth(ColumnWidths.viewerDefault(for: viewerFit), for: viewerFit)
                         })
-                        .frame(width: ColumnDivider.grip)
-                        // v0.31.1 (PORT-104): the resize pointer the way the sidebar divider
-                        // asks for it, as well as the AppKit view's own.
-                        .pointerStyle(.columnResize)
+                        .frame(width: Self.viewerGrip)
                         .padding(.leading, Self.viewerGripLeading(window: geometry.size.width, viewer: viewer))
                 }
             }

@@ -2,12 +2,11 @@
 
 ## v0.31.1 (2026-12-02)
 
-- **The dividers are easier to grab.** The area that takes a drag is now
-  24 points wide on both column dividers (it was 14): between the sidebar and
-  the conversation, and between the conversation and the viewer (in
-  focus too). The divider beside the
-  viewer also asks for the resize pointer the way the sidebar's does, so
-  the pointer changes across the same width on both (PORT-104).
+- **The divider beside the viewer is easier to grab.** The area that
+  takes a drag is now 24 points wide (it was 14), centred on the line,
+  in the three-column view and in focus. The divider beside the sidebar
+  keeps its 14 points: wider, it would lie over the ends of the
+  sidebar's rows and its scroll bar (PORT-104).
 
 ## v0.31.0 (2026-12-01)
 

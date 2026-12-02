@@ -15,22 +15,22 @@ final class ColumnDividerTests: XCTestCase {
     /// coordinates (the line runs 0...1).
     func testCentredGripStraddlesTheLine() {
         let span = ColumnDivider.gripSpan(.centred)
-        XCTAssertEqual(span.lowerBound, -11.5)
-        XCTAssertEqual(span.upperBound, 12.5)
-        XCTAssertEqual(span.upperBound - span.lowerBound, 24)
+        XCTAssertEqual(span.lowerBound, -6.5)
+        XCTAssertEqual(span.upperBound, 7.5)
+        XCTAssertEqual(span.upperBound - span.lowerBound, 14)
     }
 
     func testLeadingGripEndsAtTheLinesFarEdge() {
         let span = ColumnDivider.gripSpan(.leading)
         XCTAssertEqual(span.upperBound, 1)
-        XCTAssertEqual(span.lowerBound, -23)
-        XCTAssertEqual(span.upperBound - span.lowerBound, 24, "the same 24-point grip")
+        XCTAssertEqual(span.lowerBound, -13)
+        XCTAssertEqual(span.upperBound - span.lowerBound, 14, "the same 14-point grip")
     }
 
     func testTrailingGripStartsAtTheLinesNearEdge() {
         let span = ColumnDivider.gripSpan(.trailing)
         XCTAssertEqual(span.lowerBound, 0)
-        XCTAssertEqual(span.upperBound, 24)
+        XCTAssertEqual(span.upperBound, 14)
     }
 
     func testDefaultIsCentredAndGrips() {
@@ -44,11 +44,11 @@ final class ColumnDividerTests: XCTestCase {
         // A 1000-point window with a 440-point viewer: the line is the point before the viewer.
         let leading = MainWindow.viewerGripLeading(window: 1000, viewer: 440)
         let line: CGFloat = 1000 - 440 - 1
+        // v0.31.1 (PORT-104): 24 points, 11.5 either side of the 1-point line.
+        XCTAssertEqual(MainWindow.viewerGrip, 24)
         XCTAssertEqual(leading, line - 11.5)
-        XCTAssertEqual(leading + ColumnDivider.grip, line + 12.5, "as far right of the line as left of it")
-        XCTAssertEqual(
-            ColumnDivider.gripSpan(MainWindow.viewerDividerGripSide), ColumnDivider.gripSpan(.centred),
-            "no narrower than the sidebar divider's")
+        XCTAssertEqual(leading + MainWindow.viewerGrip, line + 12.5, "as far right of the line as left of it")
+        XCTAssertEqual(ColumnDivider.grip, 14, "the sidebar divider's grip is unchanged")
     }
 
     // MARK: - Hosted: who gets the mouse beside a real web view
@@ -90,7 +90,7 @@ final class ColumnDividerTests: XCTestCase {
         }
         .overlay(alignment: .leading) {
             DividerGrip(onDrag: { drags.moved.append($0) }, onEnd: { drags.ended += 1 }, onReset: { drags.reset += 1 })
-                .frame(width: ColumnDivider.grip)
+                .frame(width: MainWindow.viewerGrip)
                 .padding(.leading, MainWindow.viewerGripLeading(window: Self.window, viewer: Self.viewer))
         }
         .frame(width: Self.window, height: Self.height)
@@ -116,7 +116,7 @@ final class ColumnDividerTests: XCTestCase {
         let grip = try XCTUnwrap(Self.find(DividerGripView.self, in: host))
         let lineInGrip = Self.line - grip.convert(grip.bounds, to: nil).minX
         XCTAssertEqual(lineInGrip, 11.5, accuracy: 0.01, "the grip is centred on the line")
-        XCTAssertEqual(grip.frame.width, ColumnDivider.grip)
+        XCTAssertEqual(grip.frame.width, MainWindow.viewerGrip)
         XCTAssertEqual(grip.frame.height, Self.height, "the window's whole height")
         // In the toolbar row, just below it, mid-way down and near the bottom.
         for down in [CGFloat(20), Self.toolbar + 4, 200, Self.height - 4] {
