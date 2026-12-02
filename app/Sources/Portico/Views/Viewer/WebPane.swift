@@ -546,7 +546,11 @@ struct WebPane: NSViewRepresentable {
         coordinator.detachAddress()
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        /// v0.31 (PORT-52): hands an address to the person's browser. A link
+        /// that asks for a new window (`target="_blank"`, `window.open`) has
+        /// no window to open in here, so it goes there.
+        var openOutside: (URL) -> Void = { NSWorkspace.shared.open($0) }
         /// The agent that may act in this pane (v0.12): the viewer's panes
         /// have one, the document view's do not.
         var agent: ViewerAgent?
@@ -789,6 +793,7 @@ struct WebPane: NSViewRepresentable {
         @discardableResult
         func attach(_ view: WKWebView) -> WKWebView {
             view.navigationDelegate = self
+            view.uiDelegate = self
             view.setValue(false, forKey: "drawsBackground")
             urlObservation = view.observe(\.url, options: [.new]) { [weak self] view, _ in
                 // WebKit reports it on the main thread.
@@ -1103,6 +1108,29 @@ struct WebPane: NSViewRepresentable {
                 return
             }
             decisionHandler(.allow)
+        }
+
+        /// v0.31 (PORT-52): a link that asks for a new window. The viewer
+        /// never makes one; an address a link may have (http, https, mailto)
+        /// opens in the person's browser, and the page stays as it is.
+        func webView(
+            _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if let url = navigationAction.request.url,
+               Self.opensOutside(url, agentActing: agent?.actingChat != nil) {
+                openOutside(url)
+            } else {
+                Self.log.notice("a new-window link was not opened: not an address a link may have, or the agent is acting")
+            }
+            return nil
+        }
+
+        /// Whether a new-window request leaves for the browser: only the
+        /// schemes any link may have, and never while the viewer agent acts
+        /// (its clicks do not open the person's browser).
+        static func opensOutside(_ url: URL, agentActing: Bool) -> Bool {
+            !agentActing && Linkify.allowed(url)
         }
 
         /// v0.22: whether a `space-action:` navigation runs: a link click,
