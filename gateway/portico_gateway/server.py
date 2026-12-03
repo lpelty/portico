@@ -2978,7 +2978,9 @@ class GatewayServer:
         self._spawn_mcp(msg, conn, self.mcp_settings.toggle(msg.name, msg.enabled, msg.id))
 
     async def on_mcp_reconnect(self, msg: McpReconnect, conn: ServerConnection) -> None:
-        await self._send(conn, await self.mcp_settings.reconnect(msg.name, msg.id))
+        # A task (PORT-108): a reconnect can take as long as its time limit, and
+        # its refusal reaches the row as an ``error`` with the request's id.
+        self._spawn_mcp(msg, conn, self.mcp_settings.reconnect(msg.name, msg.id))
 
     def _spawn_mcp(self, msg: Envelope, conn: ServerConnection, work: Coroutine[Any, Any, Any]) -> None:
         """Run a request that runs the CLI as a task (R-c6), so the app's other frames keep moving.

@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from websockets.asyncio.client import ClientConnection
 
-from portico_gateway import __version__
+from portico_gateway import __version__, mcp_settings
 from portico_gateway.chats import ChatRegistry
 from portico_gateway.config import McpConfig
 from portico_gateway.mcp_inventory import CliResult, claude_json_path
@@ -869,5 +869,63 @@ async def test_a_slow_remove_does_not_hold_other_frames(server: GatewayServer, f
         gate.set()
         second = await recv(conn)
         assert isinstance(second, McpServers) and second.id == "r-1"
+    finally:
+        await conn.close()
+
+
+# --- PORT-108: a Reconnect that does nothing says why ----------------------------------
+
+
+async def test_reconnect_that_fails_says_why_under_the_row(server: GatewayServer, folder: Path) -> None:
+    seed(folder)
+    conn = await attach(server)
+    try:
+        engine = await live_engine(server, conn, folder, STATUS)
+
+        async def fails(name: str) -> None:
+            raise RuntimeError("401 from https://mcp.acme.example/mcp?token=secret")
+
+        engine.mcp_reconnect = fails  # type: ignore[method-assign]
+        reply = await ask(conn, McpReconnect(ts=TS, id="c-1", name="docs"))
+        assert isinstance(reply, Error) and reply.code == "mcp.failed"
+        assert reply.message.startswith("Couldn't reconnect: 401 from")
+        assert "secret" not in reply.message
+    finally:
+        await conn.close()
+
+
+async def test_reconnect_with_no_live_session_says_so(server: GatewayServer, folder: Path) -> None:
+    seed(folder)
+    conn = await attach(server)
+    try:
+        reply = await ask(conn, McpReconnect(ts=TS, id="c-1", name="docs"))
+        assert isinstance(reply, Error) and reply.code == "mcp.failed"
+        assert reply.message == mcp_settings.NO_SESSION
+    finally:
+        await conn.close()
+
+
+async def test_reconnect_that_never_answers_ends_and_holds_nothing_up(
+    server: GatewayServer, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(folder)
+    monkeypatch.setattr(mcp_settings, "RECONNECT_TIMEOUT", 0.2)
+    conn = await attach(server)
+    try:
+        engine = await live_engine(server, conn, folder, STATUS)
+
+        async def hangs(name: str) -> None:
+            await asyncio.Event().wait()
+
+        engine.mcp_reconnect = hangs  # type: ignore[method-assign]
+        await conn.send(dump(McpReconnect(ts=TS, id="c-1", name="docs")))
+        # Another request is answered while the reconnect is still out.
+        listed = await asyncio.wait_for(ask(conn, McpList(ts=TS, id="l-1")), 0.15)
+        assert isinstance(listed, McpServers)
+        while True:
+            got = await recv(conn)
+            if isinstance(got, Error) and got.id == "c-1":
+                break
+        assert got.code == "mcp.failed" and "didn't answer" in got.message
     finally:
         await conn.close()

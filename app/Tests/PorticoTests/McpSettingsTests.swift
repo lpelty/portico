@@ -121,6 +121,26 @@ final class McpSettingsTests: XCTestCase {
         XCTAssertEqual(sent.frames, [])
     }
 
+    // MARK: - PORT-108: a web server that is not connected can be signed in to
+
+    func testSignInIsOfferedForAWebServerThatIsNotConnectedWhateverTheEngineCallsIt() {
+        func offers(_ status: McpServerRow.Status, _ transport: McpServerRow.Transport) -> (menu: Bool, page: Bool) {
+            let row = Self.row("s", group: .user, status: status, detail: "", transport: transport)
+            let listed = McpRowPresentation(row: row, state: McpServersState(), brand: "Acme")
+            return (listed.showsSignIn, McpDetailsPresentation(row: row, brand: "Acme", expanded: false).showsSignIn)
+        }
+        // A lapsed authorization the engine reports as failed had only Reconnect, which fails again.
+        for status in [McpServerRow.Status.failed, .needsAuth, .unknown] {
+            for transport in [McpServerRow.Transport.http, .sse] {
+                XCTAssertTrue(offers(status, transport) == (true, true), "\(status) \(transport)")
+            }
+            XCTAssertTrue(offers(status, .stdio) == (false, status == .needsAuth), "a command has no sign-in of its own")
+        }
+        for status in [McpServerRow.Status.connected, .off, .signingIn, .pending] {
+            XCTAssertTrue(offers(status, .http) == (false, false), "\(status)")
+        }
+    }
+
     // MARK: - AR1: groups and copy
 
     func testGroupsAndCopy() {

@@ -1458,7 +1458,11 @@ servers can't be turned off".
 
 ### `mcp.reconnect` — `McpReconnect` *(app → gateway)*
 `name`, `id`. Reconnects the server in every live engine on Settings'
-folder.
+folder. Answered with `error` `mcp.failed` and the request's `id` when it
+did not reconnect (PORT-108): "Nothing to reconnect yet: it starts with your
+next chat" with no live engine there; "Couldn't reconnect: <reason>" when
+the most recently started engine's reconnect failed or did not answer in 30
+seconds (a fresh `mcp.servers` with no `id` goes first).
 
 ### `mcp.remove` — `McpRemove` *(app → gateway)*
 `name`, `id`. `claude mcp remove <name> --scope user|local`. Refused for
