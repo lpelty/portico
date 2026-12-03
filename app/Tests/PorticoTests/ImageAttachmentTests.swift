@@ -219,6 +219,48 @@ final class ImageAttachmentTests: XCTestCase {
     private class PlainTextView: NSTextView {}
     private final class ChildTextView: PlainTextView {}
 
+    /// v0.31.1 (PORT-105): the editor's text view may come into the window
+    /// well after the finder looked for it; it is hooked when it does, and
+    /// so is one that replaces it.
+    func testATextViewThatArrivesLateOrIsReplacedIsHooked() throws {
+        let taken = Taken()
+        let intake = ComposerIntake(attach: { taken.paths += $0 }, saveImage: { _ in "" }, pasteboard: pasteboard)
+        let frame = NSRect(x: 0, y: 0, width: 240, height: 80)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = NSView(frame: frame)
+        window.contentView = content
+        let probe = ComposerTextViewFinder.Probe(frame: frame)
+        probe.intake = intake
+        content.addSubview(probe)
+        // Longer than the one look the finder took before v0.31.1.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        func addEditor() -> NSTextView {
+            let scroll = NSScrollView(frame: frame)
+            let text = PlainTextView(frame: frame)
+            scroll.documentView = text
+            content.addSubview(scroll)
+            return text
+        }
+        let late = addEditor()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertTrue(ComposerTextViewHook.intake(of: late) === intake, "a text view that came in late")
+
+        late.enclosingScrollView?.removeFromSuperview()
+        let next = addEditor()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        // Unhooked, the paste below would read the person's own clipboard.
+        guard ComposerTextViewHook.intake(of: next) === intake else { return XCTFail("the text view that replaced it") }
+
+        let file = home.appendingPathComponent("late.png")
+        pasteboard.writeObjects([file as NSURL])
+        next.paste(nil)
+        XCTAssertEqual(taken.paths, [file.path])
+        XCTAssertEqual(next.string, "", "no path as text")
+    }
+
     private final class Taken {
         var paths: [String] = []
     }

@@ -4,8 +4,8 @@ import XCTest
 @testable import Portico
 
 /// Fix I-1 (v0.14 §6b.2): the viewer divider's grip reaches over the
-/// conversation (6.5 pt since v0.28, when it was centred on the line; 13
-/// before), so the conversation's scrollers move left by as much while the
+/// conversation (11.5 pt since v0.31.1, when that grip became 24 points; 6.5 from
+/// v0.28, when it was centred on the line; 13 before), so the conversation's scrollers move left by as much while the
 /// viewer is shown; a drag on the scroller then scrolls.
 @MainActor
 final class ScrollerClearanceTests: XCTestCase {
@@ -16,14 +16,14 @@ final class ScrollerClearanceTests: XCTestCase {
     }
 
     func testClearanceOnlyWhileTheViewerIsShown() {
-        XCTAssertEqual(MainWindow.scrollerClearance(viewerShown: true), 6.5)
+        XCTAssertEqual(MainWindow.scrollerClearance(viewerShown: true), 11.5)
         XCTAssertEqual(MainWindow.scrollerClearance(viewerShown: false), 0)
     }
 
     /// The modifier the transcript and the pinned cards use, hosted: the
     /// AppKit scroll view under it keeps its scroller clear of the grip.
     func testTheScrollersInsetFollowsTheClearance() throws {
-        for clearance in [CGFloat(6.5), 0] {
+        for clearance in [CGFloat(11.5), 0] {
             let host = NSHostingView(rootView:
                 ScrollView { Color.red.frame(height: 2000) }
                     .clearOfViewerGrip()

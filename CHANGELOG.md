@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.31.1 (2026-12-02)
+
+- **The divider beside the viewer is easier to grab.** The area that
+  takes a drag is now 24 points wide (it was 14), centred on the line,
+  in the three-column view and in focus. The divider beside the sidebar
+  keeps its 14 points: wider, it would lie over the ends of the
+  sidebar's rows and its scroll bar (PORT-104).
+- **A file dropped on the message text: one likely cause removed.**
+  Dropped exactly on the line you type on, a file could land as its
+  path, as text, while the same drop anywhere else in the chat attached
+  it. We could not reproduce this. One gap that would produce it is
+  closed: the app switched on file handling for that line with one look
+  for it when the window opened, and never looked again if the line was
+  not there yet or was later replaced. It now keeps looking for as long
+  as the window is open. Whether that was the cause on the Mac that
+  reported it is not confirmed until the drop is tried there. Text and
+  web addresses dropped on the line still land as text (PORT-105).
+
 ## v0.31.0 (2026-12-01)
 
 The window and the viewer behave the way a Mac app's should.

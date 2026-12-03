@@ -44,11 +44,11 @@ final class ColumnDividerTests: XCTestCase {
         // A 1000-point window with a 440-point viewer: the line is the point before the viewer.
         let leading = MainWindow.viewerGripLeading(window: 1000, viewer: 440)
         let line: CGFloat = 1000 - 440 - 1
-        XCTAssertEqual(leading, line - 6.5)
-        XCTAssertEqual(leading + ColumnDivider.grip, line + 7.5, "as far right of the line as left of it")
-        XCTAssertEqual(
-            ColumnDivider.gripSpan(MainWindow.viewerDividerGripSide), ColumnDivider.gripSpan(.centred),
-            "no narrower than the sidebar divider's")
+        // v0.31.1 (PORT-104): 24 points, 11.5 either side of the 1-point line.
+        XCTAssertEqual(MainWindow.viewerGrip, 24)
+        XCTAssertEqual(leading, line - 11.5)
+        XCTAssertEqual(leading + MainWindow.viewerGrip, line + 12.5, "as far right of the line as left of it")
+        XCTAssertEqual(ColumnDivider.grip, 14, "the sidebar divider's grip is unchanged")
     }
 
     // MARK: - Hosted: who gets the mouse beside a real web view
@@ -90,7 +90,7 @@ final class ColumnDividerTests: XCTestCase {
         }
         .overlay(alignment: .leading) {
             DividerGrip(onDrag: { drags.moved.append($0) }, onEnd: { drags.ended += 1 }, onReset: { drags.reset += 1 })
-                .frame(width: ColumnDivider.grip)
+                .frame(width: MainWindow.viewerGrip)
                 .padding(.leading, MainWindow.viewerGripLeading(window: Self.window, viewer: Self.viewer))
         }
         .frame(width: Self.window, height: Self.height)
@@ -115,19 +115,19 @@ final class ColumnDividerTests: XCTestCase {
         defer { window.close() }
         let grip = try XCTUnwrap(Self.find(DividerGripView.self, in: host))
         let lineInGrip = Self.line - grip.convert(grip.bounds, to: nil).minX
-        XCTAssertEqual(lineInGrip, 6.5, accuracy: 0.01, "the grip is centred on the line")
-        XCTAssertEqual(grip.frame.width, ColumnDivider.grip)
+        XCTAssertEqual(lineInGrip, 11.5, accuracy: 0.01, "the grip is centred on the line")
+        XCTAssertEqual(grip.frame.width, MainWindow.viewerGrip)
         XCTAssertEqual(grip.frame.height, Self.height, "the window's whole height")
         // In the toolbar row, just below it, mid-way down and near the bottom.
         for down in [CGFloat(20), Self.toolbar + 4, 200, Self.height - 4] {
-            for dx in [CGFloat(-6), -3, 0.5, 4, 7] {
+            for dx in [CGFloat(-11), -6, 0.5, 7, 12] {
                 XCTAssertTrue(hit(host, dx: dx, down: down) === grip, "\(dx) pt from the line, \(down) pt down")
             }
-            XCTAssertFalse(hit(host, dx: -9, down: down) === grip, "the conversation, \(down) pt down")
-            XCTAssertFalse(hit(host, dx: 10, down: down) === grip, "the viewer, \(down) pt down")
+            XCTAssertFalse(hit(host, dx: -14, down: down) === grip, "the conversation, \(down) pt down")
+            XCTAssertFalse(hit(host, dx: 15, down: down) === grip, "the viewer, \(down) pt down")
         }
         let page = try XCTUnwrap(Self.find(WKWebView.self, in: host))
-        let below = try XCTUnwrap(hit(host, dx: 10, down: 200))
+        let below = try XCTUnwrap(hit(host, dx: 15, down: 200))
         XCTAssertTrue(below === page || below.isDescendant(of: page), "past the grip the page has the mouse")
     }
 
@@ -139,7 +139,7 @@ final class ColumnDividerTests: XCTestCase {
         let gripFrame = grip.convert(grip.bounds, to: nil)
         let pageFrame = page.convert(page.bounds, to: nil)
         XCTAssertEqual(pageFrame.minX, Self.line + 1, accuracy: 0.01, "the page starts right after the line")
-        XCTAssertEqual(gripFrame.intersection(pageFrame).width, 6.5, accuracy: 0.01, "the grip's right half lies over the page")
+        XCTAssertEqual(gripFrame.intersection(pageFrame).width, 11.5, accuracy: 0.01, "the grip's right half lies over the page")
     }
 
     func testADragResizesAndADoubleClickResets() throws {
