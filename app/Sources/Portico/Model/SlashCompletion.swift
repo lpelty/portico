@@ -29,12 +29,15 @@ struct SlashCompletion: Equatable, Sendable {
 
     /// Portico's own, as the gateway and the session card know them:
     /// `/log` logs the session without ending it, `/new` starts the next;
-    /// `/mcp` and `/plugin` open Settings at that tab (v0.18 ruling 15).
+    /// `/mcp` and `/plugin` open Settings at that tab (v0.18 ruling 15);
+    /// `/model` opens the strip's model menu (`ModelCommand`), so Enter on
+    /// its row runs it instead of only completing it (PORT-106).
     static let porticoCommands: [AgentCommand] = [
         AgentCommand(name: "log", description: "Log this session"),
         AgentCommand(name: "new", description: "Start a new session"),
         AgentCommand(name: "mcp", description: "Manage MCP servers"),
         AgentCommand(name: "plugin", description: "Manage plugins"),
+        AgentCommand(name: "model", description: "Choose the model"),
     ]
 
     /// The rows the list shows before it scrolls (the footer's "N more").
