@@ -157,8 +157,9 @@ def test_a_named_engine_takes_its_name_repeats_user_messages_and_asks_before_a_s
 
 
 def test_messages_is_ask_or_allow() -> None:
-    assert make_config().threads.messages == "ask"
-    assert make_config(threads={"messages": "allow"}).threads.messages == "allow"
+    # v0.32 (PORT-107): no card unless the deployment asks for one.
+    assert make_config().threads.messages == "allow"
+    assert make_config(threads={"messages": "ask"}).threads.messages == "ask"
     with pytest.raises((ConfigError, ValueError)):
         make_config(threads={"messages": "always"})
 
@@ -334,7 +335,7 @@ async def test_main_and_a_thread_know_each_other_and_a_message_shows_in_the_rece
         token = srv.peer_token
         assert len(token) == 4
         main_name, thread_name = peer_name(folder.name, token, None), peer_name(folder.name, token, 1)
-        assert main_engine.callbacks.peer_name == main_name and main_engine.callbacks.peer_send == "ask"
+        assert main_engine.callbacks.peer_name == main_name and main_engine.callbacks.peer_send == "allow"  # the default (PORT-107)
         assert peers_prompt(folder.name, token, None, 2) in main_engine.system_prompt["append"]
         assert build_options(folder, None, [], main_engine.callbacks).extra_args["name"] == main_name
         _, frame = await propose(srv, main, conn)

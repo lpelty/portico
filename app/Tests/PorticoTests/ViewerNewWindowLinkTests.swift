@@ -170,6 +170,43 @@ final class ViewerNewWindowLinkTests: XCTestCase {
         XCTAssertEqual(opened().map(\.absoluteString), ["https://example.com/plain"])
     }
 
+    /// PORT-103: a `target` that names the same window (`_self`, `_top`,
+    /// `_parent`, or nothing) is not a new-window link, from the link or
+    /// from the page's `<base target>`; a named window still is.
+    func testATargetThatNamesTheSameWindowIsNotANewWindowLink() async throws {
+        let (_, view, _) = try await pane()
+        func choices(base: String?) async throws -> [String?] {
+            let found = try await view.callAsyncJavaScript(
+                """
+                var old = document.querySelector('base'); if (old) old.remove();
+                if (base !== null) { var b = document.createElement('base'); b.target = base; document.head.appendChild(b); }
+                function link(html) {
+                  var d = document.createElement('div');
+                  d.innerHTML = html;
+                  document.body.appendChild(d);
+                  return window.__newWindowLinkFor(d.querySelector('.hit'));
+                }
+                return [
+                  link('<a class="hit" target="_self" href="https://example.com/a">self</a>'),
+                  link('<a class="hit" target="_TOP" href="https://example.com/a">top</a>'),
+                  link('<a class="hit" target="_parent" href="https://example.com/a">parent</a>'),
+                  link('<a class="hit" target="" href="https://example.com/a">empty</a>'),
+                  link('<a class="hit" target="reports" href="https://example.com/named">named</a>'),
+                  link('<a class="hit" href="https://example.com/plain">plain</a>')
+                ];
+                """, arguments: ["base": base as Any? ?? NSNull()], in: nil, contentWorld: WebPane.Coordinator.clickWorld)
+            return try XCTUnwrap(found as? [Any]).map { $0 as? String }
+        }
+        let named = "https://example.com/named"
+        let noBase = try await choices(base: nil)
+        XCTAssertEqual(noBase, [nil, nil, nil, nil, named, nil])
+        let selfBase = try await choices(base: "_self")
+        XCTAssertEqual(selfBase, [nil, nil, nil, nil, named, nil], "a page that sends links to the same window asks for no new one")
+        let blankBase = try await choices(base: "_blank")
+        XCTAssertEqual(blankBase, [nil, nil, nil, nil, named, "https://example.com/plain"],
+                       "the link's own target wins over the page's")
+    }
+
     func testThePageMayNotOpenWindowsByItself() async throws {
         let (_, view, _) = try await pane()
         XCTAssertFalse(view.configuration.preferences.javaScriptCanOpenWindowsAutomatically)

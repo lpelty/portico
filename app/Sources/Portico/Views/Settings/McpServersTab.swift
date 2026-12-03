@@ -88,8 +88,6 @@ struct McpRowPresentation: Equatable, Identifiable {
     /// Built-in rows show "Built in" with a lock: no switch, no menu.
     let builtIn: Bool
     let showsMore: Bool
-    /// Sign in in the row's menu (PORT-108): see `offersSignIn`.
-    let showsSignIn: Bool
     let canRemove: Bool
     let canSignOut: Bool
     /// A request is out for the row: a spinner, and its controls are off.
@@ -117,24 +115,11 @@ struct McpRowPresentation: Equatable, Identifiable {
         showsSwitch = row.canToggle && !builtIn
         isOn = row.status != .off
         showsMore = !builtIn
-        showsSignIn = !builtIn && Self.offersSignIn(row)
         canRemove = row.canRemove
         canSignOut = row.canSignOut
         busy = state.busy.contains(row.name)
         error = state.rowErrors[row.name]
         self.connected = connected
-    }
-
-    /// Whether Sign in is offered beyond the engine's own "needs sign-in"
-    /// (PORT-108): a web server that is not connected. An authorization
-    /// that lapsed can come back as `failed`, and Reconnect cannot renew
-    /// it; only a sign-in can.
-    static func offersSignIn(_ row: McpServerRow) -> Bool {
-        guard row.transport == .http || row.transport == .sse else { return false }
-        switch row.status {
-        case .needsAuth, .failed, .unknown: return true
-        case .connected, .pending, .off, .signingIn: return false
-        }
     }
 
     static func tone(_ status: McpServerRow.Status) -> Tone {
@@ -207,7 +192,7 @@ struct McpDetailsPresentation: Equatable {
         tools = shown
         moreText = all.count > shown.count ? "+ \(all.count - shown.count) more." : nil
         policyEditable = row.group != .core
-        showsSignIn = row.status == .needsAuth || McpRowPresentation.offersSignIn(row)
+        showsSignIn = row.status == .needsAuth
         showsReconnect = row.status != .off
         showsSignOut = row.canSignOut
         showsRemove = row.canRemove
@@ -418,7 +403,6 @@ struct McpServersTab: View {
                 Menu {
                     Button("Details") { show(row.name) }
                     Button("Reconnect") { model.mcpReconnect(row.name) }
-                    if row.showsSignIn { Button("Sign in") { model.mcpSignIn(row.name) } }
                     if row.canSignOut { Button("Sign out") { model.mcpSignOut(row.name) } }
                     if row.canRemove {
                         Divider()
