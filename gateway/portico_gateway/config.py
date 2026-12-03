@@ -401,15 +401,16 @@ class ThreadsConfig(BaseModel):
     Threads are single presentation only.
 
     ``messages`` (v0.28): Main and its threads may message each other through
-    the engine's peer messaging. ``ask`` (default) puts every message the
-    engine sends (to another session or to one of its own subagents) behind
-    the person's permission card; ``allow`` sends without one.
+    the engine's peer messaging. ``allow`` (the default since v0.32, PORT-107)
+    sends without a card; ``ask`` puts every message the engine sends (to
+    another session or to one of its own subagents) behind the person's
+    permission card.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     max: int = Field(2, ge=0, le=2)
-    messages: Literal["ask", "allow"] = "ask"
+    messages: Literal["ask", "allow"] = "allow"
 
 
 class McpConfig(BaseModel):

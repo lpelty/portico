@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.32.0 (2026-12-03)
+
+- **`/model` and Enter opens the model menu.** Typing `/model` and
+  pressing Enter on its row in the command list only put `/model ` in the
+  message box; a second Enter was needed. `/model` is now one of the app's
+  own commands in a chat, so Enter runs it. Tab still only completes it,
+  for a name to follow (`/model sonnet`). The welcome screen's list is
+  unchanged (PORT-106).
+- **Reconnect on an MCP server says what happened.** In Settings, a
+  Reconnect that failed changed nothing on screen. The reason now shows
+  under the server's row. With no chat running there is nothing to
+  reconnect, and the row says so. A reconnect that gets no answer ends
+  after 30 seconds with a message and no longer holds up the app's other
+  requests (PORT-108).
+- **Agents message each other without a card by default.** A message Main
+  or a thread sends is no longer held for a yes on a card unless the
+  deployment asks for that. **This changes an existing install:** one
+  with no `messages` line under `[threads]` showed a card for every send
+  and now shows none. Set `messages = "ask"` to keep the cards (PORT-107).
+- **A link that opens in the same window is not treated as a new-window
+  link.** A link whose `target` is `_self`, `_top`, `_parent` or empty, or
+  a plain link on a page whose `<base target>` is one of those, no longer
+  lets the page's own script open your browser after a click on it
+  (PORT-103).
+
 ## v0.31.1 (2026-12-02)
 
 - **The divider beside the viewer is easier to grab.** The area that

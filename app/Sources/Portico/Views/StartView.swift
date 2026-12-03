@@ -29,7 +29,8 @@ struct StartView: View {
     /// The slash list for what is typed, when it is open (v0.11 item 66).
     private var slashCompletion: SlashCompletion? {
         guard connected else { return nil }
-        return slash.completion(text: model.startDraft, agentCommands: model.startAgentCommands)
+        return slash.completion(
+            text: model.startDraft, agentCommands: model.startAgentCommands, own: SlashCompletion.startCommands)
     }
 
     private var connected: Bool { model.connection == .connected }

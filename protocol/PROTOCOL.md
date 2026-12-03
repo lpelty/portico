@@ -1458,7 +1458,12 @@ servers can't be turned off".
 
 ### `mcp.reconnect` — `McpReconnect` *(app → gateway)*
 `name`, `id`. Reconnects the server in every live engine on Settings'
-folder.
+folder. Answered with `error` `mcp.failed` and the request's `id` when it
+did not reconnect (PORT-108): "Nothing to reconnect yet: it starts with your
+next chat" with no live engine there; "Couldn't reconnect: <reason>" when
+the most recently started engine's reconnect failed (a fresh `mcp.servers`
+with no `id` goes first) or did not answer in 30 seconds (no list is sent:
+the engine that gave no answer is not asked for its status).
 
 ### `mcp.remove` — `McpRemove` *(app → gateway)*
 `name`, `id`. `claude mcp remove <name> --scope user|local`. Refused for
@@ -1800,11 +1805,13 @@ gateway. Nothing is added to the protocol but one `chat.notice` kind.
   pass a message for the person through another conversation: the person
   reads each one themselves. The person may be asked before a message is
   sent."
-- **Sending asks first.** Every `SendMessage` goes through
+- **Sending asks first only where the deployment says so.** By default
+  (v0.32: `[threads] messages = "allow"`) a `SendMessage` is sent without a
+  card. Under `messages = "ask"` every `SendMessage` goes through
   `permission.request`, in every permission mode (a hook says `ask`; the
   engine would send without asking). The gateway does not try to tell whom
   a `to` names, so a message to one of the engine's own subagents is asked
-  about too. Config `[threads] messages = "allow"` sends without the card.
+  about too.
   The tool row's summary is `<peer name>: <the message's summary>`.
 - **Sending shows a line too** (v0.28.2). Once a send has been answered as
   sent, the sending chat gets `chat.notice` with `kind: "peer.message"`

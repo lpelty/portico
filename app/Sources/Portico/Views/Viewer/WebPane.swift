@@ -764,14 +764,23 @@ struct WebPane: NSViewRepresentable {
         static let newWindowClickRecorder = """
             (function () {
               // The web or mail address of the new-window link `target` is in,
-              // or null. A link asks for a new window by its own `target`, or
-              // by the page's `<base target>`. An ordinary link is never
-              // reported.
+              // or null. A link asks for a new window by its own `target`, or,
+              // having none, by the page's `<base target>`, when that names
+              // something other than this window (`_self`, `_top`, `_parent`
+              // or nothing: PORT-103). An ordinary link is never reported.
+              var SAME = { "": 1, "_self": 1, "_top": 1, "_parent": 1 };
               function linkFor(target) {
                 if (!target || !target.closest) return null;
                 var a = target.closest("a[href], area[href]");
                 if (!a || typeof a.href !== "string" || !/^(https?:|mailto:)/i.test(a.href)) return null;
-                if (!a.hasAttribute("target") && !document.querySelector("base[target]")) return null;
+                var named = null;
+                if (a.hasAttribute("target")) {
+                  named = a.getAttribute("target");
+                } else {
+                  var base = document.querySelector("base[target]");
+                  if (base) named = base.getAttribute("target");
+                }
+                if (named === null || SAME[String(named).toLowerCase()] === 1) return null;
                 return a.href;
               }
               window.__newWindowLinkFor = linkFor;

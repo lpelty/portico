@@ -37,17 +37,49 @@ final class SlashCompletionTests: XCTestCase {
     func testASlashAloneListsPorticosOwnFirstThenTheAgentsAlphabetically() throws {
         let c = try XCTUnwrap(SlashCompletion(text: "/", agentCommands: acme))
         // v0.18 (ruling 15): /mcp and /plugin follow /log and /new.
-        XCTAssertEqual(c.portico.map(\.name), ["log", "new", "mcp", "plugin"])
+        XCTAssertEqual(c.portico.map(\.name), ["log", "new", "mcp", "plugin", "model"])
         XCTAssertEqual(c.agent.map(\.name), ["acme:review", "log-session", "plan", "research", "standup"])
-        XCTAssertEqual(c.total, 9)
+        XCTAssertEqual(c.total, 10)
         XCTAssertEqual(c.portico.first?.description, "Log this session")
+    }
+
+    /// PORT-106: the app answers `/model` itself, so it is one of
+    /// Portico's own and Enter on its row runs it (it opened nothing: the
+    /// row was the agent's, and Enter only put `/model ` in the composer).
+    func testEnterOnModelRunsItAsOneOfPorticosOwn() throws {
+        let engine = acme + [AgentCommand(name: "model", description: "theirs")]
+        let c = try XCTUnwrap(SlashCompletion(text: "/model", agentCommands: engine))
+        XCTAssertEqual(names(c), ["model"], "the agent's own /model is dropped for Portico's")
+        guard case .pick(let item, let send) = c.handle(.enter, selection: 0) else { return XCTFail("Enter picks") }
+        XCTAssertEqual(item.completion, "/model ")
+        XCTAssertTrue(send, "Enter runs it; Tab only completes it, for a name to follow")
+        guard case .pick(_, let tabSends) = c.handle(.tab, selection: 0) else { return XCTFail("Tab picks") }
+        XCTAssertFalse(tabSends)
+        XCTAssertNotNil(SlashCompletion(text: "/model", agentCommands: []), "listed where the engine does not name it")
+    }
+
+    /// v0.32 review: the welcome screen's list is as v0.31.1 had it.
+    /// `/model` there is the engine's row, which Enter only completes, and
+    /// with no engine row there is none.
+    func testTheWelcomesListLeavesModelToTheEngine() throws {
+        XCTAssertEqual(SlashCompletion.startCommands.map(\.name), ["log", "new", "mcp", "plugin"])
+        let engine = acme + [AgentCommand(name: "model", description: "theirs")]
+        let c = try XCTUnwrap(SlashCompletion(text: "/model", agentCommands: engine, own: SlashCompletion.startCommands))
+        XCTAssertEqual(c.portico.map(\.name), [])
+        XCTAssertEqual(c.agent.map(\.name), ["model"])
+        guard case .pick(let item, let send) = c.handle(.enter, selection: 0) else { return XCTFail("Enter picks") }
+        XCTAssertEqual(item.completion, "/model ")
+        XCTAssertFalse(send, "Enter only completes it: nothing is sent and no session starts")
+        XCTAssertNil(SlashCompletion(text: "/model", agentCommands: [], own: SlashCompletion.startCommands))
+        let all = try XCTUnwrap(SlashCompletion(text: "/", agentCommands: engine, own: SlashCompletion.startCommands))
+        XCTAssertEqual(all.total, 4 + engine.count)
     }
 
     func testNamesMatchBeforeDescriptions() throws {
         // AG4's right frame: "/lo" is /log, then /log-session, then /standup (its description says "log").
         let c = try XCTUnwrap(SlashCompletion(text: "/lo", agentCommands: acme))
         XCTAssertEqual(names(c), ["log", "log-session", "standup"])
-        XCTAssertEqual(c.footer, "3 of 9")
+        XCTAssertEqual(c.footer, "3 of 10")
     }
 
     func testPrefixThenContainsThenDescriptionAndAPluginPrefixCountsAsAStart() throws {
@@ -70,17 +102,17 @@ final class SlashCompletionTests: XCTestCase {
             AgentCommand(name: "plan", description: "two"),
         ]
         let c = try XCTUnwrap(SlashCompletion(text: "/", agentCommands: commands))
-        XCTAssertEqual(names(c), ["log", "new", "mcp", "plugin", "plan"])
+        XCTAssertEqual(names(c), ["log", "new", "mcp", "plugin", "model", "plan"])
         XCTAssertEqual(c.agent.first?.description, "one")
-        XCTAssertEqual(c.total, 5)
+        XCTAssertEqual(c.total, 6)
     }
 
     func testTheFooterSaysHowManyMoreWhenTheListScrolls() throws {
         let many = (1...135).map { AgentCommand(name: String(format: "cmd%03d", $0), description: "") }
         let c = try XCTUnwrap(SlashCompletion(text: "/", agentCommands: many))
-        XCTAssertEqual(c.footer, "↓ 132 more — scroll, or keep typing")
+        XCTAssertEqual(c.footer, "↓ 133 more — scroll, or keep typing")
         let filtered = try XCTUnwrap(SlashCompletion(text: "/cmd00", agentCommands: many))
-        XCTAssertEqual(filtered.footer, "9 of 139")
+        XCTAssertEqual(filtered.footer, "9 of 140")
     }
 
     // MARK: - keys
