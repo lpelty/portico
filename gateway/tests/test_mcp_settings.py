@@ -883,13 +883,14 @@ async def test_reconnect_that_fails_says_why_under_the_row(server: GatewayServer
         engine = await live_engine(server, conn, folder, STATUS)
 
         async def fails(name: str) -> None:
-            raise RuntimeError("401 from https://mcp.acme.example/mcp?token=secret")
+            raise RuntimeError("401 from https://someone:hunter2@mcp.acme.example/mcp?token=secret " + "x" * 300)
 
         engine.mcp_reconnect = fails  # type: ignore[method-assign]
         reply = await ask(conn, McpReconnect(ts=TS, id="c-1", name="docs"))
         assert isinstance(reply, Error) and reply.code == "mcp.failed"
         assert reply.message.startswith("Couldn't reconnect: 401 from")
-        assert "secret" not in reply.message
+        assert "secret" not in reply.message and "hunter2" not in reply.message
+        assert len(reply.message) == len("Couldn't reconnect: ") + mcp_settings.ERROR_CHARS
     finally:
         await conn.close()
 
@@ -929,3 +930,60 @@ async def test_reconnect_that_never_answers_ends_and_holds_nothing_up(
         assert got.code == "mcp.failed" and "didn't answer" in got.message
     finally:
         await conn.close()
+
+
+async def test_one_time_limit_covers_every_live_engine_and_the_reason_is_the_newest_engines(
+    server: GatewayServer, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(folder)
+    monkeypatch.setattr(mcp_settings, "RECONNECT_TIMEOUT", 0.3)
+    conn = await attach(server)
+    try:
+        older = await live_engine(server, conn, folder, STATUS, id="n-1")
+        newer = await live_engine(server, conn, folder, STATUS, id="n-2")
+        newest = await live_engine(server, conn, folder, STATUS, id="n-3")
+
+        async def hangs(name: str) -> None:
+            await asyncio.Event().wait()
+
+        for engine in (older, newer, newest):
+            engine.mcp_reconnect = hangs  # type: ignore[method-assign]
+            engine.mcp_status = hangs_status  # type: ignore[method-assign]
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        reply = await ask(conn, McpReconnect(ts=TS, id="c-1", name="docs"))
+        took = loop.time() - began
+        assert isinstance(reply, Error) and "didn't answer" in reply.message
+        assert took < 0.6, f"three engines, one limit: {took:.2f} s"
+
+        async def older_fails(name: str) -> None:
+            raise RuntimeError("the older engine's reason")
+
+        async def newest_fails(name: str) -> None:
+            raise RuntimeError("the newest engine's reason")
+
+        async def fine(name: str) -> None:
+            return None
+
+        for engine in (older, newer, newest):
+            engine.mcp_status = plain_status(engine)  # type: ignore[method-assign]
+        older.mcp_reconnect, newer.mcp_reconnect, newest.mcp_reconnect = older_fails, fine, newest_fails  # type: ignore[method-assign]
+        reply = await ask(conn, McpReconnect(ts=TS, id="c-2", name="docs"))
+        assert isinstance(reply, Error) and reply.message == "Couldn't reconnect: the newest engine's reason"
+        newest.mcp_reconnect = fine  # type: ignore[method-assign]
+        reply = await ask(conn, McpReconnect(ts=TS, id="c-3", name="docs"))
+        assert isinstance(reply, McpServers), "an older engine's failure alone is not the row's"
+    finally:
+        await conn.close()
+
+
+async def hangs_status() -> list[dict[str, Any]]:
+    await asyncio.Event().wait()
+    return []
+
+
+def plain_status(engine: Any):
+    async def status() -> list[dict[str, Any]]:
+        return [dict(s) for s in engine.mcp_status_value]
+
+    return status

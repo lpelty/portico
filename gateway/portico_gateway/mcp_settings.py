@@ -72,6 +72,7 @@ NOT_STARTED = "Starts with your next chat"
 NEEDS_AUTH = "Needs you to sign in"
 # PORT-108: Reconnect acts in running chats only; with none there is nothing to reconnect.
 NO_SESSION = "Nothing to reconnect yet: it starts with your next chat"
+NO_ANSWER = f"it didn't answer in {RECONNECT_TIMEOUT:g} seconds"
 FAILED_DEFAULT = "it stopped as soon as it opened"
 CONNECTING = "Connecting…"
 OFF = "Off"
@@ -440,34 +441,39 @@ class McpSettings:
         if not self.live_engines():
             raise ProtocolError("mcp.failed", NO_SESSION)
         failure = await self._reconnect_all(name)
-        if failure is not None:
-            # The status may have moved all the same (failed to needs-auth): the list first, then the reason.
+        if failure is None:
+            return await self.servers(id)
+        if failure != NO_ANSWER:
+            # The status may have moved all the same (failed to needs-auth): the list first, then the
+            # reason. Not after no answer: the status would be asked of the engine that just gave none.
             await self._push(await self.servers())
-            raise ProtocolError("mcp.failed", f"Couldn't reconnect: {failure}")
-        return await self.servers(id)
+        raise ProtocolError("mcp.failed", f"Couldn't reconnect: {failure}")
 
     async def _reconnect_all(self, name: str) -> str | None:
-        """Reconnect ``name`` in every live engine on Settings' folder.
+        """Reconnect ``name`` in every live engine on Settings' folder, all at once.
 
-        Returns why it failed in the most recently started one (the engine the
+        One time limit (``RECONNECT_TIMEOUT``) covers them all: Main and its
+        threads reach the same server, so one that hangs hangs in each.
+        Returns why it failed in the most recently started engine (the one the
         list's status is read from), or ``None``. Never raises: a finished
         sign-in and Add call it too and go on either way.
         """
-        failure: str | None = None
-        for index, engine in enumerate(self.live_engines()):
+        engines = self.live_engines()
+
+        async def one(engine: Any) -> str | None:
             try:
                 await asyncio.wait_for(engine.mcp_reconnect(name), RECONNECT_TIMEOUT)
             except Exception as e:
                 log.warning("could not reconnect MCP server %s: %s", name, type(e).__name__)
-                if index == 0:
-                    if isinstance(e, TimeoutError):
-                        failure = f"it didn't answer in {RECONNECT_TIMEOUT:g} seconds"
-                    else:
-                        failure = strip_url_queries(str(e).strip())[:ERROR_CHARS] or type(e).__name__
-                continue
+                if isinstance(e, TimeoutError):
+                    return NO_ANSWER
+                return strip_url_queries(str(e).strip())[:ERROR_CHARS] or type(e).__name__
             if self._reconnected is not None:
                 self._reconnected(engine)
-        return failure
+            return None
+
+        failures = await asyncio.gather(*(one(engine) for engine in engines))
+        return failures[0] if failures else None
 
     async def remove(self, name: str, id: str | None = None) -> McpServers:
         group, _, _ = await self._find(name)

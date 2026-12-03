@@ -394,6 +394,21 @@ async def test_allow_and_no_threads(
         await conn.close()
 
 
+async def test_a_deployment_that_asks_gets_the_card_on_a_send(
+    state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]  # noqa: F811
+) -> None:
+    # The positive control for the default (PORT-107): the config's "ask" reaches the engine and its hook.
+    srv = await threads_server(state_dir, factory, servers, threads={"messages": "ask"})
+    conn = await attach_threads(srv)
+    try:
+        await new_chat(conn, folder)
+        assert factory.last.callbacks.peer_send == "ask"
+        options = build_options(folder, None, [], factory.last.callbacks)
+        assert len(_send_hooks(options)) == 1
+    finally:
+        await conn.close()
+
+
 async def test_without_threads_an_engine_has_no_peer_name(
     state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]  # noqa: F811
 ) -> None:
