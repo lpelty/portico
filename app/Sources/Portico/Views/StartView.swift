@@ -416,6 +416,11 @@ struct StartView: View {
             model.startDraft = ""
             return
         }
+        // `/model` is the app's own and never a first message (v0.32).
+        if model.runModelCommandOnStart(model.startDraft) {
+            model.startDraft = ""
+            return
+        }
         guard canSend else { return }
         // A talk into this composer ends first: what is shown is what goes.
         dictation.willSend(from: voiceComposer.id)

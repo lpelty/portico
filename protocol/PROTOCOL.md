@@ -1461,8 +1461,9 @@ servers can't be turned off".
 folder. Answered with `error` `mcp.failed` and the request's `id` when it
 did not reconnect (PORT-108): "Nothing to reconnect yet: it starts with your
 next chat" with no live engine there; "Couldn't reconnect: <reason>" when
-the most recently started engine's reconnect failed or did not answer in 30
-seconds (a fresh `mcp.servers` with no `id` goes first).
+the most recently started engine's reconnect failed (a fresh `mcp.servers`
+with no `id` goes first) or did not answer in 30 seconds (no list is sent:
+the engine that gave no answer is not asked for its status).
 
 ### `mcp.remove` — `McpRemove` *(app → gateway)*
 `name`, `id`. `claude mcp remove <name> --scope user|local`. Refused for

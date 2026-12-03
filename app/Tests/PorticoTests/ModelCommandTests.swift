@@ -86,6 +86,31 @@ final class ModelCommandTests: XCTestCase {
         XCTAssertEqual(notices(model), [])
     }
 
+    /// v0.32 review: on the welcome screen Enter on `/model` must never
+    /// start a session whose first message is `/model`.
+    func testModelOnTheWelcomeScreenStartsNoSessionAndSendsNothing() {
+        // No session at all: nothing to choose a model for, and nothing goes out.
+        let bare = AppModel()
+        let out = Sent()
+        bare.outbound = { out.frames.append($0) }
+        bare.setConnection(.connected)
+        out.frames = []
+        XCTAssertNil(bare.shownChat)
+        XCTAssertTrue(bare.runModelCommandOnStart("/model "))
+        XCTAssertTrue(bare.runModelCommandOnStart("/model sonnet"))
+        XCTAssertEqual(out.frames, [], "no chat.new, no message")
+        XCTAssertEqual(bare.modelMenuRequests, 0)
+        XCTAssertFalse(bare.runModelCommandOnStart("what does /model do"))
+
+        // A session behind the welcome (one to continue): it is that session's command.
+        let (model, sent) = model()
+        model.selected = nil
+        XCTAssertEqual(model.shownChat, 3)
+        XCTAssertTrue(model.runModelCommandOnStart("/model"))
+        XCTAssertEqual(model.modelMenuRequests, 1)
+        XCTAssertEqual(sent.frames, [], "the menu is asked for; nothing is sent")
+    }
+
     func testModelAndANameSwitchesToIt() {
         let (model, sent) = model()
         model.sendMessage(chat: 3, text: "/model sonnet")
