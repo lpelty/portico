@@ -5,8 +5,9 @@
 - **`/model` and Enter opens the model menu.** Typing `/model` and
   pressing Enter on its row in the command list only put `/model ` in the
   message box; a second Enter was needed. `/model` is now one of the app's
-  own commands, so Enter runs it. Tab still only completes it, for a name
-  to follow (`/model sonnet`) (PORT-106).
+  own commands in a chat, so Enter runs it. Tab still only completes it,
+  for a name to follow (`/model sonnet`). The welcome screen's list is
+  unchanged (PORT-106).
 - **Reconnect on an MCP server says what happened.** In Settings, a
   Reconnect that failed changed nothing on screen. The reason now shows
   under the server's row. With no chat running there is nothing to

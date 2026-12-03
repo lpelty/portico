@@ -94,17 +94,6 @@ extension AppModel {
         return true
     }
 
-    /// `/model` in the welcome screen's composer (v0.32): it is never a
-    /// first message, so no session starts for it. With a session shown it
-    /// is that session's command; with none there is no model to choose
-    /// yet and nothing happens. Returns whether `text` was the command.
-    @discardableResult
-    func runModelCommandOnStart(_ text: String) -> Bool {
-        guard ModelCommand.parse(text) != nil else { return false }
-        if let chat = shownChat { runModelCommand(text, chat: chat) }
-        return true
-    }
-
     /// The strip had no model menu on screen to open (a narrow window):
     /// the choices as one line instead.
     func listModels(chat: Int) {

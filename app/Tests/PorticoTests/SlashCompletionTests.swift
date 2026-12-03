@@ -58,6 +58,23 @@ final class SlashCompletionTests: XCTestCase {
         XCTAssertNotNil(SlashCompletion(text: "/model", agentCommands: []), "listed where the engine does not name it")
     }
 
+    /// v0.32 review: the welcome screen's list is as v0.31.1 had it.
+    /// `/model` there is the engine's row, which Enter only completes, and
+    /// with no engine row there is none.
+    func testTheWelcomesListLeavesModelToTheEngine() throws {
+        XCTAssertEqual(SlashCompletion.startCommands.map(\.name), ["log", "new", "mcp", "plugin"])
+        let engine = acme + [AgentCommand(name: "model", description: "theirs")]
+        let c = try XCTUnwrap(SlashCompletion(text: "/model", agentCommands: engine, own: SlashCompletion.startCommands))
+        XCTAssertEqual(c.portico.map(\.name), [])
+        XCTAssertEqual(c.agent.map(\.name), ["model"])
+        guard case .pick(let item, let send) = c.handle(.enter, selection: 0) else { return XCTFail("Enter picks") }
+        XCTAssertEqual(item.completion, "/model ")
+        XCTAssertFalse(send, "Enter only completes it: nothing is sent and no session starts")
+        XCTAssertNil(SlashCompletion(text: "/model", agentCommands: [], own: SlashCompletion.startCommands))
+        let all = try XCTUnwrap(SlashCompletion(text: "/", agentCommands: engine, own: SlashCompletion.startCommands))
+        XCTAssertEqual(all.total, 4 + engine.count)
+    }
+
     func testNamesMatchBeforeDescriptions() throws {
         // AG4's right frame: "/lo" is /log, then /log-session, then /standup (its description says "log").
         let c = try XCTUnwrap(SlashCompletion(text: "/lo", agentCommands: acme))

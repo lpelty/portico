@@ -40,6 +40,12 @@ struct SlashCompletion: Equatable, Sendable {
         AgentCommand(name: "model", description: "Choose the model"),
     ]
 
+    /// The welcome screen's own commands: the list without `/model`. There
+    /// `/model` is as v0.31.1 had it, the engine's row where the engine
+    /// names it, which Enter only completes: the welcome shows no
+    /// transcript for the command's answer to land in.
+    static let startCommands: [AgentCommand] = porticoCommands.filter { $0.name != "model" }
+
     /// The rows the list shows before it scrolls (the footer's "N more").
     static let visibleRows = 7
 
@@ -59,18 +65,18 @@ struct SlashCompletion: Equatable, Sendable {
     /// `/` and a name being typed, or nothing matches. The agent's commands
     /// that share a name with Portico's (or each other) are dropped: Portico
     /// answers `/log` and `/new` itself.
-    init?(text: String, agentCommands: [AgentCommand]) {
+    init?(text: String, agentCommands: [AgentCommand], own: [AgentCommand] = SlashCompletion.porticoCommands) {
         guard let query = Self.query(in: text) else { return nil }
-        let porticoNames = Set(Self.porticoCommands.map(\.name))
+        let porticoNames = Set(own.map(\.name))
         var seen = Set<String>()
         let theirs = agentCommands.filter { !porticoNames.contains($0.name) && seen.insert($0.name).inserted }
-        let ours = Self.rank(Self.porticoCommands, query: query, keepOrder: true)
+        let ours = Self.rank(own, query: query, keepOrder: true)
         let agent = Self.rank(theirs, query: query, keepOrder: false)
         guard !ours.isEmpty || !agent.isEmpty else { return nil }
         self.query = query
         self.portico = ours.map { Item(name: $0.name, description: $0.description, group: .portico) }
         self.agent = agent.map { Item(name: $0.name, description: $0.description, group: .agent) }
-        self.total = Self.porticoCommands.count + theirs.count
+        self.total = own.count + theirs.count
     }
 
     /// The name being typed after a `/` at the very start, or `nil` when

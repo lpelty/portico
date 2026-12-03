@@ -29,7 +29,8 @@ struct StartView: View {
     /// The slash list for what is typed, when it is open (v0.11 item 66).
     private var slashCompletion: SlashCompletion? {
         guard connected else { return nil }
-        return slash.completion(text: model.startDraft, agentCommands: model.startAgentCommands)
+        return slash.completion(
+            text: model.startDraft, agentCommands: model.startAgentCommands, own: SlashCompletion.startCommands)
     }
 
     private var connected: Bool { model.connection == .connected }
@@ -413,11 +414,6 @@ struct StartView: View {
     private func send() {
         // `/mcp` and `/plugin` open Settings at that tab (v0.18 ruling 15).
         if model.runSettingsCommand(model.startDraft) {
-            model.startDraft = ""
-            return
-        }
-        // `/model` is the app's own and never a first message (v0.32).
-        if model.runModelCommandOnStart(model.startDraft) {
             model.startDraft = ""
             return
         }

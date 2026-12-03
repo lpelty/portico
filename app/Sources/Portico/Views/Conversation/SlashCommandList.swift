@@ -8,8 +8,10 @@ struct SlashListState: Equatable {
     var dismissed = false
 
     /// The list for `text`, unless Esc closed it.
-    func completion(text: String, agentCommands: [AgentCommand]) -> SlashCompletion? {
-        dismissed ? nil : SlashCompletion(text: text, agentCommands: agentCommands)
+    func completion(
+        text: String, agentCommands: [AgentCommand], own: [AgentCommand] = SlashCompletion.porticoCommands
+    ) -> SlashCompletion? {
+        dismissed ? nil : SlashCompletion(text: text, agentCommands: agentCommands, own: own)
     }
 
     /// The typed name changed (`query`, `nil` when the text is no longer a
