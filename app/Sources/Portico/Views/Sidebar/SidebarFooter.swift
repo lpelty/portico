@@ -35,7 +35,7 @@ struct SidebarFooter: View {
         VStack(spacing: 0) {
             Rectangle().fill(Theme.border).frame(height: 1)
             HStack(spacing: 8) {
-                mark
+                PersonMark(person: person, side: Self.markSize)
                 if let first = person.first {
                     Text(first)
                         .scaledFont(13, weight: .medium)
@@ -63,21 +63,29 @@ struct SidebarFooter: View {
         }
     }
 
-    @ViewBuilder
-    private var mark: some View {
+}
+
+/// The person's round mark: their initial on the accent, or a person glyph
+/// when the account has no name. The footer's (24 points) and the narrow
+/// bar's (28, v0.33).
+struct PersonMark: View {
+    let person: PersonName
+    let side: CGFloat
+
+    var body: some View {
         ZStack {
             Circle().fill(Theme.accent)
             if let initial = person.initial {
                 Text(initial)
-                    .scaledFont(12, weight: .semibold)
+                    .scaledFont(side / 2, weight: .semibold)
                     .foregroundStyle(Theme.onAccent)
             } else {
                 Image(systemName: "person.fill")
-                    .font(Theme.iconFont(11))
+                    .font(Theme.iconFont(side / 2 - 1))
                     .foregroundStyle(Theme.onAccent)
             }
         }
-        .frame(width: Self.markSize, height: Self.markSize)
+        .frame(width: side, height: side)
         .accessibilityHidden(true)
     }
 }

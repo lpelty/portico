@@ -14,6 +14,14 @@ struct MainWindow: View {
     @Environment(\.openSettings) private var openSettings
     /// The width a column had when its divider drag began.
     @State private var dragStart: CGFloat?
+    /// v0.33 (PORT-109): the closed sidebar's slide-out, for the bar, the
+    /// toolbar and the panel alike.
+    @StateObject private var slideOut: SidebarSlideOut
+
+    /// `slideOut`: a test's own, so it can open it without a pointer.
+    init(slideOut: @autoclosure @escaping () -> SidebarSlideOut = SidebarSlideOut()) {
+        _slideOut = StateObject(wrappedValue: slideOut())
+    }
     /// v0.28: the viewer divider's grip is centred on its line, as the
     /// sidebar's is. It is an AppKit view over the window (`DividerGrip`),
     /// so the web view no longer takes the half over it (v0.14 kept the
@@ -81,7 +89,7 @@ struct MainWindow: View {
                                 return
                             }
                             settings.setViewerWidth(
-                                ColumnWidths.clampViewer(start - dx, sidebar: widths.sidebar ?? 0, window: geometry.size.width),
+                                ColumnWidths.clampViewer(start - dx, sidebar: widths.sidebar ?? barWidth, window: geometry.size.width),
                                 for: viewerFit)
                         },
                         onEnd: { dragStart = nil },
@@ -98,6 +106,10 @@ struct MainWindow: View {
             }
         }
         .background(Theme.window)
+        .environmentObject(slideOut)
+        // Pinned, or another conversation chosen: the slide-out is gone at once (spec 15, 19).
+        .onChange(of: model.sidebarVisible) { slideOut.close() }
+        .onChange(of: model.shownChat) { slideOut.close() }
         .askToLogDialog(model)
         .teamShareDialog(model)
         .newSpaceSheet(model)
@@ -132,10 +144,11 @@ struct MainWindow: View {
     }
 
     /// Focus (V3) is on for the chat shown and its viewer is up.
-    private var focused: Bool {
-        guard let chat = model.shownChat else { return false }
-        return model.isFocused(chat: chat) && viewerShown
-    }
+    private var focused: Bool { model.layoutFocused }
+
+    /// The narrow bar's width while it is drawn: the conversation's
+    /// minimum is kept beside it, as beside the sidebar.
+    private var barWidth: CGFloat { model.sidebarBarShown ? SidebarBarPresentation.width + 1 : 0 }
 
     /// The remembered widths of the columns that are shown, fitted to the
     /// window; in focus, no sidebar and the viewer's focus width.
@@ -144,7 +157,7 @@ struct MainWindow: View {
         return ColumnWidths.fit(
             sidebar: model.sidebarShown ? settings.sidebarWidth : nil,
             viewer: viewerShown ? settings.viewerWidth(for: viewerFit) : nil,
-            window: window)
+            window: window - barWidth)
     }
 }
 
@@ -167,6 +180,19 @@ struct SidebarColumn: View {
             Color.clear
                 .frame(height: Theme.sidebarBandHeight)
                 .standsInForTitleBar()
+            SidebarContent()
+        }
+        .background(Theme.sidebar)
+    }
+}
+
+/// The sidebar below the traffic lights' band: the pinned sidebar's and
+/// the slide-out's alike (v0.33: it is the same sidebar, spec 12).
+struct SidebarContent: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 0) {
             if model.isSinglePresentation {
                 // S1: the session card and the History row, then the files.
                 SessionSidebar()
@@ -191,22 +217,44 @@ struct SidebarColumn: View {
             // Pinned below whatever scrolls above it (v0.9 decision 6, AE1).
             SidebarFooter()
         }
-        .background(Theme.sidebar)
     }
 }
 
 /// The middle column: the toolbar, the status strip, the conversation.
 struct MainColumn: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var slideOut: SidebarSlideOut
+
+    /// The slide: a quick start and a soft landing (the prototype's curve).
+    static let slide = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: SidebarSlideOut.slideDuration)
 
     var body: some View {
         VStack(spacing: 0) {
             MainToolbar()
             Rectangle().fill(Theme.borderSubtle).frame(height: 1)
-            StatusStrip()
-            Rectangle().fill(Theme.borderSubtle).frame(height: 1)
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // v0.33 (PORT-109): a closed sidebar leaves its bar here, under
+            // the toolbar, and the slide-out lies over what is beside it.
+            HStack(spacing: 0) {
+                if model.sidebarBarShown {
+                    SidebarBar()
+                    Rectangle().fill(Theme.border).frame(width: 1)
+                }
+                VStack(spacing: 0) {
+                    StatusStrip()
+                    Rectangle().fill(Theme.borderSubtle).frame(height: 1)
+                    content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if slideOut.shown, model.sidebarBarShown {
+                    SidebarSlideOutPanel()
+                        .transition(.move(edge: .leading))
+                }
+            }
+            .animation(Self.slide, value: slideOut.shown)
+            // The moving panel never shows over the toolbar or past the window's edge.
+            .clipped()
         }
         .background(Theme.window)
     }
@@ -238,6 +286,7 @@ struct MainColumn: View {
 /// there is none: it drags the window, and a double-click zooms it (v0.31).
 struct MainToolbar: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var slideOut: SidebarSlideOut
     /// The header image follows the window's appearance (v0.26.7).
     @Environment(\.colorScheme) private var colorScheme
 
@@ -259,6 +308,13 @@ struct MainToolbar: View {
         .padding(.trailing, 16)
         .frame(height: Theme.toolbarHeight)
         .frame(maxWidth: .infinity)
+        // v0.33: the toolbar's left end is the way from the slide-out to
+        // the sidebar button; the pointer there keeps the slide-out (spec 14).
+        .background(alignment: .leading) {
+            Color.clear
+                .frame(width: SidebarSlideOut.width)
+                .onHover { slideOut.pointer(overToolbar: $0) }
+        }
         .standsInForTitleBar()
     }
 

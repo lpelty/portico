@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.33.0 (2026-12-05)
+
+- **A closed sidebar leaves a narrow bar.** With the sidebar closed, a
+  48-point bar stays at the window's left edge, under the toolbar. It
+  shows a mark for Main (the first letter of the agent's name) and for
+  each open thread (its number), the context of the conversation you are
+  in, a Files mark, Settings and your initial. A working conversation has
+  a spinner at its mark's corner, one that needs you turns amber with an
+  hourglass, and the one you are in has an accent bar at the window's
+  edge. A click on a mark switches to that conversation (PORT-109).
+- **Resting on the bar slides the sidebar out.** After about 150 ms the
+  full sidebar slides out over the chat, under the toolbar; the chat and
+  the viewer do not move. It goes back about 300 ms after the pointer
+  leaves, at once on Escape, on choosing a conversation, or on a click
+  elsewhere. The Files mark opens it with a click. The toolbar's sidebar
+  button pins the sidebar open as before. Focus hides the bar, as it
+  hides the sidebar (PORT-109).
+
 ## v0.32.0 (2026-12-03)
 
 - **`/model` and Enter opens the model menu.** Typing `/model` and
