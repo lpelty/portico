@@ -15,7 +15,8 @@
   the viewer do not move. It goes back about 300 ms after the pointer
   leaves, and at once on choosing a conversation, on a click elsewhere,
   or on Escape when nothing else is using Escape (the command list, an
-  input method, the editor and read-aloud keep theirs). The Files mark opens it with a click. The toolbar's sidebar
+  input method, the editor and read-aloud keep theirs; Escape typed in
+  the message box closes it). The Files mark opens it with a click. The toolbar's sidebar
   button pins the sidebar open as before. Focus hides the bar, as it
   hides the sidebar (PORT-109).
 

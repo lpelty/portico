@@ -31,16 +31,12 @@ struct SidebarBar: View {
         .onHover { slideOut.pointer(overBar: $0) }
         .onAppear {
             slideOut.pointerIsOverBar = { [probe] in probe.containsPointer }
-            // A name being typed, a menu being tracked, or anything the
-            // window has up over itself (a sheet such as the Close thread
-            // question; a popover such as History, which is a child window
-            // as every popover of this window is) keeps the slide-out out.
+            // A name being typed, a menu being tracked, or a sheet on the
+            // window (the Close thread question) keeps the slide-out out.
             slideOut.holdsOpen = { [model, probe] in
-                let window = probe.view?.window
-                return model.renaming != nil
+                model.renaming != nil
                     || RunLoop.main.currentMode == .eventTracking
-                    || window?.attachedSheet != nil
-                    || window?.childWindows?.contains { $0.isVisible && !($0 is TipPanel) } == true
+                    || probe.view?.window?.attachedSheet != nil
             }
         }
         .onChange(of: slideOut.shown) { _, shown in
@@ -210,7 +206,6 @@ struct BarContextMeter: View {
 /// under the toolbar, with a shadow on its right edge. Nothing else moves.
 struct SidebarSlideOutPanel: View {
     @EnvironmentObject private var slideOut: SidebarSlideOut
-    @EnvironmentObject private var model: AppModel
     @State private var probe = PointerProbe.Holder()
 
     var body: some View {
@@ -229,8 +224,6 @@ struct SidebarSlideOutPanel: View {
             .onDisappear {
                 slideOut.pointerIsOverPanel = nil
                 slideOut.pointer(overPanel: false)
-                // A name left half typed in it went with it.
-                if model.renaming != nil { model.renaming = nil }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Sidebar")
@@ -239,8 +232,9 @@ struct SidebarSlideOutPanel: View {
 
 /// While the slide-out is showing, a click elsewhere in its window closes
 /// it (spec 18). Escape is not taken here: it closes the slide-out only
-/// when nothing else used it (`MainWindow`'s `onExitCommand`), so the
-/// composer's list, an input method, the editor and read-aloud keep theirs.
+/// when nothing else used it (`MainWindow`'s `onExitCommand`, which an
+/// Escape typed in the composer reaches too), so the composer's list, an
+/// input method, the editor and read-aloud keep theirs.
 @MainActor
 final class SlideOutEvents {
     private var monitor: Any?

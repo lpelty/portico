@@ -328,6 +328,10 @@ final class SidebarBarTests: XCTestCase {
         return nil
     }
 
+    private static func views<T: NSView>(of type: T.Type, in view: NSView) -> [T] {
+        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(of: type, in: $0) }
+    }
+
     private static func frames<T: NSView>(of type: T.Type, in view: NSView) -> [NSRect] {
         var found: [NSRect] = (view as? T).map { [$0.convert($0.bounds, to: nil)] } ?? []
         for sub in view.subviews { found += frames(of: type, in: sub) }
@@ -433,6 +437,18 @@ final class SidebarBarTests: XCTestCase {
         window.sendEvent(escape)
         spin(0.2)
         XCTAssertFalse(slide.shown, "Escape closed the slide-out")
+
+        // The same with the cursor in the composer and a word half typed: the text view passes Escape on.
+        let composer = try XCTUnwrap(Self.views(of: NSTextView.self, in: host).first { $0.isEditable })
+        XCTAssertTrue(window.makeFirstResponder(composer))
+        composer.insertText("A questio", replacementRange: composer.selectedRange())
+        slide.open()
+        spin(0.4)
+        XCTAssertTrue(slide.shown)
+        XCTAssertTrue(window.firstResponder === composer, "the cursor is still in the composer")
+        window.sendEvent(escape)
+        spin(0.2)
+        XCTAssertFalse(slide.shown, "Escape from the composer closed the slide-out")
 
         // Pinned while it is out: the slide-out is gone at once, and the bar with it.
         slide.open()
