@@ -131,7 +131,7 @@ extension AppModel {
 /// is; this decides. Timers come from `schedule`, so tests step them.
 @MainActor
 final class SidebarSlideOut: ObservableObject {
-    /// The spec's starting numbers: a first setting, not tested values.
+    /// The spec's starting numbers: a first setting, to be tuned in use.
     static let restBeforeOpening: TimeInterval = 0.15
     static let slideDuration: TimeInterval = 0.18
     static let leaveBeforeClosing: TimeInterval = 0.30
@@ -150,6 +150,10 @@ final class SidebarSlideOut: ObservableObject {
     /// slide-out lies over the bar, so the bar's own hover cannot say.
     /// `nil` falls back to the bar's last hover.
     var pointerIsOverBar: (@MainActor () -> Bool)?
+    /// The same for the slide-out, asked before a timed close: a pointer
+    /// that has not moved since the slide-out arrived under it has sent no
+    /// hover, and is on it all the same.
+    var pointerIsOverPanel: (@MainActor () -> Bool)?
 
     private let schedule: Schedule
     private var overBar = false
@@ -219,7 +223,7 @@ final class SidebarSlideOut: ObservableObject {
             guard let self else { return }
             self.pendingClose = nil
             guard self.shown, !self.inside, !self.held else { return }
-            if self.holdsOpen() { self.closeAfterLeaving() } else { self.shown = false }
+            if self.holdsOpen() || self.pointerIsOverPanel?() == true { self.closeAfterLeaving() } else { self.shown = false }
         }
     }
 

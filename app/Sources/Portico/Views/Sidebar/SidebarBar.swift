@@ -31,16 +31,21 @@ struct SidebarBar: View {
         .onHover { slideOut.pointer(overBar: $0) }
         .onAppear {
             slideOut.pointerIsOverBar = { [probe] in probe.containsPointer }
-            // A name being typed, a popover (History) or a menu of the slide-out's keeps it out.
+            // A name being typed, a menu being tracked, or anything the
+            // window has up over itself (a sheet such as the Close thread
+            // question; a popover such as History, which is a child window
+            // as every popover of this window is) keeps the slide-out out.
             slideOut.holdsOpen = { [model, probe] in
-                model.renaming != nil
+                let window = probe.view?.window
+                return model.renaming != nil
                     || RunLoop.main.currentMode == .eventTracking
-                    || probe.view?.window?.childWindows?.contains { $0.isVisible && $0.className.contains("Popover") } == true
+                    || window?.attachedSheet != nil
+                    || window?.childWindows?.contains { $0.isVisible && !($0 is TipPanel) } == true
             }
         }
         .onChange(of: slideOut.shown) { _, shown in
             if shown {
-                events.start(slideOut: slideOut, window: { [probe] in probe.view?.window }, renaming: { [model] in model.renaming != nil })
+                events.start(slideOut: slideOut, window: { [probe] in probe.view?.window })
             } else {
                 events.stop()
             }
@@ -205,6 +210,7 @@ struct BarContextMeter: View {
 /// under the toolbar, with a shadow on its right edge. Nothing else moves.
 struct SidebarSlideOutPanel: View {
     @EnvironmentObject private var slideOut: SidebarSlideOut
+    @EnvironmentObject private var model: AppModel
     @State private var probe = PointerProbe.Holder()
 
     var body: some View {
@@ -219,42 +225,37 @@ struct SidebarSlideOutPanel: View {
             .compositingGroup()
             .shadow(color: Theme.shadowStrong, radius: 14, x: 8)
             .onHover { slideOut.pointer(overPanel: $0) }
-            .onDisappear { slideOut.pointer(overPanel: false) }
+            .onAppear { slideOut.pointerIsOverPanel = { [probe] in probe.containsPointer } }
+            .onDisappear {
+                slideOut.pointerIsOverPanel = nil
+                slideOut.pointer(overPanel: false)
+                // A name left half typed in it went with it.
+                if model.renaming != nil { model.renaming = nil }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Sidebar")
     }
 }
 
-/// While the slide-out is showing: Escape closes it and nothing else, and
-/// a click elsewhere in the window closes it (spec 15 and 18). A monitor,
-/// so the slide-out never has to take the keyboard from the composer.
+/// While the slide-out is showing, a click elsewhere in its window closes
+/// it (spec 18). Escape is not taken here: it closes the slide-out only
+/// when nothing else used it (`MainWindow`'s `onExitCommand`), so the
+/// composer's list, an input method, the editor and read-aloud keep theirs.
 @MainActor
 final class SlideOutEvents {
     private var monitor: Any?
 
-    /// `renaming`: a name is being typed in the slide-out, so Escape is the field's.
-    func start(
-        slideOut: SidebarSlideOut, window own: @escaping @MainActor () -> NSWindow?,
-        renaming: @escaping @MainActor () -> Bool
-    ) {
+    func start(slideOut: SidebarSlideOut, window own: @escaping @MainActor () -> NSWindow?) {
         stop()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { event in
             let window = event.window
-            let isKey = event.type == .keyDown
-            let escape = isKey && event.keyCode == 53
             let point = event.locationInWindow
-            let consume = MainActor.assumeIsolated { () -> Bool in
+            MainActor.assumeIsolated {
                 // Only the bar's own window: a menu or a popover of the slide-out's, or Settings, is left alone.
-                guard slideOut.shown, let window, window === own(), let content = window.contentView else { return false }
-                if isKey {
-                    guard escape, !renaming() else { return false }
-                    slideOut.close()
-                    return true
-                }
+                guard slideOut.shown, let window, window === own(), let content = window.contentView else { return }
                 if Self.isElsewhere(x: point.x, fromTop: content.bounds.height - point.y) { slideOut.close() }
-                return false
             }
-            return consume ? nil : event
+            return event
         }
     }
 

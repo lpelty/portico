@@ -13,8 +13,9 @@
 - **Resting on the bar slides the sidebar out.** After about 150 ms the
   full sidebar slides out over the chat, under the toolbar; the chat and
   the viewer do not move. It goes back about 300 ms after the pointer
-  leaves, at once on Escape, on choosing a conversation, or on a click
-  elsewhere. The Files mark opens it with a click. The toolbar's sidebar
+  leaves, and at once on choosing a conversation, on a click elsewhere,
+  or on Escape when nothing else is using Escape (the command list, an
+  input method, the editor and read-aloud keep theirs). The Files mark opens it with a click. The toolbar's sidebar
   button pins the sidebar open as before. Focus hides the bar, as it
   hides the sidebar (PORT-109).
 

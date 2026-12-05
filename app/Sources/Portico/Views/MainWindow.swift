@@ -110,6 +110,8 @@ struct MainWindow: View {
         // Pinned, or another conversation chosen: the slide-out is gone at once (spec 15, 19).
         .onChange(of: model.sidebarVisible) { slideOut.close() }
         .onChange(of: model.shownChat) { slideOut.close() }
+        // Escape that nothing else used closes the slide-out (spec 15).
+        .onExitCommand { if slideOut.shown { slideOut.close() } }
         .askToLogDialog(model)
         .teamShareDialog(model)
         .newSpaceSheet(model)

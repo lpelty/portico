@@ -148,6 +148,7 @@ final class ThreadFitTests: XCTestCase {
             let host = NSHostingView(rootView: MainToolbar()
                 .fixedSize()
                 .environmentObject(model)
+                .environmentObject(SidebarSlideOut())
                 .environment(\.textScale, scale))
             let ideal = host.fittingSize.width
             XCTAssertGreaterThan(ideal, 100, "laid out at \(scale)")

@@ -124,6 +124,24 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertFalse(empty.sidebarBarShown, "before the first session there is nothing for a bar to show")
     }
 
+    func testFocusHidesTheBarAsItHidesTheSidebar() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("sidebar-bar-focus-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let page = folder.appendingPathComponent("spec.md")
+        try "# A page".write(to: page, atomically: true, encoding: .utf8)
+        let model = model(chats: three)
+        model.selected = 3
+        model.toggleSidebar()
+        model.openArtifact(file: page.path, in: 3)
+        XCTAssertTrue(model.sidebarBarShown, "closed, with the viewer up")
+        model.toggleFocus(chat: 3)
+        XCTAssertTrue(model.layoutFocused)
+        XCTAssertFalse(model.sidebarBarShown, "focus is the conversation and the viewer alone")
+        model.toggleFocus(chat: 3)
+        XCTAssertTrue(model.sidebarBarShown, "out of focus the closed sidebar's bar is back")
+    }
+
     // MARK: - the hover
 
     /// Timers the test steps by hand.
@@ -266,6 +284,21 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertFalse(slide.shown, "a row chosen over the bar's place does not bring it straight back")
     }
 
+    func testATimedCloseWaitsWhileAStillPointerIsReallyOnIt() {
+        let (slide, clock) = slideOut()
+        var onPanel = true
+        slide.pointerIsOverPanel = { onPanel }
+        slide.pointer(overBar: true)
+        clock.advance(0.2)
+        // The slide-out covered the bar and the pointer has not moved: no hover says it is on the slide-out.
+        slide.pointer(overBar: false)
+        clock.advance(3)
+        XCTAssertTrue(slide.shown, "it does not close under a pointer resting on it")
+        onPanel = false
+        clock.advance(0.31)
+        XCTAssertFalse(slide.shown)
+    }
+
     func testATimedCloseWaitsWhileAMenuOfItsIsUp() {
         let (slide, clock) = slideOut()
         var menuUp = true
@@ -362,6 +395,7 @@ final class SidebarBarTests: XCTestCase {
         let closedGrip = try XCTUnwrap(Self.frames(of: DividerGripView.self, in: host).first)
         XCTAssertEqual(closedGrip, pinnedGrip, "closing the sidebar widens the chat, not the viewer")
         let before = Self.frames(of: NSScrollView.self, in: host)
+        XCTAssertGreaterThanOrEqual(before.count, 2, "the conversation's and the viewer's scroll views are there to compare")
         Self.snapshot(host, to: "sidebar-bar-closed")
 
         // The lower section's mark: the slide-out, over the chat, and nothing else moves.
@@ -388,10 +422,27 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertNil(Self.find("sidebar-slide-out", in: host))
         XCTAssertNotNil(Self.find("sidebar-bar", in: host))
 
-        // Pinned again: the bar is gone.
+        // Escape that nothing else used closes it.
+        slide.open()
+        spin(0.4)
+        XCTAssertTrue(slide.shown)
+        let escape = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
+            isARepeat: false, keyCode: 53))
+        window.sendEvent(escape)
+        spin(0.2)
+        XCTAssertFalse(slide.shown, "Escape closed the slide-out")
+
+        // Pinned while it is out: the slide-out is gone at once, and the bar with it.
+        slide.open()
+        spin(0.4)
+        XCTAssertTrue(slide.shown)
         model.toggleSidebar()
         spin(0.6)
         host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(slide.shown, "pinning closes the slide-out")
+        XCTAssertNil(Self.find("sidebar-slide-out", in: host))
         XCTAssertNil(Self.find("sidebar-bar", in: host))
     }
 
