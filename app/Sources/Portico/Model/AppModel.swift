@@ -385,6 +385,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var openingThread: String?
     /// v0.28 (ZL3): New thread was clicked with every slot taken: the row shows the open threads to close one.
     @Published var newThreadLimitShown = false
+    /// Counts the files the person chose to show (a Files row, Quick Open):
+    /// the bar's Files callout closes on one (v0.33, spec 20).
+    @Published private(set) var localShows = 0
     /// v0.28 (ZK2): the chat whose name is a field now (Rename…, or a double-click on the name).
     @Published var renaming: Int?
     /// Per thread, the id of a `thread.close` the gateway has not answered.
@@ -3435,6 +3438,7 @@ extension AppModel {
     /// Show an artifact only this app knows (a file from the Files pane, a
     /// page's link): no gateway round trip; it takes the viewer from an app.
     func showLocal(_ artifact: Artifact, in chat: Int) {
+        localShows &+= 1
         supersedeRemembered(in: chat)
         leaveSpaceForFile()
         closeAppInViewer(chat: chat)

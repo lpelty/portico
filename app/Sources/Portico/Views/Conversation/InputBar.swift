@@ -25,6 +25,7 @@ struct InputBar: View {
     var about: String? = nil
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var dictation: Dictation
+    @Environment(\.unusedEscape) private var unusedEscape
     @Environment(\.textScale) private var textScale
     @FocusState private var editorFocused: Bool
     @State private var slash = SlashListState()
@@ -232,7 +233,10 @@ struct InputBar: View {
                     guard let key = SlashCompletion.Key(press.key, modifiers: press.modifiers, composing: InputBar.isComposing()) else {
                         return .ignored
                     }
-                    return slashKey(key)
+                    let used = slashKey(key)
+                    // v0.33: an Escape with no list to close closes the narrow bar's open callout.
+                    if used == .ignored, press.key == .escape, unusedEscape?() == true { return .handled }
+                    return used
                 }
         }
     }

@@ -136,11 +136,21 @@ enum TipPlacement {
     /// window's content and the screen's visible frame). The tip stays
     /// inside both; on a screen whose origin is not (0, 0), such as a second
     /// display, nothing here assumes it is.
-    static func frame(for control: CGRect, size: CGSize, in window: CGRect, screen: CGRect? = nil) -> CGRect {
+    static func frame(
+        for control: CGRect, size: CGSize, in window: CGRect, screen: CGRect? = nil, beside: CGFloat? = nil
+    ) -> CGRect {
         var area = window
         if let screen, !screen.isEmpty {
             let shared = window.intersection(screen)
             if !shared.isNull, !shared.isEmpty { area = shared }
+        }
+        if let beside {
+            // v0.33: right of the control by `beside`, level with it (the
+            // narrow bar's buttons: a tip under one would lie on the next).
+            var y = control.midY - size.height / 2
+            y = min(y, area.maxY - Tip.margin - size.height)
+            y = max(y, area.minY + Tip.margin)
+            return CGRect(x: control.maxX + beside, y: y, width: size.width, height: size.height)
         }
         var x = control.midX - size.width / 2
         x = min(x, area.maxX - Tip.margin - size.width)
@@ -177,6 +187,11 @@ extension View {
         modifier(TipModifier(text: text, setsHint: !keepsOwnHint))
     }
 
+    /// A tip to the right of the view, `gap` from it, in place of under it.
+    func tip(_ text: String, beside gap: CGFloat, keepsOwnHint: Bool = false) -> some View {
+        modifier(TipModifier(text: text, setsHint: !keepsOwnHint, beside: gap))
+    }
+
     /// A tip on a menu item: the system's own help (a hover panel cannot
     /// attach to an `NSMenu` item).
     func tip(_ text: String, in host: TipHost) -> some View {
@@ -194,9 +209,12 @@ struct TipModifier: ViewModifier {
     /// identity (only the text changes as the view's state does).
     private let setsHint: Bool
 
-    init(text: String, setsHint: Bool) {
+    private let beside: CGFloat?
+
+    init(text: String, setsHint: Bool, beside: CGFloat? = nil) {
         self.text = text
         self.setsHint = setsHint
+        self.beside = beside
         hint = setsHint && !text.isEmpty ? text : nil
     }
 
@@ -205,11 +223,11 @@ struct TipModifier: ViewModifier {
         if setsHint {
             // An empty text gives an empty hint, which VoiceOver does not read.
             content
-                .background(TipAnchor(text: text, scale: scale))
+                .background(TipAnchor(text: text, scale: scale, beside: beside))
                 .accessibilityHint(text)
         } else {
             content
-                .background(TipAnchor(text: text, scale: scale))
+                .background(TipAnchor(text: text, scale: scale, beside: beside))
         }
     }
 }
@@ -220,17 +238,20 @@ struct TipModifier: ViewModifier {
 private struct TipAnchor: NSViewRepresentable {
     let text: String
     let scale: CGFloat
+    var beside: CGFloat?
 
     func makeNSView(context: Context) -> TipAnchorView {
         let view = TipAnchorView()
         view.text = text
         view.scale = scale
+        view.beside = beside
         return view
     }
 
     func updateNSView(_ view: TipAnchorView, context: Context) {
         view.text = text
         view.scale = scale
+        view.beside = beside
     }
 
     static func dismantleNSView(_ view: TipAnchorView, coordinator: ()) {
@@ -246,6 +267,8 @@ final class TipAnchorView: NSView, TipTarget {
         }
     }
     var scale: CGFloat = 1
+    /// Set: the tip goes to the control's right by this much, not under it.
+    var beside: CGFloat?
 
     /// v0.22.1 item 24: where the pointer is, in screen coordinates (a seam
     /// for tests, which cannot move the pointer).
@@ -322,7 +345,7 @@ final class TipAnchorView: NSView, TipTarget {
         guard let panel, let window, let control = controlFrame else { return }
         panel.place(bubble: TipPlacement.frame(
             for: control, size: panel.bubbleSize, in: Self.bounds(of: window),
-            screen: (window.screen ?? NSScreen.main)?.visibleFrame))
+            screen: (window.screen ?? NSScreen.main)?.visibleFrame, beside: beside))
     }
 
     /// The window's content in screen coordinates. A popover's window is

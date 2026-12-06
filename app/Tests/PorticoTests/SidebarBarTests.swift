@@ -4,8 +4,9 @@ import XCTest
 
 @testable import Portico
 
-/// v0.33 (PORT-109; Bill's row CD): a closed sidebar leaves a narrow bar,
-/// and resting the pointer on it slides the sidebar out.
+/// v0.33 (PORT-109; Bill's row CE, amended 2026-12-05): a closed sidebar
+/// leaves a narrow bar of buttons; nothing opens on hover; History and
+/// Files open as callouts beside the bar on a click.
 @MainActor
 final class SidebarBarTests: XCTestCase {
     private static let created = "2026-12-05T12:00:00Z"
@@ -23,6 +24,13 @@ final class SidebarBarTests: XCTestCase {
         summary.parent = 3
         summary.contextPercent = slot == 1 ? 7 : 61
         summary.thread = ThreadInfo(label: "Thread \(slot)", slot: slot, parent: 3, brief: "", files: [], openedAt: created)
+        return summary
+    }
+
+    private static func ended(_ chat: Int) -> ChatSummary {
+        var summary = ChatSummary(chat: chat, folder: "/tmp/acme", alias: nil, state: .idle, created: created)
+        summary.title = "Persona refresh"
+        summary.ended = created
         return summary
     }
 
@@ -76,15 +84,31 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertEqual(model.contextPercent(for: 4), 7)
     }
 
-    func testAMarksHoverLineAndSpokenName() {
+    func testAMarksTooltipIsItsNameAndWhatItIsAboutAndNothingElse() {
         let model = model(chats: three)
         model.selected = 3
         let marks = model.sidebarBarMarks()
-        XCTAssertEqual(marks[2].help, "Thread 2 · Onboarding copy · needs you · context 61%")
+        XCTAssertEqual(marks[2].help, "Thread 2 · Onboarding copy")
+        XCTAssertEqual(marks[1].help, "Thread 1 · Notes app login flow")
+        XCTAssertEqual(marks[0].help, "Bill (Main) · Mobile login screen")
+        // VoiceOver cannot see the corner signs: the state is spoken.
         XCTAssertEqual(marks[2].spoken, "Thread 2, Onboarding copy, needs you")
-        XCTAssertEqual(marks[1].help, "Thread 1 · Notes app login flow · working · context 7%")
-        XCTAssertEqual(marks[0].help, "Bill (Main) · Mobile login screen · idle · context 34%")
+        XCTAssertEqual(marks[1].spoken, "Thread 1, Notes app login flow, working")
         XCTAssertEqual(marks[0].spoken, "Bill (Main), Mobile login screen")
+    }
+
+    func testANewReplyIsToldApartFromIdleWorkingAndNeedsYou() {
+        let model = model(chats: [
+            Self.main(), Self.thread(4, slot: 1, title: "Notes app login flow"),
+            Self.thread(5, slot: 2, title: "Onboarding copy"),
+        ])
+        model.selected = 3
+        XCTAssertEqual(model.sidebarBarMarks().map(\.state), [.idle, .idle, .idle])
+        model.newThreadReplies = [4]
+        let marks = model.sidebarBarMarks()
+        XCTAssertEqual(marks.map(\.state), [.idle, .newReply, .idle])
+        XCTAssertEqual(marks[1].spoken, "Thread 1, Notes app login flow, new reply")
+        XCTAssertEqual(Set([SidebarBarMark.State.idle, .working, .needsYou, .newReply].map(\.word)).count, 4)
     }
 
     func testOneSessionWithoutThreadsIsOneMark() {
@@ -142,182 +166,81 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertTrue(model.sidebarBarShown, "out of focus the closed sidebar's bar is back")
     }
 
-    // MARK: - the hover
+    // MARK: - New thread, History, the callouts
 
-    /// Timers the test steps by hand.
-    private final class Clock {
-        var now: TimeInterval = 0
-        private var waiting: [(at: TimeInterval, id: Int, work: @MainActor () -> Void)] = []
-        private var nextId = 0
+    func testThePlusIsThereWhereTheSidebarHasNewThreadAndGreyAtTheLimit() {
+        let one = model(chats: [Self.main(), Self.thread(4, slot: 1, title: "Notes app login flow")])
+        XCTAssertTrue(one.sidebarBarShowsNewThread)
+        XCTAssertTrue(one.sidebarBarNewThreadEnabled)
+        XCTAssertEqual(one.sidebarBarNewThreadHelp, "New thread")
 
-        @MainActor
-        func schedule(_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> SidebarSlideOut.Cancel {
-            nextId += 1
-            let id = nextId
-            waiting.append((now + delay, id, work))
-            return { [weak self] in self?.waiting.removeAll { $0.id == id } }
-        }
+        // Two threads open, which is the most: grey, and the tooltip says why.
+        let full = model(chats: three)
+        XCTAssertTrue(full.sidebarBarShowsNewThread)
+        XCTAssertFalse(full.sidebarBarNewThreadEnabled)
+        XCTAssertEqual(full.sidebarBarNewThreadHelp, NewThreadRow.limitSentence(limit: 2))
 
-        @MainActor
-        func advance(_ seconds: TimeInterval) {
-            now += seconds
-            while let next = waiting.filter({ $0.at <= now + 0.0001 }).min(by: { $0.at < $1.at }) {
-                waiting.removeAll { $0.id == next.id }
-                next.work()
-            }
-        }
+        let offline = model(chats: [Self.main()])
+        offline.setConnection(.disconnected)
+        XCTAssertFalse(offline.sidebarBarNewThreadEnabled)
+
+        // A gateway that opens no thread without a proposal: the sidebar has no New thread row, the bar no plus.
+        let old = model(chats: [Self.main()], capabilities: ["sessions", "files", "threads.v1"])
+        XCTAssertFalse(old.sidebarBarShowsNewThread)
     }
 
-    private func slideOut() -> (SidebarSlideOut, Clock) {
-        let clock = Clock()
-        return (SidebarSlideOut(schedule: { clock.schedule($0, $1) }), clock)
+    func testHistoryIsOnTheBarWhereTheSidebarHasItsRow() {
+        XCTAssertFalse(model(chats: [Self.main()]).sidebarBarShowsHistory, "no ended session: no History row, no button")
+        XCTAssertTrue(model(chats: [Self.main(), Self.ended(1)]).sidebarBarShowsHistory)
+        XCTAssertFalse(model(chats: [Self.main(), Self.ended(1)], presentation: "multiple").sidebarBarShowsHistory)
     }
 
-    func testCrossingTheBarDoesNotOpenItAndRestingDoes() {
-        let (slide, clock) = slideOut()
-        slide.pointer(overBar: true)
-        clock.advance(0.1)
-        slide.pointer(overBar: false)
-        clock.advance(1)
-        XCTAssertFalse(slide.shown, "the pointer crossed the bar on its way elsewhere")
-
-        slide.pointer(overBar: true)
-        clock.advance(0.14)
-        XCTAssertFalse(slide.shown)
-        clock.advance(0.02)
-        XCTAssertTrue(slide.shown, "rested about 150 ms")
+    func testOneCalloutAtATimeAndASecondClickClosesIt() {
+        let callouts = SidebarBarCallouts()
+        XCTAssertNil(callouts.open)
+        callouts.toggle(.files)
+        XCTAssertEqual(callouts.open, .files)
+        callouts.toggle(.history)
+        XCTAssertEqual(callouts.open, .history, "Files closed and History opened")
+        callouts.toggle(.history)
+        XCTAssertNil(callouts.open, "a second click on its button closes it")
+        callouts.toggle(.files)
+        callouts.close()
+        XCTAssertNil(callouts.open)
     }
 
-    func testItClosesAShortWaitAfterThePointerLeavesAndComingBackKeepsIt() {
-        let (slide, clock) = slideOut()
-        slide.pointer(overBar: true)
-        clock.advance(0.2)
-        // The slide-out lies over the bar: the pointer is on it now.
-        slide.pointer(overPanel: true)
-        slide.pointer(overBar: false)
-        clock.advance(5)
-        XCTAssertTrue(slide.shown, "it stays while the pointer is on it")
-
-        slide.pointer(overPanel: false)
-        clock.advance(0.2)
-        XCTAssertTrue(slide.shown, "not instantly")
-        slide.pointer(overPanel: true)
-        clock.advance(1)
-        XCTAssertTrue(slide.shown, "the pointer came back in time")
-
-        slide.pointer(overPanel: false)
-        clock.advance(0.29)
-        XCTAssertTrue(slide.shown)
-        clock.advance(0.02)
-        XCTAssertFalse(slide.shown, "about 300 ms after the pointer left, not a second")
+    func testTheFilesCalloutFollowsTheWindowsHeight() {
+        // The room is the window under its toolbar and the line below it.
+        let bar = Theme.toolbarHeight + 1
+        XCTAssertGreaterThanOrEqual(SidebarBarPresentation.filesCalloutHeight(room: 900 - bar), 600)
+        let short = SidebarBarPresentation.filesCalloutHeight(room: 600 - bar)
+        XCTAssertGreaterThan(short, 300)
+        XCTAssertLessThanOrEqual(SidebarBarPresentation.filesCalloutTop + short, 600 - bar, "inside a 600-point window")
+        XCTAssertEqual(SidebarBarPresentation.filesCalloutHeight(room: 40), 0)
     }
 
-    func testTheWayToTheSidebarButtonDoesNotCloseIt() {
-        let (slide, clock) = slideOut()
-        slide.pointer(overBar: true)
-        clock.advance(0.2)
-        slide.pointer(overPanel: true)
-        slide.pointer(overBar: false)
-        // Up from the slide-out into the toolbar's left end.
-        slide.pointer(overToolbar: true)
-        slide.pointer(overPanel: false)
-        clock.advance(5)
-        XCTAssertTrue(slide.shown)
-        slide.pointer(overToolbar: false)
-        clock.advance(0.31)
-        XCTAssertFalse(slide.shown)
-
-        // The toolbar alone never opens it.
-        slide.pointer(overToolbar: true)
-        clock.advance(5)
-        XCTAssertFalse(slide.shown)
+    func testTheHistoryCalloutSitsByItsButtonAndStaysInTheWindow() {
+        XCTAssertEqual(SidebarBarPresentation.historyCalloutTop(button: 300, height: 400, room: 847), 284)
+        XCTAssertEqual(SidebarBarPresentation.historyCalloutTop(button: 500, height: 400, room: 547), 139, "moved up to fit")
+        XCTAssertEqual(SidebarBarPresentation.historyCalloutTop(button: 10, height: 100, room: 547), 8)
     }
 
-    func testAClickOnAMarkSwitchesWithoutOpeningIt() {
-        let (slide, clock) = slideOut()
-        slide.pointer(overBar: true)
-        clock.advance(0.1)
-        slide.markClicked()
-        clock.advance(5)
-        XCTAssertFalse(slide.shown, "the pointer that clicked is still on the bar")
-        slide.pointer(overBar: false)
-        slide.pointer(overBar: true)
-        clock.advance(0.2)
-        XCTAssertTrue(slide.shown, "left and came back: the hover opens it again")
-    }
-
-    func testTheLowerMarkOpensItAtOnceAndItStaysUntilThePointerHasBeenOnItAndLeft() {
-        let (slide, clock) = slideOut()
-        // By a key: the pointer is nowhere near.
-        slide.open()
-        XCTAssertTrue(slide.shown)
-        clock.advance(10)
-        XCTAssertTrue(slide.shown, "no pointer has left it")
-        slide.pointer(overPanel: true)
-        slide.pointer(overPanel: false)
-        clock.advance(0.31)
-        XCTAssertFalse(slide.shown)
-    }
-
-    func testCloseIsAtOnceAndTheHoverDoesNotReopenItUnderAPointerStillOnTheBar() {
-        let (slide, clock) = slideOut()
-        slide.pointer(overBar: true)
-        clock.advance(0.2)
-        XCTAssertTrue(slide.shown)
-        slide.close()
-        XCTAssertFalse(slide.shown, "Escape, or a conversation chosen")
-        clock.advance(5)
-        XCTAssertFalse(slide.shown)
-
-        // The slide-out covered the bar, so its hover had ended; the pointer is really still there.
-        slide.pointer(overBar: false)
-        slide.pointer(overBar: true)
-        clock.advance(0.2)
-        XCTAssertTrue(slide.shown)
-        slide.pointer(overPanel: true)
-        slide.pointer(overBar: false)
-        slide.pointerIsOverBar = { true }
-        slide.close()
-        slide.pointer(overPanel: false)
-        slide.pointer(overBar: true)
-        clock.advance(5)
-        XCTAssertFalse(slide.shown, "a row chosen over the bar's place does not bring it straight back")
-    }
-
-    func testATimedCloseWaitsWhileAStillPointerIsReallyOnIt() {
-        let (slide, clock) = slideOut()
-        var onPanel = true
-        slide.pointerIsOverPanel = { onPanel }
-        slide.pointer(overBar: true)
-        clock.advance(0.2)
-        // The slide-out covered the bar and the pointer has not moved: no hover says it is on the slide-out.
-        slide.pointer(overBar: false)
-        clock.advance(3)
-        XCTAssertTrue(slide.shown, "it does not close under a pointer resting on it")
-        onPanel = false
-        clock.advance(0.31)
-        XCTAssertFalse(slide.shown)
-    }
-
-    func testATimedCloseWaitsWhileAMenuOfItsIsUp() {
-        let (slide, clock) = slideOut()
-        var menuUp = true
-        slide.holdsOpen = { menuUp }
-        slide.pointer(overBar: true)
-        clock.advance(0.2)
-        slide.pointer(overBar: false)
-        clock.advance(2)
-        XCTAssertTrue(slide.shown)
-        menuUp = false
-        clock.advance(0.31)
-        XCTAssertFalse(slide.shown)
-    }
-
-    func testAClickElsewhereIsOutsideTheSlideOutAndTheToolbar() {
-        XCTAssertTrue(SlideOutEvents.isElsewhere(x: 400, fromTop: 300), "the chat beside it")
-        XCTAssertFalse(SlideOutEvents.isElsewhere(x: 200, fromTop: 300), "on the slide-out")
-        XCTAssertFalse(SlideOutEvents.isElsewhere(x: 90, fromTop: 26), "the sidebar button pins; it does not dismiss")
-        XCTAssertFalse(SlideOutEvents.isElsewhere(x: 900, fromTop: 26), "the toolbar")
+    func testABarTooltipGoesBesideItsButtonNeverOverTheBar() {
+        let window = CGRect(x: 100, y: 100, width: 1200, height: 800)
+        let button = CGRect(x: 108, y: 600, width: 32, height: 32)
+        let size = CGSize(width: 180, height: 22)
+        let tip = TipPlacement.frame(for: button, size: size, in: window, beside: SidebarBarPresentation.tipGap)
+        XCTAssertEqual(tip.minX, button.maxX + 14)
+        XCTAssertGreaterThan(tip.minX, window.minX + SidebarBarPresentation.width, "clear of the whole bar")
+        XCTAssertEqual(tip.midY, button.midY, "level with its button")
+        // By the window's foot it stays inside the window, and still beside the bar.
+        let low = TipPlacement.frame(
+            for: CGRect(x: 108, y: 102, width: 32, height: 14), size: size, in: window, beside: SidebarBarPresentation.tipGap)
+        XCTAssertGreaterThanOrEqual(low.minY, window.minY)
+        XCTAssertEqual(low.minX, tip.minX)
+        // Every other tip in the app is still under its control.
+        let under = TipPlacement.frame(for: button, size: size, in: window)
+        XCTAssertLessThan(under.maxY, button.minY)
     }
 
     // MARK: - in the real window
@@ -343,7 +266,8 @@ final class SidebarBarTests: XCTestCase {
         while Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
-    func testTheBarSitsUnderTheToolbarAndTheSlideOutMovesNothing() throws {
+
+    func testTheBarSitsUnderTheToolbarAndACalloutOpensBesideItAndMovesNothing() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("sidebar-bar-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
@@ -351,7 +275,8 @@ final class SidebarBarTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
         let settings = Settings(defaults: defaults)
-        let model = model(chats: three.map { var chat = $0; chat.folder = folder.path; return chat }, settings: settings)
+        let model = model(
+            chats: (three + [Self.ended(1)]).map { var chat = $0; chat.folder = folder.path; return chat }, settings: settings)
         model.relistDelay = .zero
         model.selected = 4
         model.apply(.chatHistory(ChatHistory(chat: 4, events: [
@@ -364,8 +289,8 @@ final class SidebarBarTests: XCTestCase {
         try "# Saved trails\n\nA page.".write(to: page, atomically: true, encoding: .utf8)
         model.openArtifact(file: page.path, in: 4)
 
-        let slide = SidebarSlideOut()
-        let host = NSHostingView(rootView: MainWindow(slideOut: slide)
+        let callouts = SidebarBarCallouts()
+        let host = NSHostingView(rootView: MainWindow(callouts: callouts)
             .environmentObject(model)
             .environmentObject(settings)
             .environmentObject(GatewaySupervisor(stateDir: folder.appendingPathComponent("state")))
@@ -376,13 +301,13 @@ final class SidebarBarTests: XCTestCase {
             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: Self.snapshotsLight ? .aqua : .darkAqua)
         defer { window.close() }
         spin(0.6)
         host.layoutSubtreeIfNeeded()
 
         // Open: no bar, and the columns as they are today.
-        XCTAssertNil(Self.find("sidebar-bar", in: host), "pinned, the sidebar is today's open sidebar")
+        XCTAssertNil(Self.find("sidebar-bar", in: host), "open, the sidebar is today's sidebar")
         let pinnedGrip = try XCTUnwrap(Self.frames(of: DividerGripView.self, in: host).first)
 
         model.toggleSidebar()
@@ -393,74 +318,126 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertEqual(barFrame.minX, 0, accuracy: 0.01, "at the window's left edge")
         XCTAssertEqual(barFrame.width, 48, accuracy: 0.01)
         // Window coordinates run up from the bottom: the bar's top is the toolbar's bottom line.
-        XCTAssertEqual(host.bounds.height - barFrame.maxY, Theme.toolbarHeight + 1, accuracy: 0.01, "under the toolbar")
+        let top = Theme.toolbarHeight + 1
+        XCTAssertEqual(host.bounds.height - barFrame.maxY, top, accuracy: 0.01, "under the toolbar")
         XCTAssertEqual(barFrame.minY, 0, accuracy: 0.01, "down to the window's foot")
-        XCTAssertNil(Self.find("sidebar-slide-out", in: host))
+        XCTAssertNil(Self.find(SidebarBarClicks.calloutName, in: host), "nothing is open until a click")
         let closedGrip = try XCTUnwrap(Self.frames(of: DividerGripView.self, in: host).first)
         XCTAssertEqual(closedGrip, pinnedGrip, "closing the sidebar widens the chat, not the viewer")
         let before = Self.frames(of: NSScrollView.self, in: host)
         XCTAssertGreaterThanOrEqual(before.count, 2, "the conversation's and the viewer's scroll views are there to compare")
         Self.snapshot(host, to: "sidebar-bar-closed")
 
-        // The lower section's mark: the slide-out, over the chat, and nothing else moves.
-        slide.open()
+        // Files: a tall callout beside the bar, and nothing else moves.
+        callouts.toggle(.files)
         spin(0.6)
         host.layoutSubtreeIfNeeded()
-        let panel = try XCTUnwrap(Self.find("sidebar-slide-out", in: host), "the Files mark opens the slide-out")
-        let panelFrame = panel.convert(panel.bounds, to: nil)
-        XCTAssertEqual(panelFrame.minX, 0, accuracy: 0.01)
-        XCTAssertEqual(panelFrame.width, 260, accuracy: 0.01)
-        XCTAssertEqual(host.bounds.height - panelFrame.maxY, Theme.toolbarHeight + 1, accuracy: 0.01, "its top meets the toolbar's bottom")
+        var callout = try XCTUnwrap(Self.find(SidebarBarClicks.calloutName, in: host), "Files opens its callout")
+        var frame = callout.convert(callout.bounds, to: nil)
+        XCTAssertEqual(frame.minX, 55, accuracy: 0.01, "beside the bar and its line, 6 points off")
+        XCTAssertFalse(frame.intersects(barFrame), "a callout never covers the bar")
+        XCTAssertEqual(frame.width, 320, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(frame.height, 600, "in a window 900 high")
+        XCTAssertEqual(host.bounds.height - frame.maxY, top + 78, accuracy: 0.01)
+        XCTAssertEqual(frame.minY, 55, accuracy: 0.01)
         XCTAssertEqual(Self.frames(of: DividerGripView.self, in: host).first, closedGrip, "the viewer did not move by a point")
         let after = Self.frames(of: NSScrollView.self, in: host)
-        for frame in before {
-            XCTAssertTrue(after.contains(frame), "a scroll view of the chat or the viewer moved: \(frame)")
+        for scroll in before {
+            XCTAssertTrue(after.contains(scroll), "a scroll view of the chat or the viewer moved: \(scroll)")
         }
-        Self.snapshot(host, to: "sidebar-bar-slide-out")
+        XCTAssertGreaterThan(after.count, before.count, "the callout's own list scrolls inside it")
+        Self.snapshot(host, to: "sidebar-bar-files")
 
-        // Choosing a conversation there switches and the slide-out is gone.
-        model.switchToConversation(slot: 0)
+        // A click: on the bar or the callout it is not outside; anywhere else it is.
+        let content = try XCTUnwrap(window.contentView)
+        XCTAssertFalse(SidebarBarClicks.isOutside(NSPoint(x: frame.midX, y: frame.midY), bar: bar, in: content))
+        XCTAssertFalse(SidebarBarClicks.isOutside(NSPoint(x: 24, y: 300), bar: bar, in: content))
+        XCTAssertTrue(SidebarBarClicks.isOutside(NSPoint(x: frame.maxX + 40, y: frame.midY), bar: bar, in: content))
+        XCTAssertTrue(SidebarBarClicks.isOutside(NSPoint(x: 24, y: host.bounds.height - 20), bar: bar, in: content), "the toolbar")
+
+        // A window 600 high: it fits inside and still scrolls.
+        window.setContentSize(NSSize(width: 1440, height: 600))
         spin(0.6)
         host.layoutSubtreeIfNeeded()
-        XCTAssertEqual(model.shownChat, 3)
-        XCTAssertNil(Self.find("sidebar-slide-out", in: host))
+        callout = try XCTUnwrap(Self.find(SidebarBarClicks.calloutName, in: host))
+        frame = callout.convert(callout.bounds, to: nil)
+        XCTAssertGreaterThanOrEqual(frame.minY, 0)
+        XCTAssertLessThanOrEqual(frame.maxY, host.bounds.height - top)
+        XCTAssertGreaterThan(frame.height, 300)
         XCTAssertNotNil(Self.find("sidebar-bar", in: host))
-
-        // Escape that nothing else used closes it.
-        slide.open()
+        window.setContentSize(NSSize(width: 1440, height: 900))
         spin(0.4)
-        XCTAssertTrue(slide.shown)
+
+        // History: Files closes, today's History list opens beside the bar.
+        callouts.toggle(.history)
+        spin(0.6)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(Self.all(SidebarBarClicks.calloutName, in: host).count, 1, "only one callout is open")
+        callout = try XCTUnwrap(Self.find(SidebarBarClicks.calloutName, in: host))
+        frame = callout.convert(callout.bounds, to: nil)
+        XCTAssertEqual(frame.minX, 55, accuracy: 0.01)
+        XCTAssertEqual(frame.width, 340, accuracy: 0.01, "the History list at its own width")
+        XCTAssertFalse(frame.intersects(barFrame))
+        XCTAssertGreaterThanOrEqual(frame.minY, 0)
+        Self.snapshot(host, to: "sidebar-bar-history")
+
+        // Escape that nothing else used closes it; so with the cursor in the composer.
         let escape = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
             isARepeat: false, keyCode: 53))
         window.sendEvent(escape)
-        spin(0.2)
-        XCTAssertFalse(slide.shown, "Escape closed the slide-out")
-
-        // The same with the cursor in the composer and a word half typed: the text view passes Escape on.
+        spin(0.3)
+        XCTAssertNil(callouts.open, "Escape closed History")
+        XCTAssertNil(Self.find(SidebarBarClicks.calloutName, in: host))
+        callouts.toggle(.files)
+        spin(0.4)
         let composer = try XCTUnwrap(Self.views(of: NSTextView.self, in: host).first { $0.isEditable })
         XCTAssertTrue(window.makeFirstResponder(composer))
-        composer.insertText("A questio", replacementRange: composer.selectedRange())
-        slide.open()
-        spin(0.4)
-        XCTAssertTrue(slide.shown)
-        XCTAssertTrue(window.firstResponder === composer, "the cursor is still in the composer")
         window.sendEvent(escape)
-        spin(0.2)
-        XCTAssertFalse(slide.shown, "Escape from the composer closed the slide-out")
+        spin(0.3)
+        XCTAssertNil(callouts.open, "Escape from the composer closed Files")
 
-        // Pinned while it is out: the slide-out is gone at once, and the bar with it.
-        slide.open()
+        // A file chosen closes Files.
+        callouts.toggle(.files)
+        spin(0.3)
+        let other = folder.appendingPathComponent("notes.md")
+        try "# Notes".write(to: other, atomically: true, encoding: .utf8)
+        model.openArtifact(file: other.path, in: 4)
+        spin(0.3)
+        XCTAssertNil(callouts.open, "choosing a file closes the callout")
+
+        // Another conversation closes it.
+        callouts.toggle(.files)
+        spin(0.3)
+        model.switchToConversation(slot: 0)
+        spin(0.6)
+        XCTAssertEqual(model.shownChat, 3)
+        XCTAssertNil(callouts.open)
+        XCTAssertNotNil(Self.find("sidebar-bar", in: host), "the bar stays")
+
+        // The toolbar's button opens the full sidebar: the callout and the bar go.
+        model.switchToConversation(slot: 1)
+        spin(0.6)
+        callouts.toggle(.history)
         spin(0.4)
-        XCTAssertTrue(slide.shown)
+        XCTAssertEqual(callouts.open, .history)
         model.toggleSidebar()
         spin(0.6)
         host.layoutSubtreeIfNeeded()
-        XCTAssertFalse(slide.shown, "pinning closes the slide-out")
-        XCTAssertNil(Self.find("sidebar-slide-out", in: host))
+        XCTAssertNil(callouts.open, "opening the sidebar closes the callout")
+        XCTAssertNil(Self.find(SidebarBarClicks.calloutName, in: host))
         XCTAssertNil(Self.find("sidebar-bar", in: host))
+        XCTAssertEqual(Self.frames(of: DividerGripView.self, in: host).first, pinnedGrip, "open again, exactly as before")
     }
+
+    private static func all(_ name: String, in view: NSView) -> [NSView] {
+        (view.identifier?.rawValue == name ? [view] : []) + view.subviews.flatMap { all(name, in: $0) }
+    }
+
+    /// `PORTICO_SNAPSHOT_LIGHT=1`: the pictures in the light appearance.
+    private static var snapshotsLight: Bool { ProcessInfo.processInfo.environment["PORTICO_SNAPSHOT_LIGHT"] == "1" }
+
 
     /// A picture of the window, for a look beside Bill's screens (kept only
     /// when `PORTICO_SNAPSHOT_DIR` names a folder).

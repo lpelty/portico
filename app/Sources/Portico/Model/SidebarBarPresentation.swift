@@ -1,23 +1,26 @@
 import Foundation
 
 // The narrow bar a closed sidebar leaves (v0.33, PORT-109; Bill's design,
-// Pen row CD): a mark for Main and each open thread, a context meter, the
-// lower section's mark, Settings and the avatar. Resting the pointer on it
-// slides the full sidebar out over the chat (`SidebarSlideOut`). The parts
-// here are pure, so the marks and the hover's timing are tested without a
-// window.
+// Pen row CE, and CD3 for the conversation buttons' states): a button for
+// Main and each open thread, New thread, the context meter between two
+// rules, History, Files, Settings and the avatar. Hover lights a button
+// and names it; a click acts; nothing opens under the pointer. History and
+// Files open as callouts beside the bar (`SidebarBarCallouts`). The parts
+// here are pure, so they are tested without a window.
 
 /// One conversation on the bar (CD3): Main's shows the first letter of the
 /// agent's name, a thread's its number.
 struct SidebarBarMark: Equatable, Identifiable {
     enum State: Equatable {
-        case idle, working, needsYou
+        case idle, working, needsYou, newReply
 
-        var word: String {
+        /// What VoiceOver adds to the name; nothing when idle.
+        var word: String? {
             switch self {
-            case .idle: "idle"
+            case .idle: nil
             case .working: "working"
             case .needsYou: "needs you"
+            case .newReply: "new reply"
             }
         }
     }
@@ -31,7 +34,8 @@ struct SidebarBarMark: Equatable, Identifiable {
     /// window's edge. Only one mark has it.
     let isCurrent: Bool
     let state: State
-    /// The hover's line: "Thread 2 · Onboarding copy · needs you · context 61%".
+    /// The tooltip: the name and what it is about, "Thread 2 · Onboarding
+    /// copy". State and context are on the bar, not in it (spec 11).
     let help: String
     /// What VoiceOver reads: "Thread 2, Onboarding copy, needs you".
     let spoken: String
@@ -53,6 +57,34 @@ enum SidebarBarPresentation {
     static let accentBarSize = CGSize(width: 3, height: 22)
     /// The spinner and the hourglass at a mark's corner.
     static let cornerSign: CGFloat = 10
+    /// The new-reply dot at the same corner: the sidebar's own, 7 points.
+    static let newReplyDot: CGFloat = 7
+    /// A callout sits this far right of the bar's edge (CE2, CE3), so it never covers the bar.
+    static let calloutGap: CGFloat = 6
+    /// The Files callout (CE3): 320 wide; its height follows the window,
+    /// this far under the toolbar and this far above the window's foot.
+    static let filesCalloutWidth: CGFloat = 320
+    static let filesCalloutTop: CGFloat = 78
+    static let filesCalloutBottom: CGFloat = 55
+    /// The History callout's top sits this far above its button's (CE2).
+    static let historyCalloutRise: CGFloat = 16
+    /// A tooltip sits this far right of its button: clear of the bar.
+    static let tipGap: CGFloat = 14
+
+    static let newThreadLabel = "New thread"
+    static let historyLabel = "History"
+    static let filesLabel = "Files"
+    static let settingsLabel = "Settings"
+
+    /// The Files callout's height in the room under the toolbar.
+    static func filesCalloutHeight(room: CGFloat) -> CGFloat {
+        max(0, room - filesCalloutTop - filesCalloutBottom)
+    }
+
+    /// Where the History callout's top goes: by its button, and wholly inside the room.
+    static func historyCalloutTop(button: CGFloat, height: CGFloat, room: CGFloat) -> CGFloat {
+        max(8, min(button - historyCalloutRise, room - height - 8))
+    }
 
     /// Main's letter: the first of the agent's name ("B" for Bill), "M"
     /// when the deployment gives no real name.
@@ -63,27 +95,24 @@ enum SidebarBarPresentation {
     /// The marks in the sidebar's order: Main, then the open threads by
     /// slot. `threads` is the sidebar's own list, so the mark that is
     /// current is the row the open sidebar draws as its card.
-    static func marks(
-        threads: ThreadsPresentation, agentName: String?, context: (Int) -> Double?, now: Date = Date()
-    ) -> [SidebarBarMark] {
+    static func marks(threads: ThreadsPresentation, agentName: String?, now: Date = Date()) -> [SidebarBarMark] {
         threads.rows(now: now, agentName: agentName).map { row in
             let state: SidebarBarMark.State
             switch row.status {
             case .needsYou: state = .needsYou
             case .working: state = .working
-            case .newReply, .lastReply, .none: state = .idle
+            case .newReply: state = .newReply
+            case .lastReply, .none: state = .idle
             }
             // A thread: its number, then its name. Main: "Bill (Main)", then the session's title.
             let name = row.isThread ? row.number ?? row.label : row.label
             let about = row.isThread ? (row.number == nil ? nil : row.label) : row.title
-            let newReply = row.status == .newReply ? "new reply" : nil
-            let percent = context(row.chat).map { "context \(Int($0.rounded()))%" }
             return SidebarBarMark(
                 chat: row.chat, slot: row.slot,
                 glyph: row.isThread ? "\(row.slot)" : mainGlyph(agentName: agentName),
                 isCurrent: row.isOpen, state: state,
-                help: [name, about, newReply ?? state.word, percent].compactMap { $0 }.joined(separator: " · "),
-                spoken: [name, about, newReply ?? (state == .idle ? nil : state.word)].compactMap { $0 }.joined(separator: ", "))
+                help: [name, about].compactMap { $0 }.joined(separator: " · "),
+                spoken: [name, about, state.word].compactMap { $0 }.joined(separator: ", "))
         }
     }
 
@@ -115,9 +144,26 @@ extension AppModel {
     /// the bar carries no marks there.
     func sidebarBarMarks(now: Date = Date()) -> [SidebarBarMark] {
         guard isSinglePresentation else { return [] }
-        return SidebarBarPresentation.marks(
-            threads: sidebarThreads, agentName: hello?.brand.agentName,
-            context: { self.contextPercent(for: $0) }, now: now)
+        return SidebarBarPresentation.marks(threads: sidebarThreads, agentName: hello?.brand.agentName, now: now)
+    }
+
+    /// New thread is on the bar where the sidebar has its row.
+    var sidebarBarShowsNewThread: Bool { isSinglePresentation && canOpenThread }
+
+    /// At the thread limit the plus is grey and a click does nothing (spec
+    /// 13); so too while one is opening, or with no connection.
+    var sidebarBarNewThreadEnabled: Bool {
+        connection == .connected && openingThread == nil && !threads.atLimit
+    }
+
+    /// The plus's tooltip: its name, or why it is grey at the limit.
+    var sidebarBarNewThreadHelp: String {
+        threads.atLimit ? NewThreadRow.limitSentence(limit: threads.limit) : SidebarBarPresentation.newThreadLabel
+    }
+
+    /// History is on the bar where the sidebar has its History row.
+    var sidebarBarShowsHistory: Bool {
+        isSinglePresentation && HistoryPresentation(sessions: earlierSessions, query: "").showsRow
     }
 
     /// The chat the bar's meter measures: the one whose mark is current.
@@ -126,134 +172,22 @@ extension AppModel {
     }
 }
 
-/// The slide-out's hover: when the full sidebar slides out over the chat
-/// and when it goes back (spec part 2). The views report where the pointer
-/// is; this decides. Timers come from `schedule`, so tests step them.
+/// The bar's two callouts (row CE): History and Files open beside the bar
+/// on a click, one at a time. Nothing opens on hover.
 @MainActor
-final class SidebarSlideOut: ObservableObject {
-    /// The spec's starting numbers: a first setting, to be tuned in use.
-    static let restBeforeOpening: TimeInterval = 0.15
-    static let slideDuration: TimeInterval = 0.18
-    static let leaveBeforeClosing: TimeInterval = 0.30
-    /// The slid-out sidebar's width (spec 9).
-    static let width: CGFloat = 260
+final class SidebarBarCallouts: ObservableObject {
+    enum Kind: Hashable { case history, files }
 
-    typealias Cancel = @MainActor () -> Void
-    typealias Schedule = @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Cancel
+    @Published private(set) var open: Kind?
 
-    @Published private(set) var shown = false
-
-    /// Something of the slide-out's is still up (a menu, a popover, a name
-    /// being typed): a timed close waits and asks again.
-    var holdsOpen: @MainActor () -> Bool = { false }
-    /// Where the pointer really is, asked when the slide-out goes: the
-    /// slide-out lies over the bar, so the bar's own hover cannot say.
-    /// `nil` falls back to the bar's last hover.
-    var pointerIsOverBar: (@MainActor () -> Bool)?
-    /// The same for the slide-out, asked before a timed close: a pointer
-    /// that has not moved since the slide-out arrived under it has sent no
-    /// hover, and is on it all the same.
-    var pointerIsOverPanel: (@MainActor () -> Bool)?
-
-    private let schedule: Schedule
-    private var overBar = false
-    private var overPanel = false
-    private var overToolbar = false
-    /// Opened by a click or a key, with the pointer not yet on it: it stays
-    /// until the pointer has been on it and left, Escape, or a click elsewhere.
-    private var held = false
-    /// A mark was clicked: the hover does not open the slide-out until the
-    /// pointer has left the bar and come back (spec 17).
-    private var hoverSpent = false
-    private var pendingOpen: Cancel?
-    private var pendingClose: Cancel?
-
-    init(schedule: @escaping Schedule = SidebarSlideOut.onMainQueue) {
-        self.schedule = schedule
+    /// A click on a callout's button: it opens, the other one closes; a
+    /// second click on the open one's button closes it.
+    func toggle(_ kind: Kind) {
+        open = open == kind ? nil : kind
     }
 
-    static let onMainQueue: Schedule = { delay, work in
-        let item = DispatchWorkItem { MainActor.assumeIsolated { work() } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
-        return { item.cancel() }
-    }
-
-    /// The pointer is on the slide-out, the bar, or (while it is out) the
-    /// toolbar's left end, which is the way to the sidebar button (spec 14).
-    private var inside: Bool { overBar || overPanel || (shown && overToolbar) }
-
-    func pointer(overBar now: Bool) {
-        overBar = now
-        if !now { hoverSpent = false }
-        pointerMoved()
-    }
-
-    func pointer(overPanel now: Bool) {
-        overPanel = now
-        if now { held = false }
-        pointerMoved()
-    }
-
-    func pointer(overToolbar now: Bool) {
-        overToolbar = now
-        pointerMoved()
-    }
-
-    private func pointerMoved() {
-        if inside {
-            pendingClose?()
-            pendingClose = nil
-            if !shown, overBar, !hoverSpent, pendingOpen == nil {
-                pendingOpen = schedule(Self.restBeforeOpening) { [weak self] in
-                    guard let self else { return }
-                    self.pendingOpen = nil
-                    if self.overBar, !self.hoverSpent { self.shown = true }
-                }
-            }
-        } else {
-            pendingOpen?()
-            pendingOpen = nil
-            if shown, !held { closeAfterLeaving() }
-        }
-    }
-
-    private func closeAfterLeaving() {
-        guard pendingClose == nil else { return }
-        pendingClose = schedule(Self.leaveBeforeClosing) { [weak self] in
-            guard let self else { return }
-            self.pendingClose = nil
-            guard self.shown, !self.inside, !self.held else { return }
-            if self.holdsOpen() || self.pointerIsOverPanel?() == true { self.closeAfterLeaving() } else { self.shown = false }
-        }
-    }
-
-    /// A click on a conversation mark: it switches, and the slide-out does
-    /// not open under the pointer that clicked.
-    func markClicked() {
-        pendingOpen?()
-        pendingOpen = nil
-        hoverSpent = true
-    }
-
-    /// The lower section's mark, by a click or a key: out at once.
-    func open() {
-        pendingOpen?()
-        pendingOpen = nil
-        pendingClose?()
-        pendingClose = nil
-        held = !overPanel
-        shown = true
-    }
-
-    /// Escape, a conversation chosen, a click elsewhere, the sidebar pinned: gone at once.
+    /// Something chosen in it, Escape, a click outside, another bar button.
     func close() {
-        pendingOpen?()
-        pendingOpen = nil
-        pendingClose?()
-        pendingClose = nil
-        held = false
-        // The pointer may still be on the bar: it must leave before a hover opens it again.
-        hoverSpent = pointerIsOverBar?() ?? overBar
-        shown = false
+        if open != nil { open = nil }
     }
 }

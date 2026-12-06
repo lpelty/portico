@@ -14,13 +14,12 @@ struct MainWindow: View {
     @Environment(\.openSettings) private var openSettings
     /// The width a column had when its divider drag began.
     @State private var dragStart: CGFloat?
-    /// v0.33 (PORT-109): the closed sidebar's slide-out, for the bar, the
-    /// toolbar and the panel alike.
-    @StateObject private var slideOut: SidebarSlideOut
+    /// v0.33 (PORT-109): which of the narrow bar's callouts is open.
+    @StateObject private var callouts: SidebarBarCallouts
 
-    /// `slideOut`: a test's own, so it can open it without a pointer.
-    init(slideOut: @autoclosure @escaping () -> SidebarSlideOut = SidebarSlideOut()) {
-        _slideOut = StateObject(wrappedValue: slideOut())
+    /// `callouts`: a test's own, so it can open one without a pointer.
+    init(callouts: @autoclosure @escaping () -> SidebarBarCallouts = SidebarBarCallouts()) {
+        _callouts = StateObject(wrappedValue: callouts())
     }
     /// v0.28: the viewer divider's grip is centred on its line, as the
     /// sidebar's is. It is an AppKit view over the window (`DividerGrip`),
@@ -106,12 +105,21 @@ struct MainWindow: View {
             }
         }
         .background(Theme.window)
-        .environmentObject(slideOut)
-        // Pinned, or another conversation chosen: the slide-out is gone at once (spec 15, 19).
-        .onChange(of: model.sidebarVisible) { slideOut.close() }
-        .onChange(of: model.shownChat) { slideOut.close() }
-        // Escape that nothing else used closes the slide-out (spec 15).
-        .onExitCommand { if slideOut.shown { slideOut.close() } }
+        .environmentObject(callouts)
+        // A callout closes when something in it is chosen (a session, a
+        // file), and when what it sits beside goes or changes (spec 20).
+        .onChange(of: model.sidebarVisible) { callouts.close() }
+        .onChange(of: model.shownChat) { callouts.close() }
+        .onChange(of: model.localShows) { callouts.close() }
+        .onChange(of: model.quickOpenShown) { callouts.close() }
+        .onChange(of: model.documentMode) { callouts.close() }
+        // Escape that nothing else used closes the open callout (spec 20).
+        .onExitCommand { callouts.close() }
+        .environment(\.unusedEscape) { [callouts] in
+            guard callouts.open != nil else { return false }
+            callouts.close()
+            return true
+        }
         .askToLogDialog(model)
         .teamShareDialog(model)
         .newSpaceSheet(model)
@@ -188,8 +196,7 @@ struct SidebarColumn: View {
     }
 }
 
-/// The sidebar below the traffic lights' band: the pinned sidebar's and
-/// the slide-out's alike (v0.33: it is the same sidebar, spec 12).
+/// The sidebar below the traffic lights' band.
 struct SidebarContent: View {
     @EnvironmentObject private var model: AppModel
 
@@ -225,17 +232,13 @@ struct SidebarContent: View {
 /// The middle column: the toolbar, the status strip, the conversation.
 struct MainColumn: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var slideOut: SidebarSlideOut
-
-    /// The slide: a quick start and a soft landing (the prototype's curve).
-    static let slide = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: SidebarSlideOut.slideDuration)
 
     var body: some View {
         VStack(spacing: 0) {
             MainToolbar()
             Rectangle().fill(Theme.borderSubtle).frame(height: 1)
             // v0.33 (PORT-109): a closed sidebar leaves its bar here, under
-            // the toolbar, and the slide-out lies over what is beside it.
+            // the toolbar; its callouts lie over what is beside it.
             HStack(spacing: 0) {
                 if model.sidebarBarShown {
                     SidebarBar()
@@ -248,15 +251,9 @@ struct MainColumn: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .overlay(alignment: .topLeading) {
-                if slideOut.shown, model.sidebarBarShown {
-                    SidebarSlideOutPanel()
-                        .transition(.move(edge: .leading))
-                }
+            .overlayPreferenceValue(SidebarBarCalloutAnchors.self) { anchors in
+                SidebarBarCalloutLayer(anchors: anchors)
             }
-            .animation(Self.slide, value: slideOut.shown)
-            // The moving panel never shows over the toolbar or past the window's edge.
-            .clipped()
         }
         .background(Theme.window)
     }
@@ -288,7 +285,6 @@ struct MainColumn: View {
 /// there is none: it drags the window, and a double-click zooms it (v0.31).
 struct MainToolbar: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var slideOut: SidebarSlideOut
     /// The header image follows the window's appearance (v0.26.7).
     @Environment(\.colorScheme) private var colorScheme
 
@@ -310,13 +306,6 @@ struct MainToolbar: View {
         .padding(.trailing, 16)
         .frame(height: Theme.toolbarHeight)
         .frame(maxWidth: .infinity)
-        // v0.33: the toolbar's left end is the way from the slide-out to
-        // the sidebar button; the pointer there keeps the slide-out (spec 14).
-        .background(alignment: .leading) {
-            Color.clear
-                .frame(width: SidebarSlideOut.width)
-                .onHover { slideOut.pointer(overToolbar: $0) }
-        }
         .standsInForTitleBar()
     }
 

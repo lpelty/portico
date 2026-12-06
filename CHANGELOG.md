@@ -2,23 +2,25 @@
 
 ## v0.33.0 (2026-12-05)
 
-- **A closed sidebar leaves a narrow bar.** With the sidebar closed, a
-  48-point bar stays at the window's left edge, under the toolbar. It
-  shows a mark for Main (the first letter of the agent's name) and for
-  each open thread (its number), the context of the conversation you are
-  in, a Files mark, Settings and your initial. A working conversation has
-  a spinner at its mark's corner, one that needs you turns amber with an
-  hourglass, and the one you are in has an accent bar at the window's
-  edge. A click on a mark switches to that conversation (PORT-109).
-- **Resting on the bar slides the sidebar out.** After about 150 ms the
-  full sidebar slides out over the chat, under the toolbar; the chat and
-  the viewer do not move. It goes back about 300 ms after the pointer
-  leaves, and at once on choosing a conversation, on a click elsewhere,
-  or on Escape when nothing else is using Escape (the command list, an
-  input method, the editor and read-aloud keep theirs; Escape typed in
-  the message box closes it). The Files mark opens it with a click. The toolbar's sidebar
-  button pins the sidebar open as before. Focus hides the bar, as it
-  hides the sidebar (PORT-109).
+- **A closed sidebar leaves a narrow bar of buttons.** With the sidebar
+  closed, a 48-point bar stays at the window's left edge, under the
+  toolbar: a button for Main (the first letter of the agent's name) and
+  for each open thread (its number), New thread, the context of the
+  conversation you are in, History, Files, Settings and your initial. A
+  working conversation has a spinner at its button's corner, one with a
+  new reply a dot, one that needs you turns amber with an hourglass, and
+  the one you are in has an accent bar at the window's edge. A click on a
+  conversation's button switches to it. At the thread limit New thread is
+  grey and its tooltip says why. Focus hides the bar, as it hides the
+  sidebar (PORT-109).
+- **Nothing opens on hover.** Resting the pointer on a button lights it
+  and shows its name beside the bar. History and Files open on a click,
+  as panels beside the bar: History is the list of ended sessions; Files
+  is the sidebar's whole Files section, as tall as the window allows,
+  scrolling inside. A panel closes when you choose a session or a file,
+  click outside it, click its button again, or press Escape when nothing
+  else is using Escape. The full sidebar opens only from the toolbar's
+  sidebar button, as before (PORT-109).
 
 ## v0.32.0 (2026-12-03)
 
