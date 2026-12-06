@@ -133,7 +133,7 @@ final class SidebarBarTests: XCTestCase {
 
     // MARK: - when the bar is drawn
 
-    func testClosedMeansTheBarAndFocusHidesIt() {
+    func testAClosedSidebarLeavesTheBarOnceThereIsASession() {
         let model = model(chats: three)
         model.selected = 3
         XCTAssertFalse(model.sidebarBarShown, "the sidebar is open")
@@ -148,7 +148,7 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertFalse(empty.sidebarBarShown, "before the first session there is nothing for a bar to show")
     }
 
-    func testFocusHidesTheBarAsItHidesTheSidebar() throws {
+    func testFocusClosesTheSidebarAndTheBarStays() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("sidebar-bar-focus-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
@@ -156,14 +156,39 @@ final class SidebarBarTests: XCTestCase {
         try "# A page".write(to: page, atomically: true, encoding: .utf8)
         let model = model(chats: three)
         model.selected = 3
-        model.toggleSidebar()
         model.openArtifact(file: page.path, in: 3)
-        XCTAssertTrue(model.sidebarBarShown, "closed, with the viewer up")
+        XCTAssertFalse(model.sidebarBarShown, "the sidebar is open")
         model.toggleFocus(chat: 3)
         XCTAssertTrue(model.layoutFocused)
-        XCTAssertFalse(model.sidebarBarShown, "focus is the conversation and the viewer alone")
+        XCTAssertTrue(model.sidebarBarShown, "focus closes the sidebar, and a closed sidebar always leaves its bar")
         model.toggleFocus(chat: 3)
-        XCTAssertTrue(model.sidebarBarShown, "out of focus the closed sidebar's bar is back")
+        XCTAssertFalse(model.sidebarBarShown, "out of focus the sidebar is back, as it was")
+        // Closed before focus: the bar before, in and after.
+        model.toggleSidebar()
+        XCTAssertTrue(model.sidebarBarShown)
+        model.toggleFocus(chat: 3)
+        XCTAssertTrue(model.sidebarBarShown)
+        model.toggleFocus(chat: 3)
+        XCTAssertTrue(model.sidebarBarShown)
+    }
+
+    /// The toolbar over a narrow conversation (focus goes down to 320
+    /// points): a name is shown whole or not at all.
+    func testTheToolbarDropsItsNamesWholeToFitANarrowColumn() {
+        let model = model(chats: [Self.main()])
+        model.selected = 3
+        model.toggleSidebar()
+        func ideal(_ fit: ToolbarLayout.Fit) -> CGFloat {
+            NSHostingView(rootView: ToolbarRow(fit: fit).fixedSize().environmentObject(model)).fittingSize.width
+        }
+        let full = ideal(.full), noName = ideal(.noBrandName), icons = ideal(.icons)
+        XCTAssertGreaterThan(full, noName, "the brand's name goes first")
+        XCTAssertGreaterThan(noName, icons, "then the space's")
+        XCTAssertLessThanOrEqual(full, ColumnWidths.conversationMinimum, "everything fits the ordinary narrowest column")
+        XCTAssertGreaterThan(full, ColumnWidths.focusConversationMinimum, "but not focus's narrowest: there the brand's name goes")
+        XCTAssertLessThanOrEqual(noName, ColumnWidths.focusConversationMinimum, "and the space's name stays whole")
+        XCTAssertGreaterThan(icons, 100, "laid out")
+    }
     }
 
     // MARK: - New thread, History, the callouts
@@ -429,6 +454,18 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertNil(Self.find(SidebarBarClicks.calloutName, in: host))
         XCTAssertNil(Self.find("sidebar-bar", in: host))
         XCTAssertEqual(Self.frames(of: DividerGripView.self, in: host).first, pinnedGrip, "open again, exactly as before")
+
+        // Focus closes the sidebar: the bar is there, beside a conversation that keeps focus's width.
+        window.setContentSize(NSSize(width: 1200, height: 900))
+        model.toggleFocus(chat: 4)
+        spin(0.6)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertTrue(model.layoutFocused)
+        let focusBar = try XCTUnwrap(Self.find("sidebar-bar", in: host), "in focus the bar stays")
+        XCTAssertEqual(focusBar.convert(focusBar.bounds, to: nil).width, 48, accuracy: 0.01)
+        let focusGrip = try XCTUnwrap(Self.frames(of: DividerGripView.self, in: host).first)
+        XCTAssertEqual(focusGrip.midX, 49 + ColumnWidths.focusConversationMinimum, accuracy: 1.5, "the bar, then the conversation at its focus width")
+        Self.snapshot(host, to: "sidebar-bar-focus")
     }
 
     private static func all(_ name: String, in view: NSView) -> [NSView] {

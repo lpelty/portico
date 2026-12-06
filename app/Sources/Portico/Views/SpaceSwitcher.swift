@@ -12,6 +12,12 @@ enum ToolbarLayout {
         case sidebarToggle, brand, switcher, spacer, viewerToggle
     }
 
+    /// How much the toolbar shows, widest first (v0.33): everything; the
+    /// brand's mark without its name; and the space's icon without its name.
+    enum Fit: CaseIterable {
+        case full, noBrandName, icons
+    }
+
     /// The gap between the brand and the switcher: 26 pt, as drawn in Pen (v0.13 decision 6; was 6).
     static let brandToSwitcherGap: CGFloat = 26
 
@@ -172,6 +178,8 @@ struct SpaceMenuState: Equatable {
 /// The pill after the brand: the open space's icon and name, or Work. A dot
 /// when any space has something new. Its menu is a popover.
 struct SpaceSwitcher: View {
+    /// False in a very narrow toolbar: the icon and the chevron alone.
+    var showsTitle = true
     @EnvironmentObject private var model: AppModel
     @State private var open = false
     @State private var pendingRemove: SpaceInfo?
@@ -190,12 +198,14 @@ struct SpaceSwitcher: View {
                         .font(Theme.iconFont(12))
                         .foregroundStyle(Theme.text2)
                 }
-                Text(current?.title ?? "Work")
-                    .scaledFont(12.5, weight: .medium)
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: ToolbarLayout.switcherTitleMaxWidth, alignment: .leading)
+                if showsTitle {
+                    Text(current?.title ?? "Work")
+                        .scaledFont(12.5, weight: .medium)
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: ToolbarLayout.switcherTitleMaxWidth, alignment: .leading)
+                }
                 if anyNew { Circle().fill(Theme.accent).frame(width: 6, height: 6) }
                 Image(systemName: "chevron.down")
                     .font(Theme.iconFont(8, weight: .semibold))

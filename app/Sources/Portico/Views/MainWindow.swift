@@ -84,7 +84,7 @@ struct MainWindow: View {
                             // In focus the drag moves focus's own split; the widths to come back to stay as they were.
                             guard !focused else {
                                 settings.focusConversationWidth = ColumnWidths.focusConversation(
-                                    viewer: start - dx, window: geometry.size.width)
+                                    viewer: start - dx, window: geometry.size.width - barWidth)
                                 return
                             }
                             settings.setViewerWidth(
@@ -163,7 +163,10 @@ struct MainWindow: View {
     /// The remembered widths of the columns that are shown, fitted to the
     /// window; in focus, no sidebar and the viewer's focus width.
     private func columnWidths(window: CGFloat) -> (sidebar: CGFloat?, viewer: CGFloat?) {
-        if focused { return (nil, ColumnWidths.focusViewer(window: window, conversation: settings.focusConversationWidth)) }
+        // In focus the bar stands beside the conversation, which keeps its own width.
+        if focused {
+            return (nil, ColumnWidths.focusViewer(window: window - barWidth, conversation: settings.focusConversationWidth))
+        }
         return ColumnWidths.fit(
             sidebar: model.sidebarShown ? settings.sidebarWidth : nil,
             viewer: viewerShown ? settings.viewerWidth(for: viewerFit) : nil,
@@ -284,6 +287,23 @@ struct MainColumn: View {
 /// names the session. The whole bar stands in for the title bar, since
 /// there is none: it drags the window, and a double-click zooms it (v0.31).
 struct MainToolbar: View {
+    var body: some View {
+        // v0.33: a narrow column drops the brand's name, then the space's,
+        // whole; no name is ever squeezed to "…" beside empty room.
+        ViewThatFits(in: .horizontal) {
+            ForEach(ToolbarLayout.Fit.allCases, id: \.self) { fit in
+                ToolbarRow(fit: fit)
+            }
+        }
+        .frame(height: Theme.toolbarHeight)
+        .frame(maxWidth: .infinity)
+        .standsInForTitleBar()
+    }
+}
+
+/// The toolbar's row at one fit, its names at their whole width.
+struct ToolbarRow: View {
+    let fit: ToolbarLayout.Fit
     @EnvironmentObject private var model: AppModel
     /// The header image follows the window's appearance (v0.26.7).
     @Environment(\.colorScheme) private var colorScheme
@@ -304,9 +324,6 @@ struct MainToolbar: View {
         }
         .padding(.leading, model.sidebarShown ? 16 : Theme.trafficLightsInset)
         .padding(.trailing, 16)
-        .frame(height: Theme.toolbarHeight)
-        .frame(maxWidth: .infinity)
-        .standsInForTitleBar()
     }
 
     @ViewBuilder
@@ -320,23 +337,27 @@ struct MainToolbar: View {
             .disabled(model.awaitingFirstSession)
         case .brand:
             HStack(spacing: 8) {
-                if let header = model.brand.headerImage(light: colorScheme == .light) {
+                if fit == .full, let header = model.brand.headerImage(light: colorScheme == .light) {
                     HeaderImage(image: header, label: model.brand.name)
                 } else {
                     BrandMark(brand: model.brand)
-                    Text(model.brand.name)
-                        .scaledFont(13, weight: .semibold)
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    if fit == .full {
+                        Text(model.brand.name)
+                            .scaledFont(13, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(model.brand.name)
             // The brand is not a control: a press or a double-click on it
             // goes through to the title bar's stand-in behind (v0.31).
             .allowsHitTesting(false)
         case .switcher:
-            // The brand's name truncates first when the column is narrow.
-            SpaceSwitcher().layoutPriority(1)
+            // The brand's name goes first when the column is narrow, then the space's.
+            SpaceSwitcher(showsTitle: fit != .icons).fixedSize()
         case .spacer:
             Spacer(minLength: 0)
         case .viewerToggle:

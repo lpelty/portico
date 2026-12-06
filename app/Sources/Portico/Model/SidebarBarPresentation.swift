@@ -132,11 +132,12 @@ extension AppModel {
         return isFocused(chat: chat) && viewerColumnShown
     }
 
-    /// The narrow bar is drawn: the sidebar is closed, there is a session
-    /// for it to show, and focus has not taken the window (focus hides the
-    /// bar as it hides the sidebar).
+    /// The narrow bar is drawn whenever the sidebar is closed and there is
+    /// a session for it to show: in Focus too, which closes the sidebar
+    /// (Larry, 2026-12-05: "the mini bar should always be visible when the
+    /// left panel is minimized").
     var sidebarBarShown: Bool {
-        !sidebarVisible && !awaitingFirstSession && !layoutFocused
+        !sidebarVisible && !awaitingFirstSession
     }
 
     /// The bar's conversation marks. One live session at a time gives Main

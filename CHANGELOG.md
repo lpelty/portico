@@ -11,8 +11,13 @@
   new reply a dot, one that needs you turns amber with an hourglass, and
   the one you are in has an accent bar at the window's edge. A click on a
   conversation's button switches to it. At the thread limit New thread is
-  grey and its tooltip says why. Focus hides the bar, as it hides the
-  sidebar (PORT-109).
+  grey and its tooltip says why. The bar is there whenever the sidebar is
+  closed, in Focus too (PORT-109).
+- **The toolbar fits a narrow column.** Where the brand's name and the
+  space's do not both fit over the conversation (Focus can make it 320
+  points wide), the brand's name goes and its mark stays; narrower still,
+  the space's name goes and its icon stays. No name is cut to "…" beside
+  empty room (PORT-109).
 - **Nothing opens on hover.** Resting the pointer on a button lights it
   and shows its name beside the bar. History and Files open on a click,
   as panels beside the bar: History is the list of ended sessions; Files
