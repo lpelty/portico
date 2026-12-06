@@ -127,7 +127,8 @@ struct MainWindow: View {
         .onExitCommand { callouts.close() }
         .environment(\.unusedEscape) { [callouts] in
             guard callouts.open != nil else { return false }
-            callouts.close()
+            // The composer's key handler runs inside a view update: close after it.
+            DispatchQueue.main.async { callouts.close() }
             return true
         }
         .askToLogDialog(model)
