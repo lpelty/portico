@@ -101,7 +101,16 @@ struct MainWindow: View {
                         })
                         .frame(width: Self.viewerGrip)
                         .padding(.leading, Self.viewerGripLeading(window: geometry.size.width, viewer: viewer))
+                        // An open callout can lie over the grip (focus): the press is the callout's.
+                        .allowsHitTesting(callouts.open == nil)
                 }
+            }
+            // The bar's callouts lie over everything beside the bar: the
+            // conversation and, where that is narrow (focus), the viewer
+            // and its divider's grip. Drawn last, from under the toolbar.
+            .overlayPreferenceValue(SidebarBarCalloutAnchors.self) { anchors in
+                SidebarBarCalloutLayer(anchors: anchors)
+                    .padding(.top, Theme.toolbarHeight + 1)
             }
         }
         .background(Theme.window)
@@ -241,7 +250,7 @@ struct MainColumn: View {
             MainToolbar()
             Rectangle().fill(Theme.borderSubtle).frame(height: 1)
             // v0.33 (PORT-109): a closed sidebar leaves its bar here, under
-            // the toolbar; its callouts lie over what is beside it.
+            // the toolbar; `MainWindow` draws its callouts over the window.
             HStack(spacing: 0) {
                 if model.sidebarBarShown {
                     SidebarBar()
@@ -253,9 +262,6 @@ struct MainColumn: View {
                     content
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            }
-            .overlayPreferenceValue(SidebarBarCalloutAnchors.self) { anchors in
-                SidebarBarCalloutLayer(anchors: anchors)
             }
         }
         .background(Theme.window)

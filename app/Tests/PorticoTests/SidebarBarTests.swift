@@ -163,6 +163,12 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertTrue(model.sidebarBarShown, "focus closes the sidebar, and a closed sidebar always leaves its bar")
         model.toggleFocus(chat: 3)
         XCTAssertFalse(model.sidebarBarShown, "out of focus the sidebar is back, as it was")
+        // Focus belongs to one conversation: switching from the bar leaves it, as any switch does.
+        model.toggleFocus(chat: 3)
+        model.switchToConversation(slot: 1)
+        XCTAssertFalse(model.layoutFocused)
+        XCTAssertTrue(model.sidebarVisible, "the sidebar was open before focus, so it is back")
+        model.selected = 3
         // Closed before focus: the bar before, in and after.
         model.toggleSidebar()
         XCTAssertTrue(model.sidebarBarShown)
@@ -184,9 +190,9 @@ final class SidebarBarTests: XCTestCase {
         let full = ideal(.full), noName = ideal(.noBrandName), icons = ideal(.icons)
         XCTAssertGreaterThan(full, noName, "the brand's name goes first")
         XCTAssertGreaterThan(noName, icons, "then the space's")
-        XCTAssertLessThanOrEqual(full, ColumnWidths.conversationMinimum, "everything fits the ordinary narrowest column")
-        XCTAssertGreaterThan(full, ColumnWidths.focusConversationMinimum, "but not focus's narrowest: there the brand's name goes")
-        XCTAssertLessThanOrEqual(noName, ColumnWidths.focusConversationMinimum, "and the space's name stays whole")
+        // The toolbar spans the bar and the conversation: focus's narrowest is the bar, its line and 320.
+        let focusNarrowest = SidebarBarPresentation.width + 1 + ColumnWidths.focusConversationMinimum
+        XCTAssertLessThanOrEqual(full, focusNarrowest, "at the default text size both names fit focus's narrowest toolbar")
         XCTAssertGreaterThan(icons, 100, "laid out")
     }
 
@@ -465,6 +471,25 @@ final class SidebarBarTests: XCTestCase {
         let focusGrip = try XCTUnwrap(Self.frames(of: DividerGripView.self, in: host).first)
         XCTAssertEqual(focusGrip.midX, 49 + ColumnWidths.focusConversationMinimum, accuracy: 1.5, "the bar, then the conversation at its focus width")
         Self.snapshot(host, to: "sidebar-bar-focus")
+
+        // A callout in focus is wider than the room beside the bar: it lies over the viewer and the grip.
+        for kind in [SidebarBarCallouts.Kind.history, .files] {
+            callouts.toggle(kind)
+            spin(0.5)
+            host.layoutSubtreeIfNeeded()
+            let panel = try XCTUnwrap(Self.find("sidebar-bar-callout", in: host), "\(kind) opens in focus")
+            let frame = panel.convert(panel.bounds, to: nil)
+            XCTAssertGreaterThan(frame.maxX, focusGrip.minX, "\(kind) reaches past the divider's grip")
+            let overGrip = NSPoint(x: focusGrip.midX, y: frame.midY)
+            let hit = host.hitTest(host.convert(overGrip, from: nil))
+            XCTAssertNotNil(hit)
+            XCTAssertFalse(hit is DividerGripView, "a press on the \(kind) callout over the grip reaches the callout, not the divider")
+            Self.snapshot(host, to: "sidebar-bar-focus-\(kind)")
+            callouts.close()
+            spin(0.3)
+        }
+        let bare = host.hitTest(host.convert(NSPoint(x: focusGrip.midX, y: focusGrip.midY), from: nil))
+        XCTAssertTrue(bare is DividerGripView, "with no callout the grip is there to press")
     }
 
     private static func all(_ name: String, in view: NSView) -> [NSView] {
