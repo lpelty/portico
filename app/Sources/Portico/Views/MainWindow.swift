@@ -14,6 +14,13 @@ struct MainWindow: View {
     @Environment(\.openSettings) private var openSettings
     /// The width a column had when its divider drag began.
     @State private var dragStart: CGFloat?
+    /// v0.33 (PORT-109): which of the narrow bar's callouts is open.
+    @StateObject private var callouts: SidebarBarCallouts
+
+    /// `callouts`: a test's own, so it can open one without a pointer.
+    init(callouts: @autoclosure @escaping () -> SidebarBarCallouts = SidebarBarCallouts()) {
+        _callouts = StateObject(wrappedValue: callouts())
+    }
     /// v0.28: the viewer divider's grip is centred on its line, as the
     /// sidebar's is. It is an AppKit view over the window (`DividerGrip`),
     /// so the web view no longer takes the half over it (v0.14 kept the
@@ -69,7 +76,10 @@ struct MainWindow: View {
                 }
             }
             .overlay(alignment: .leading) {
-                if let viewer = widths.viewer {
+                // A callout that lies over the grip (focus) takes its place: no grip under it to press or to set the cursor.
+                if let viewer = widths.viewer,
+                   !SidebarBarPresentation.calloutCovers(
+                    callouts.open, gripLeading: Self.viewerGripLeading(window: geometry.size.width, viewer: viewer)) {
                     DividerGrip(
                         onDrag: { dx in
                             let start = dragStart ?? viewer
@@ -77,11 +87,11 @@ struct MainWindow: View {
                             // In focus the drag moves focus's own split; the widths to come back to stay as they were.
                             guard !focused else {
                                 settings.focusConversationWidth = ColumnWidths.focusConversation(
-                                    viewer: start - dx, window: geometry.size.width)
+                                    viewer: start - dx, window: geometry.size.width - barWidth)
                                 return
                             }
                             settings.setViewerWidth(
-                                ColumnWidths.clampViewer(start - dx, sidebar: widths.sidebar ?? 0, window: geometry.size.width),
+                                ColumnWidths.clampViewer(start - dx, sidebar: widths.sidebar ?? barWidth, window: geometry.size.width),
                                 for: viewerFit)
                         },
                         onEnd: { dragStart = nil },
@@ -96,8 +106,31 @@ struct MainWindow: View {
                         .padding(.leading, Self.viewerGripLeading(window: geometry.size.width, viewer: viewer))
                 }
             }
+            // The bar's callouts lie over everything beside the bar: the
+            // conversation and, where that is narrow (focus), the viewer
+            // and its divider's grip. Drawn last, from under the toolbar.
+            .overlayPreferenceValue(SidebarBarCalloutAnchors.self) { anchors in
+                SidebarBarCalloutLayer(anchors: anchors)
+                    .padding(.top, Theme.toolbarHeight + 1)
+            }
         }
         .background(Theme.window)
+        .environmentObject(callouts)
+        // A callout closes when something in it is chosen (a session, a
+        // file), and when what it sits beside goes or changes (spec 20).
+        .onChange(of: model.sidebarVisible) { callouts.close() }
+        .onChange(of: model.shownChat) { callouts.close() }
+        .onChange(of: model.localShows) { callouts.close() }
+        .onChange(of: model.quickOpenShown) { callouts.close() }
+        .onChange(of: model.documentMode) { callouts.close() }
+        // Escape that nothing else used closes the open callout (spec 20).
+        .onExitCommand { callouts.close() }
+        .environment(\.unusedEscape) { [callouts] in
+            guard callouts.open != nil else { return false }
+            // The composer's key handler runs inside a view update: close after it.
+            DispatchQueue.main.async { callouts.close() }
+            return true
+        }
         .askToLogDialog(model)
         .teamShareDialog(model)
         .newSpaceSheet(model)
@@ -132,19 +165,23 @@ struct MainWindow: View {
     }
 
     /// Focus (V3) is on for the chat shown and its viewer is up.
-    private var focused: Bool {
-        guard let chat = model.shownChat else { return false }
-        return model.isFocused(chat: chat) && viewerShown
-    }
+    private var focused: Bool { model.layoutFocused }
+
+    /// The narrow bar's width while it is drawn: the conversation's
+    /// minimum is kept beside it, as beside the sidebar.
+    private var barWidth: CGFloat { model.sidebarBarShown ? SidebarBarPresentation.width + 1 : 0 }
 
     /// The remembered widths of the columns that are shown, fitted to the
     /// window; in focus, no sidebar and the viewer's focus width.
     private func columnWidths(window: CGFloat) -> (sidebar: CGFloat?, viewer: CGFloat?) {
-        if focused { return (nil, ColumnWidths.focusViewer(window: window, conversation: settings.focusConversationWidth)) }
+        // In focus the bar stands beside the conversation, which keeps its own width.
+        if focused {
+            return (nil, ColumnWidths.focusViewer(window: window - barWidth, conversation: settings.focusConversationWidth))
+        }
         return ColumnWidths.fit(
             sidebar: model.sidebarShown ? settings.sidebarWidth : nil,
             viewer: viewerShown ? settings.viewerWidth(for: viewerFit) : nil,
-            window: window)
+            window: window - barWidth)
     }
 }
 
@@ -167,6 +204,18 @@ struct SidebarColumn: View {
             Color.clear
                 .frame(height: Theme.sidebarBandHeight)
                 .standsInForTitleBar()
+            SidebarContent()
+        }
+        .background(Theme.sidebar)
+    }
+}
+
+/// The sidebar below the traffic lights' band.
+struct SidebarContent: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 0) {
             if model.isSinglePresentation {
                 // S1: the session card and the History row, then the files.
                 SessionSidebar()
@@ -191,7 +240,6 @@ struct SidebarColumn: View {
             // Pinned below whatever scrolls above it (v0.9 decision 6, AE1).
             SidebarFooter()
         }
-        .background(Theme.sidebar)
     }
 }
 
@@ -203,10 +251,20 @@ struct MainColumn: View {
         VStack(spacing: 0) {
             MainToolbar()
             Rectangle().fill(Theme.borderSubtle).frame(height: 1)
-            StatusStrip()
-            Rectangle().fill(Theme.borderSubtle).frame(height: 1)
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // v0.33 (PORT-109): a closed sidebar leaves its bar here, under
+            // the toolbar; `MainWindow` draws its callouts over the window.
+            HStack(spacing: 0) {
+                if model.sidebarBarShown {
+                    SidebarBar()
+                    Rectangle().fill(Theme.border).frame(width: 1)
+                }
+                VStack(spacing: 0) {
+                    StatusStrip()
+                    Rectangle().fill(Theme.borderSubtle).frame(height: 1)
+                    content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
         }
         .background(Theme.window)
     }

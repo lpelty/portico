@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.33.0 (2026-12-05)
+
+- **A closed sidebar leaves a narrow bar of buttons.** With the sidebar
+  closed, a 48-point bar stays at the window's left edge, under the
+  toolbar: a button for Main (the first letter of the agent's name) and
+  for each open thread (its number), New thread, the context of the
+  conversation you are in, History, Files, Settings and your initial. A
+  working conversation has a spinner at its button's corner, one with a
+  new reply a dot, one that needs you turns amber with an hourglass, and
+  the one you are in has an accent bar at the window's edge. A click on a
+  conversation's button switches to it. At the thread limit New thread is
+  grey and its tooltip says why. The bar is there whenever the sidebar is
+  closed, in Focus too. Focus belongs to one conversation, so switching
+  to another from the bar leaves Focus, as any switch does (PORT-109).
+- **Nothing opens on hover.** Resting the pointer on a button lights it
+  and shows its name beside the bar. History and Files open on a click,
+  as panels beside the bar: History is the list of ended sessions; Files
+  is the sidebar's whole Files section, as tall as the window allows,
+  scrolling inside. A panel closes when you choose a session or a file,
+  click outside it, click its button again, or press Escape when nothing
+  else is using Escape. The full sidebar opens only from the toolbar's
+  sidebar button, as before (PORT-109).
+
 ## v0.32.0 (2026-12-03)
 
 - **`/model` and Enter opens the model menu.** Typing `/model` and
