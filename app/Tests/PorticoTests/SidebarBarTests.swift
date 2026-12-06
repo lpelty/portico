@@ -189,7 +189,6 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertLessThanOrEqual(noName, ColumnWidths.focusConversationMinimum, "and the space's name stays whole")
         XCTAssertGreaterThan(icons, 100, "laid out")
     }
-    }
 
     // MARK: - New thread, History, the callouts
 
