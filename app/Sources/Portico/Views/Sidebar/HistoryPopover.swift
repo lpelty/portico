@@ -125,7 +125,7 @@ struct HistoryPopover: View {
             }
         }
         .padding(12)
-        .frame(width: 340)
+        .frame(width: SidebarBarPresentation.historyCalloutWidth)
         .onExitCommand { close() }
         .onAppear { DispatchQueue.main.async { searchFocused = true } }
     }

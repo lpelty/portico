@@ -178,22 +178,14 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertTrue(model.sidebarBarShown)
     }
 
-    /// The toolbar over a narrow conversation (focus goes down to 320
-    /// points): a name is shown whole or not at all.
-    func testTheToolbarDropsItsNamesWholeToFitANarrowColumn() {
-        let model = model(chats: [Self.main()])
-        model.selected = 3
-        model.toggleSidebar()
-        func ideal(_ fit: ToolbarLayout.Fit) -> CGFloat {
-            NSHostingView(rootView: ToolbarRow(fit: fit).fixedSize().environmentObject(model)).fittingSize.width
-        }
-        let full = ideal(.full), noName = ideal(.noBrandName), icons = ideal(.icons)
-        XCTAssertGreaterThan(full, noName, "the brand's name goes first")
-        XCTAssertGreaterThan(noName, icons, "then the space's")
-        // The toolbar spans the bar and the conversation: focus's narrowest is the bar, its line and 320.
-        let focusNarrowest = SidebarBarPresentation.width + 1 + ColumnWidths.focusConversationMinimum
-        XCTAssertLessThanOrEqual(full, focusNarrowest, "at the default text size both names fit focus's narrowest toolbar")
-        XCTAssertGreaterThan(icons, 100, "laid out")
+    func testTheDividersGripGivesWayOnlyToACalloutThatReachesIt() {
+        XCTAssertEqual(SidebarBarPresentation.calloutRight(.files), 375)
+        XCTAssertEqual(SidebarBarPresentation.calloutRight(.history), 395)
+        XCTAssertFalse(SidebarBarPresentation.calloutCovers(nil, gripLeading: 357), "nothing open")
+        XCTAssertTrue(SidebarBarPresentation.calloutCovers(.files, gripLeading: 357), "focus at its narrowest")
+        XCTAssertTrue(SidebarBarPresentation.calloutCovers(.history, gripLeading: 385))
+        XCTAssertFalse(SidebarBarPresentation.calloutCovers(.files, gripLeading: 385), "Files stops short of it")
+        XCTAssertFalse(SidebarBarPresentation.calloutCovers(.history, gripLeading: 1000), "an ordinary layout: the grip stays")
     }
 
     // MARK: - New thread, History, the callouts
@@ -480,16 +472,23 @@ final class SidebarBarTests: XCTestCase {
             let panel = try XCTUnwrap(Self.find("sidebar-bar-callout", in: host), "\(kind) opens in focus")
             let frame = panel.convert(panel.bounds, to: nil)
             XCTAssertGreaterThan(frame.maxX, focusGrip.minX, "\(kind) reaches past the divider's grip")
-            let overGrip = NSPoint(x: focusGrip.midX, y: frame.midY)
-            let hit = host.hitTest(host.convert(overGrip, from: nil))
-            XCTAssertNotNil(hit)
-            XCTAssertFalse(hit is DividerGripView, "a press on the \(kind) callout over the grip reaches the callout, not the divider")
+            XCTAssertTrue(Self.frames(of: DividerGripView.self, in: host).isEmpty, "under the \(kind) callout there is no grip to press")
             Self.snapshot(host, to: "sidebar-bar-focus-\(kind)")
             callouts.close()
             spin(0.3)
         }
-        let bare = host.hitTest(host.convert(NSPoint(x: focusGrip.midX, y: focusGrip.midY), from: nil))
-        XCTAssertTrue(bare is DividerGripView, "with no callout the grip is there to press")
+        XCTAssertEqual(Self.frames(of: DividerGripView.self, in: host).first, focusGrip, "with no callout the grip is back where it was")
+
+        // Out of focus the callouts stop well short of the grip, and it stays while one is open.
+        model.toggleFocus(chat: 4)
+        if model.sidebarVisible { model.toggleSidebar() }
+        spin(0.6)
+        callouts.toggle(.history)
+        spin(0.5)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(Self.find("sidebar-bar-callout", in: host))
+        XCTAssertEqual(Self.frames(of: DividerGripView.self, in: host).count, 1, "the grip stays beside a callout that does not reach it")
+        callouts.close()
     }
 
     private static func all(_ name: String, in view: NSView) -> [NSView] {

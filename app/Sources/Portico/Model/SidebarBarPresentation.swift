@@ -64,6 +64,22 @@ enum SidebarBarPresentation {
     /// The Files callout (CE3): 320 wide; its height follows the window,
     /// this far under the toolbar and this far above the window's foot.
     static let filesCalloutWidth: CGFloat = 320
+    /// The History list's own width (`HistoryPopover`).
+    static let historyCalloutWidth: CGFloat = 340
+
+    /// Where an open callout's right edge is, from the window's left: the
+    /// bar, its line, the gap and the callout's width.
+    static func calloutRight(_ kind: SidebarBarCallouts.Kind) -> CGFloat {
+        width + 1 + calloutGap + (kind == .history ? historyCalloutWidth : filesCalloutWidth)
+    }
+
+    /// The open callout reaches the viewer divider's grip, which starts
+    /// `gripLeading` from the window's left (focus, where the conversation
+    /// is narrow). Out of reach, or with nothing open, the grip stays.
+    static func calloutCovers(_ open: SidebarBarCallouts.Kind?, gripLeading: CGFloat) -> Bool {
+        guard let open else { return false }
+        return calloutRight(open) > gripLeading
+    }
     static let filesCalloutTop: CGFloat = 78
     static let filesCalloutBottom: CGFloat = 55
     /// The History callout's top sits this far above its button's (CE2).

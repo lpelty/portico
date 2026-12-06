@@ -13,14 +13,10 @@
   conversation's button switches to it. At the thread limit New thread is
   grey and its tooltip says why. The bar is there whenever the sidebar is
   closed, in Focus too. Focus belongs to one conversation, so switching
-  to another from the bar leaves Focus, as any switch does (PORT-109).
-- **The toolbar fits a narrow column.** In Focus the toolbar over the
-  conversation now spans the bar as well, so the brand's name and the
-  space's both fit at the default text size. Where they still do not
-  (larger text, a long name), the brand's name goes and its mark stays;
-  narrower still, the space's name goes and its icon stays, instead of
-  both being squeezed to "…". A space's name longer than its pill is
-  still shortened, as before (PORT-109).
+  to another from the bar leaves Focus, as any switch does. With the bar
+  beside it, the toolbar over a Focus conversation is 49 points wider
+  than it was, which gives the brand's name and the space's more room
+  (PORT-109).
 - **Nothing opens on hover.** Resting the pointer on a button lights it
   and shows its name beside the bar. History and Files open on a click,
   as panels beside the bar: History is the list of ended sessions; Files
