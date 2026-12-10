@@ -546,7 +546,12 @@ struct WebPane: NSViewRepresentable {
         let view = context.coordinator.makeWebView()
         context.coordinator.apply(load, revision: context.environment.webPaneRevision, to: view)
         context.coordinator.scroll(to: context.environment.webPaneFragment, in: view)
-        context.coordinator.take(context.environment.viewerPaneRequest, in: view, fresh: true)
+        let request = context.environment.viewerPaneRequest
+        context.coordinator.take(request, in: view, fresh: true)
+        // A pane made again for the document it shows (the agent rewrote the
+        // file, Edit ended) starts on the document: if the list was on a
+        // page a link went to, it is told the pane is home again.
+        if case .page = request?.kind {} else { context.coordinator.address?.onFollowed?(nil, nil) }
         return view
     }
 
@@ -897,7 +902,7 @@ struct WebPane: NSViewRepresentable {
         private var notedAway: URL?
         /// A load this pane began by itself (the document, a re-read, a
         /// retry): where it lands is home, redirects and all.
-        private var ownLoad = false
+        private var ownLoad: WKNavigation?
         /// Where the document's own load settled (a site's address after its redirects).
         private var homeURL: URL?
         private var takenRequest: Int?
@@ -920,7 +925,7 @@ struct WebPane: NSViewRepresentable {
         /// Tell the history where a link went, once per page; and when the
         /// pane comes back to its document other than by Back or Forward.
         private func noteFollow(of view: WKWebView) {
-            guard let address, !ownLoad, failure == nil, failedURL == nil,
+            guard let address, ownLoad == nil, failure == nil, failedURL == nil,
                   let url = view.url, url.absoluteString != "about:blank"
             else { return }
             if isAwayForHistory(url) {
@@ -933,6 +938,23 @@ struct WebPane: NSViewRepresentable {
                 notedAway = nil
                 address.onFollowed?(nil, nil)
             }
+        }
+
+        /// An address in this pane for a local page a link went to. A page
+        /// under an HTML document's folder is served from that folder, as
+        /// it was when the link was followed, so what it loads from beside
+        /// or above itself still resolves; any other from its own folder.
+        private func served(_ file: URL) -> URL {
+            if case .html(let document) = loaded {
+                let root = document.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent().path
+                let path = file.standardizedFileURL.resolvingSymlinksInPath().path
+                if path.hasPrefix(root + "/") {
+                    var url = handler.register(file: document).deletingLastPathComponent()
+                    for part in path.dropFirst(root.count + 1).split(separator: "/") { url.appendPathComponent(String(part)) }
+                    return url
+                }
+            }
+            return renderedURL(for: file) ?? handler.register(file: file)
         }
 
         fileprivate func scrolled(to y: Double) {
@@ -948,6 +970,8 @@ struct WebPane: NSViewRepresentable {
             DispatchQueue.main.async { taken?(request.serial) }
             switch request.kind {
             case .stop:
+                // A stopped load is over: what the person does next is theirs.
+                ownLoad = nil
                 view.stopLoading()
             case .reload:
                 guard !fresh, let loaded else { return }
@@ -973,9 +997,9 @@ struct WebPane: NSViewRepresentable {
                 if let file, address.scheme == RenderedPageHandler.scheme,
                    handler.source(for: address) == nil, handler.file(for: address) == nil {
                     // The address was another pane's: serve the file again from this one.
-                    target = renderedURL(for: file) ?? handler.register(file: file)
+                    target = served(file)
                 }
-                ownLoad = false
+                ownLoad = nil
                 notedAway = Self.page(target)
                 failed = nil
                 failure = nil
@@ -1113,8 +1137,8 @@ struct WebPane: NSViewRepresentable {
             if let url = webView.url, url.absoluteString != "about:blank" { failure = nil }
             noteAddress(of: webView)
             // v0.34: where the pane's own load landed is home.
-            if ownLoad {
-                ownLoad = false
+            if let own = ownLoad, own === navigation {
+                ownLoad = nil
                 homeURL = webView.url
             }
             // Marks are drawn again on every load. WebKit calls this on
@@ -1204,7 +1228,7 @@ struct WebPane: NSViewRepresentable {
             readRevision = revision
             readScale = scale
             pendingScroll = scroll
-            ownLoad = true
+            ownLoad = nil
             notedAway = nil
             view.setValue(Self.drawsBackground(for: load), forKey: "drawsBackground")
             agent?.attach(view, showing: load, coordinator: self, slot: slot)
@@ -1216,7 +1240,7 @@ struct WebPane: NSViewRepresentable {
                 do {
                     let page = try WebPane.renderedHTML(for: load, scale: scale, propertiesOpen: propertiesOpen) ?? ""
                     let url = handler.register(page: page, root: file.deletingLastPathComponent(), source: file, hiding: hiding)
-                    view.load(URLRequest(url: url))
+                    ownLoad = view.load(URLRequest(url: url))
                 } catch {
                     showFailure("Cannot read \(file.path): \(error)", in: view)
                 }
@@ -1227,9 +1251,9 @@ struct WebPane: NSViewRepresentable {
                     return showFailure("Cannot read \(file.path)", in: view)
                 }
                 let url = handler.register(file: file)
-                view.load(URLRequest(url: url))
+                ownLoad = view.load(URLRequest(url: url))
             case .url(let url):
-                view.load(URLRequest(url: url))
+                ownLoad = view.load(URLRequest(url: url))
             }
         }
 
@@ -1267,15 +1291,23 @@ struct WebPane: NSViewRepresentable {
         /// A failed navigation (the dev server went away, a file vanished)
         /// shows why instead of a blank pane, with a link to try again.
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Swift.Error) {
+            // v0.34: the pane's own load is over, however it ended (Stop, a
+            // link clicked before it finished, a failure). A load that only
+            // gave way to the pane's next own load is not that one.
+            if let own = ownLoad, own === navigation { ownLoad = nil }
             let nsError = error as NSError
             if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
-            ownLoad = false
             // The link that failed, when it was an outside page (the
             // failure page replaces it, and Retry must ask for it).
             let link = (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL).flatMap {
                 ViewerPageAddress.outside(current: $0, loaded: loaded)
             }
             showFailure(error.localizedDescription, in: webView, link: link)
+        }
+
+        /// A load that failed after it began to arrive.
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Swift.Error) {
+            if let own = ownLoad, own === navigation { ownLoad = nil }
         }
 
         func webView(

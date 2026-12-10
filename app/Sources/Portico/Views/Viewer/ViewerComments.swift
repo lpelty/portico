@@ -148,8 +148,6 @@ final class ViewerComments: ObservableObject {
     @Published var showResolved = false
     @Published var activeID: String?
     @Published var draft: Draft?
-    /// Comments left half-written on files the viewer has since left, for this launch.
-    private var keptDrafts: [URL: Draft] = [:]
     @Published var error: String?
     @Published private(set) var threads: [CommentFormat.Thread] = []
     @Published private(set) var file: URL?
@@ -201,15 +199,9 @@ final class ViewerComments: ObservableObject {
     /// The file the viewer shows changed (or none): comments as left for it, nothing active.
     func show(file url: URL?) {
         guard url != file else { reload(); return }
-        // v0.34 (EX-039, criterion 11): a comment being written on the
-        // page stays with its file, and is there again when the viewer
-        // comes back to it (Back). Reading mode only: Edit's draft is a
-        // place in a buffer that is gone.
-        if let file, let draft, draft.range == nil, !draft.text.isEmpty { keptDrafts[file] = draft }
         file = url
         activeID = nil
-        draft = url.flatMap { keptDrafts.removeValue(forKey: $0) }
-        if draft != nil { DispatchQueue.main.async { [weak self] in self?.push() } }
+        draft = nil
         error = nil
         shown = url.map { CommentsMemory.isOn($0.path, defaults: defaults) } ?? false
         showResolved = url.map { CommentsMemory.isOn($0.path, key: CommentsMemory.resolvedKey, defaults: defaults) } ?? false

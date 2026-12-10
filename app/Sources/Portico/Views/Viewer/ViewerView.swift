@@ -213,13 +213,7 @@ struct ViewerView: View {
             edit.shown(model.current[chat]?.location)
             wireHistory()
         }
-        // EX-039 part 3: a comment with text in it holds the viewer on its page.
-        .onChange(of: comments.draft?.text.isEmpty == false, initial: true) { _, writing in
-            if writing { model.viewerWriting.insert(chat) } else { model.viewerWriting.remove(chat) }
-        }
-        .onChange(of: chat) { old, chat in
-            model.viewerWriting.remove(old)
-            if comments.draft?.text.isEmpty == false { model.viewerWriting.insert(chat) }
+        .onChange(of: chat) { _, chat in
             wireHistory()
             edit.shown(nil)
             edit.chat = chat
@@ -228,10 +222,7 @@ struct ViewerView: View {
         }
         // The viewer hidden or gone: the edit is ended (the registry keeps
         // text that couldn't be saved).
-        .onDisappear {
-            edit.shown(nil)
-            model.viewerWriting.remove(chat)
-        }
+        .onDisappear { edit.shown(nil) }
         // The agent may have written the file (§2.6): an artifact event or
         // any redraw that sees a new date or size.
         .onChange(of: editedFileIdentity) { _, identity in
@@ -381,7 +372,8 @@ struct ViewerView: View {
             ViewerNavButtons(
                 back: model.viewerStepTarget(-1, chat: chat).map { "Back to \($0.name)" },
                 forward: model.viewerStepTarget(1, chat: chat).map { "Forward to \($0.name)" },
-                reload: fit.showsReload && model.current[chat] != nil ? reloadControl : nil,
+                reload: model.current[chat] != nil ? reloadControl : nil,
+                reloadShown: fit.showsReload,
                 keys: edit.session == nil,
                 onBack: { model.viewerStep(-1, chat: chat) },
                 onForward: { model.viewerStep(1, chat: chat) })
@@ -700,8 +692,10 @@ struct ViewerNavButtons: View {
     /// The hover for a live arrow ("Back to trail-detail.html"); `nil`: nowhere to go.
     let back: String?
     let forward: String?
-    /// `nil`: no Reload here (a space, or it has moved into the title's menu).
+    /// `nil`: no Reload here (a space).
     let reload: Reload?
+    /// `false`: Reload has moved into the title's menu; its key still works.
+    var reloadShown = true
     /// ⌘[, ⌘] and ⌘R; off while the file is being edited, where they are the editor's.
     var keys = true
     let onBack: () -> Void
@@ -717,13 +711,23 @@ struct ViewerNavButtons: View {
         HStack(spacing: Self.gap) {
             arrow("arrow.left", label: "Back", help: back, key: "[", action: onBack)
             arrow("arrow.right", label: "Forward", help: forward, key: "]", action: onForward)
-            if let reload {
+            if let reload, reloadShown {
                 glyphButton(
                     reload.loading ? "xmark" : "arrow.clockwise", label: reload.loading ? "Stop" : "Reload",
                     help: reload.loading ? "Stop loading" : "Reload", live: true, key: "r", action: reload.action)
             }
         }
         .fixedSize()
+        .background {
+            // In the title's menu Reload has no button to carry ⌘R: this does.
+            if let reload, !reloadShown, keys {
+                Button("Reload", action: reload.action)
+                    .keyboardShortcut("r", modifiers: .command)
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private func arrow(_ symbol: String, label: String, help: String?, key: KeyEquivalent, action: @escaping () -> Void) -> some View {

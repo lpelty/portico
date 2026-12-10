@@ -181,67 +181,6 @@ final class ViewerHistoryTests: XCTestCase {
         XCTAssertEqual(model.current[2]?.title, "thread-1.html", "the thread's viewer is untouched")
     }
 
-    // MARK: - staying put
-
-    /// Criteria 10 to 12: a comment being written holds the viewer; the new
-    /// document is listed, opens on the person's click, and joins the list.
-    func testACommentBeingWrittenHoldsTheViewerOnItsPage() throws {
-        let model = try makeModel()
-        let reading = try file("trail-detail.md")
-        let made = try file("critique.md")
-        model.openArtifact(file: reading, in: 1)
-        model.viewerWriting.insert(1)
-        autoOpen("a-critique", made, in: model)
-        XCTAssertEqual(model.current[1]?.location, reading, "the viewer stays where it is")
-        XCTAssertTrue(model.history(for: 1).contains { $0.location == made }, "the new document is listed")
-        XCTAssertNil(model.viewerStepTarget(1, chat: 1))
-
-        // The person clicks its name: it always opens, and Back returns.
-        model.openArtifact(file: made, in: 1)
-        XCTAssertEqual(model.current[1]?.location, made)
-        XCTAssertEqual(model.viewerStepHelp(-1, chat: 1), "Back to trail-detail.md")
-
-        // The same turn with no comment being written switches as today.
-        model.viewerWriting.remove(1)
-        let next = try file("summary.md")
-        autoOpen("a-summary", next, in: model)
-        XCTAssertEqual(model.current[1]?.location, next)
-        XCTAssertEqual(model.viewerStepHelp(-1, chat: 1), "Back to critique.md")
-    }
-
-    /// With nothing open there is nothing to protect, and the open document itself may be rewritten.
-    func testWritingHoldsNothingWhenTheViewerIsEmptyOrTheDocumentIsTheOneOpen() throws {
-        let model = try makeModel()
-        model.viewerWriting.insert(1)
-        let a = try file("a.md")
-        autoOpen("a-1", a, in: model)
-        XCTAssertEqual(model.current[1]?.location, a)
-        autoOpen("a-2", a, in: model)
-        XCTAssertEqual(model.current[1]?.id, "a-2", "the open document under a new id")
-        XCTAssertEqual(model.viewerHistory[1]?.entries.count, 1)
-    }
-
-    /// Criterion 11's other half: the half-written comment stays with its
-    /// file and is there again when the viewer returns to it.
-    func testAHalfWrittenCommentComesBackWithItsFile() throws {
-        let suite = "portico-viewer-history-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
-        let comments = ViewerComments(defaults: defaults)
-        let a = URL(fileURLWithPath: try file("a.md"))
-        let b = URL(fileURLWithPath: try file("b.md"))
-        comments.show(file: a)
-        comments.draft = ViewerComments.Draft(selection: nil, text: "tighten this")
-        comments.show(file: b)
-        XCTAssertNil(comments.draft, "the other file has no comment being written")
-        comments.show(file: a)
-        XCTAssertEqual(comments.draft?.text, "tighten this")
-        comments.draft = nil
-        comments.show(file: b)
-        comments.show(file: a)
-        XCTAssertNil(comments.draft, "a comment that was posted or cancelled does not come back")
-    }
-
     // MARK: - the header's room
 
     /// Criterion 15 and part 1.7: Reload moves into the title's menu before

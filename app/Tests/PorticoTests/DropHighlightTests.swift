@@ -23,10 +23,10 @@ final class DropHighlightTests: XCTestCase {
     func testOneHighlightForTheWholeRegion() throws {
         let model = try makeModel()
         XCTAssertFalse(model.showsDropHighlight)
-        model.setDropZone(.conversation, true)
+        model.setDropZone(.conversation, true, types: [.fileURL])
         XCTAssertTrue(model.showsDropHighlight)
         // Over the message box: the box takes the drag before the conversation lets go, or after.
-        model.setDropZone(.bar, true)
+        model.setDropZone(.bar, true, types: [.fileURL])
         model.setDropZone(.conversation, false)
         XCTAssertTrue(model.showsDropHighlight, "the same border, not a second one")
         model.dragOverText(true)
@@ -34,6 +34,20 @@ final class DropHighlightTests: XCTestCase {
         XCTAssertTrue(model.showsDropHighlight)
         model.dragOverText(false)
         XCTAssertFalse(model.showsDropHighlight, "gone the moment the drag leaves or drops")
+    }
+
+    /// The drop targets are offered more than the app takes: dragged text
+    /// or a link shows no border; a file, a promised file or image data does.
+    func testADragTheAppWouldNotTakeShowsNoBorder() throws {
+        let model = try makeModel()
+        model.setDropZone(.conversation, true, types: [.string])
+        model.setDropZone(.bar, true, types: [.URL, .string])
+        XCTAssertFalse(model.showsDropHighlight)
+        model.setDropZone(.conversation, true, types: [.png])
+        XCTAssertTrue(model.showsDropHighlight)
+        model.setDropZone(.conversation, false)
+        model.setDropZone(.bar, true, types: [ComposerIntake.promiseTypes[0]])
+        XCTAssertTrue(model.showsDropHighlight)
     }
 
     /// The text view is not always told a drag left (it ended outside the

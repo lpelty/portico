@@ -155,6 +155,40 @@ final class ViewerHistoryPaneTests: XCTestCase {
         XCTAssertTrue(second.seen.followed.isEmpty, "shown by Forward, not followed")
     }
 
+    /// A linked page in a subfolder that reaches above itself (a shared
+    /// stylesheet) is served in a new pane from the document's folder, as
+    /// it was when the link was followed.
+    func testANewPaneServesALinkedPageInASubfolderWithWhatIsAboveIt() async throws {
+        let rig = try await rig()
+        let dir = rig.file.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try "h1 { margin-left: 123px; }".write(to: dir.appendingPathComponent("s.css"), atomically: true, encoding: .utf8)
+        let deep = dir.appendingPathComponent("sub/deep.html")
+        try "<!doctype html><html><head><link rel=stylesheet href=\"../s.css\"></head><body><h1>Deep</h1></body></html>"
+            .write(to: deep, atomically: true, encoding: .utf8)
+        // An address from a pane that is gone.
+        let stale = try XCTUnwrap(URL(string: "\(RenderedPageHandler.scheme)://gone/sub/deep.html"))
+        rig.coordinator.take(request(1, .page(address: stale, file: deep, scroll: nil)), in: rig.view, fresh: false)
+        try await pollAsync("the linked page shows") { await self.heading(rig) == "Deep" }
+        try await pollAsync("with the stylesheet above it") {
+            let margin = try? await rig.view.evaluateJavaScript("getComputedStyle(document.querySelector('h1')).marginLeft")
+            return (margin as? String) == "123px"
+        }
+    }
+
+    /// A link clicked before the document finished loading is still a
+    /// followed link: the document's interrupted load does not hide it.
+    func testALinkFollowedAfterTheDocumentsLoadWasStoppedIsTold() async throws {
+        let rig = try await rig()
+        rig.coordinator.apply(.html(rig.file), to: rig.view)
+        rig.coordinator.take(request(1, .stop), in: rig.view, fresh: false)
+        rig.coordinator.apply(.html(rig.file), to: rig.view)
+        try await pollAsync("the page is drawn") { await self.heading(rig) == "Trail" }
+        try await poll("loaded") { !rig.view.isLoading }
+        _ = try await rig.view.evaluateJavaScript("document.getElementById('next').click(); true")
+        try await poll("the link is told") { rig.seen.followed.count == 1 }
+    }
+
     /// The pane back on its document by the page's own doing (a link home,
     /// the web view's own Back) is a new place for the history.
     func testComingHomeOtherThanByBackIsTold() async throws {

@@ -248,9 +248,6 @@ final class AppModel: ObservableObject {
     private var viewerPaneRequests = 0
     /// Bumped by Reload: a pane that is not a web page is made again from the file.
     @Published private(set) var viewerReloads: [Int: Int] = [:]
-    /// The conversations whose viewer has a comment being written with text
-    /// in it: the viewer does not change document by itself there (EX-039, part 3).
-    @Published var viewerWriting: Set<Int> = []
     /// Per chat, whether the person collapsed or opened the viewer column
     /// by hand. Unset, the column follows the chat: shown when something is
     /// set to show, hidden otherwise (`isViewerShown`). An auto-open
@@ -1891,8 +1888,7 @@ final class AppModel: ObservableObject {
             // that may open (`open`), and the settings say whether this app
             // lets it, overall and per kind. Non-viewable kinds never pass
             // `shouldAutoOpen`, whatever `open` says.
-            if artifact.open && settings.shouldAutoOpen(media: artifact.media.rawValue)
-                && !staysPut(for: artifact, in: chat) {
+            if artifact.open && settings.shouldAutoOpen(media: artifact.media.rawValue) {
                 // v0.31 (PORT-98): what was shown before is remembered, so the
                 // viewer can go back if this file is removed.
                 let place = replayingHistory ? nil : placeBefore(artifact, in: chat)
@@ -2275,15 +2271,6 @@ final class AppModel: ObservableObject {
             if viewerPaneRequest[chat] != nil { viewerPaneRequest[chat] = nil }
         }
         for chat in old.keys where current[chat] == nil { settleScroll(chat: chat) }
-    }
-
-    /// EX-039 part 3: the viewer does not change document by itself while
-    /// the person is writing a comment on the open page. The new document
-    /// is still listed and named in the conversation. With nothing open,
-    /// or for the open document itself, there is nothing to protect.
-    private func staysPut(for artifact: Artifact, in chat: Int) -> Bool {
-        guard !replayingHistory, viewerWriting.contains(chat), let shown = current[chat] else { return false }
-        return shown.location != artifact.location
     }
 
     /// A link inside the shown page went to `address` (`file`: the local
@@ -3044,7 +3031,11 @@ final class AppModel: ObservableObject {
 
     var showsDropHighlight: Bool { !dropZones.isEmpty }
 
-    func setDropZone(_ zone: DropZone, _ over: Bool) {
+    /// `types`: what the drag carries (the drag pasteboard's types). Only a
+    /// drag the composer would take lights a part: dragged text or a link
+    /// is offered to the same drop targets and refused at the drop.
+    func setDropZone(_ zone: DropZone, _ over: Bool, types: [NSPasteboard.PasteboardType]? = nil) {
+        let over = over && ComposerIntake.offers(types: types ?? NSPasteboard(name: .drag).types ?? [])
         if over {
             if !dropZones.contains(zone) { dropZones.insert(zone) }
         } else if dropZones.contains(zone) {
@@ -3058,7 +3049,8 @@ final class AppModel: ObservableObject {
     func dragOverText(_ over: Bool) {
         textDragExpiry?.cancel()
         textDragExpiry = nil
-        setDropZone(.text, over)
+        // The text view has already judged the drag by its types.
+        setDropZone(.text, over, types: [.fileURL])
         guard over else { return }
         textDragExpiry = Task { [weak self] in
             try? await Task.sleep(for: Self.textDragHold)
@@ -3104,7 +3096,6 @@ final class AppModel: ObservableObject {
         viewerHistory[chat] = nil
         viewerPaneRequest[chat] = nil
         viewerReloads[chat] = nil
-        viewerWriting.remove(chat)
         viewerVisible[chat] = nil
         restoreCurrent[chat] = nil
         launchViewer[chat] = nil
