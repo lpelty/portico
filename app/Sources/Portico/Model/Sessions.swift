@@ -45,7 +45,6 @@ extension AppModel {
     /// `New chat` in multiple presentation.
     var startTitle: String {
         guard isSinglePresentation || hello == nil else { return "New chat" }
-        if let passed = passedBy { return "Session \(passed.next)" }
         return chats.isEmpty ? "Session \(nextChat ?? 1)" : "New session"
     }
 
@@ -107,18 +106,13 @@ extension AppModel {
             known: Set(chats.map(\.chat)))
     }
 
-    /// The passed-by welcome's numbers: the live session and the one
-    /// Send will start (spec §6).
-    var passedBy: (live: Int, next: Int)? {
-        if case .passedBy(let live, let next) = mainScreen { return (live, next) }
-        return nil
-    }
-
-    /// The numbers between the live session and the next that the app's
-    /// list does not hold: the ones that ran outside the app.
-    var passedByNumbers: [Int] {
-        guard let passed = passedBy else { return [] }
-        return MainScreen.outside(live: passed.live, next: passed.next, known: Set(chats.map(\.chat)))
+    /// The numbers between the live session the welcome continues and the
+    /// deployment's next that the app's list does not hold: sessions that
+    /// ran outside the app (in a terminal). The welcome only notes them
+    /// (PORT-114); it continues the live session as on any launch.
+    var outsideSessions: [Int] {
+        guard let live = continuingSession, let next = nextChat else { return [] }
+        return MainScreen.outside(live: live, next: next, known: Set(chats.map(\.chat)))
     }
 
     /// The live session the welcome continues (Y1), when it does.
@@ -253,17 +247,6 @@ extension AppModel {
         return id
     }
 
-    /// Sending from the passed-by welcome (spec §6): the next session starts
-    /// the way New does with "Start without logging" (`renew(log: false)`,
-    /// no dialog), and the message goes into it when the gateway answers.
-    func startPassedBy(text: String) {
-        guard case .passedBy(let live, _) = mainScreen else { return }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let id = renew(chat: live, log: false) else { return }
-        holdPassedBy(trimmed, id: id)
-        startDraft = ""
-    }
-
     /// The card's New and `/new` (W2): ask "Log Session N first?" only
     /// when skipping the log would lose something — the deployment logs
     /// and the gateway says the session has unlogged work. Otherwise the
@@ -321,12 +304,6 @@ extension AppModel {
         }
         if selected == nil || selected == renewed.ended.chat {
             open(chat: renewed.next.chat)
-        }
-        if let id = renewed.id, let text = takePassedBy(id: id) {
-            let files = startAttachments
-            attach(files, to: renewed.next.chat)
-            files.forEach(detachFromStart)
-            sendMessage(chat: renewed.next.chat, text: text)
         }
     }
 
@@ -612,17 +589,14 @@ enum MainScreen: Equatable {
     case start
     /// The welcome, whose composer continues this live session (Y1).
     case continuing(Int)
-    /// The welcome, when sessions ran outside the app after the live one
-    /// (the deployment's next number is past live + 1): it starts `next`
-    /// rather than continuing `live` (spec §6).
-    case passedBy(live: Int, next: Int)
     /// A conversation.
     case conversation(Int)
 
     /// A selected chat is shown. Without one: wait for the first
     /// `chat.list` unless the connection has given up (then the welcome
     /// says "Not connected"); in single presentation with a live session
-    /// the welcome continues it; otherwise it starts one.
+    /// the welcome continues it, whatever ran outside the app since
+    /// (PORT-114); otherwise it starts one.
     /// Numbers in live+1 ..< next that the list does not hold (threads and
     /// ended chats share the counter, so only unlisted ones ran outside).
     static func outside(live: Int, next: Int, known: Set<Int>) -> [Int] {
@@ -635,10 +609,7 @@ enum MainScreen: Equatable {
     ) -> MainScreen {
         if let selected { return .conversation(selected) }
         if !listed && !gaveUp { return .waiting }
-        if single, let live {
-            if let next, !outside(live: live, next: next, known: known).isEmpty { return .passedBy(live: live, next: next) }
-            return .continuing(live)
-        }
+        if single, let live { return .continuing(live) }
         return .start
     }
 }
@@ -674,16 +645,14 @@ enum ViewerRestore {
 // MARK: - Sessions that ran outside the app (spec §6)
 
 enum SessionsPresentation {
-    /// The welcome's line under the headline: which sessions ran elsewhere
-    /// and where the live one went.
-    static func passedByLine(live: Int, outside: [Int]) -> String {
-        guard let first = outside.min(), let last = outside.max() else { return "Session \(live) is in History." }
+    /// The welcome's quiet note under the continuing line (PORT-114): which
+    /// sessions ran elsewhere, and that this composer still continues the
+    /// live one. `nil` when none did.
+    static func outsideLine(live: Int, outside: [Int]) -> String? {
+        guard let first = outside.min(), let last = outside.max() else { return nil }
         let ran = first == last
             ? "Session \(first) ran outside the app."
             : "Sessions \(first)\u{2013}\(last) ran outside the app."
-        return "\(ran) Session \(live) is in History."
+        return "\(ran) This continues Session \(live)."
     }
-
-    /// The welcome composer's placeholder when it starts `next`.
-    static func passedByPlaceholder(next: Int) -> String { "Start Session \(next) \u{2014} what's first?" }
 }

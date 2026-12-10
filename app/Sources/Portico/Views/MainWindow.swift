@@ -280,7 +280,7 @@ struct MainColumn: View {
             case .conversation(let chat):
                 ConversationView(chat: chat)
                     .id(chat)
-            case .start, .continuing, .passedBy:
+            case .start, .continuing:
                 StartView()
             case .waiting:
                 Color.clear
