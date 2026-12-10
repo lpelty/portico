@@ -237,7 +237,7 @@ struct ViewerView: View {
         let chat = chat
         page.loading = false
         page.onFollowed = { [weak model] address, file in model?.viewerFollowed(address, file: file, chat: chat) }
-        page.onOwnLoad = { [weak model] in model?.viewerPaneLanded(chat: chat) }
+        page.onOwnLoad = { [weak model] fresh in model?.viewerPaneLanded(fresh: fresh, chat: chat) }
         page.onScrolled = { [weak model] y in model?.viewerScrolled(to: y, chat: chat) }
         page.onRequestTaken = { [weak model] serial in model?.viewerPaneTook(serial, chat: chat) }
     }
@@ -547,7 +547,9 @@ struct ViewerView: View {
     /// the reader's place; any other pane is made again from the file.
     private func paneKey(_ current: Artifact) -> String {
         let shown = ArtifactPresentation(artifact: current)
-        let key = comments.paneKey(shown.contentIdentity)
+        // v0.34: a pane is one conversation's. Two conversations showing
+        // the same file do not share it (each has its own list and place).
+        let key = "\(chat)|" + comments.paneKey(shown.contentIdentity)
         guard WebPane.Load(shown) == nil || shown.isMissing else { return key }
         return key + "|reload\(model.viewerReloads[chat] ?? 0)"
     }

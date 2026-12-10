@@ -199,7 +199,7 @@ final class ViewerHistoryTests: XCTestCase {
 
         // The new pane reports its document's scroll, then that it landed.
         model.viewerScrolled(to: 0, chat: 1)
-        model.viewerPaneLanded(chat: 1)
+        model.viewerPaneLanded(fresh: true, chat: 1)
         XCTAssertEqual(page(model), .page(address: one, file: nil, scroll: 240))
         XCTAssertEqual(model.viewerHistory[1], before, "the list has not moved")
         XCTAssertEqual(model.viewerStepHelp(1, chat: 1), "Forward to example.com/terms")
@@ -208,8 +208,45 @@ final class ViewerHistoryTests: XCTestCase {
 
         // On the document itself there is nothing to ask for.
         model.openArtifact(file: try file("notes.html"), in: 2)
-        model.viewerPaneLanded(chat: 2)
+        model.viewerPaneLanded(fresh: true, chat: 2)
         XCTAssertNil(model.viewerPaneRequest[2])
+    }
+
+    /// The agent shows the open document again while the person is on a
+    /// page a link went to: the pane loads the document (not a pane made
+    /// again), and stays on it. The list records the document as a new place.
+    func testTheDocumentShownAgainStaysShown() throws {
+        let model = try makeModel()
+        let trail = try file("trail-detail.html")
+        model.openArtifact(file: trail, in: 1)
+        let link = URL(string: "https://example.com/pricing")!
+        model.viewerFollowed(link, file: nil, chat: 1)
+        // The same pane, told to show its document again.
+        model.viewerPaneLanded(fresh: false, chat: 1)
+        XCTAssertNil(model.viewerPaneRequest[1], "the pane is not sent back to the link")
+        XCTAssertNil(model.viewerHistory[1]?.current?.address)
+        XCTAssertEqual(model.viewerStepHelp(-1, chat: 1), "Back to example.com/pricing")
+
+        // Shown under a new artifact (the gateway makes one for every show): the pane is made again.
+        model.viewerFollowed(link, file: nil, chat: 1)
+        autoOpen("a-again", trail, in: model)
+        model.viewerPaneLanded(fresh: true, chat: 1)
+        XCTAssertNil(model.viewerPaneRequest[1], "the pane is not sent back to the link")
+        XCTAssertNil(model.viewerHistory[1]?.current?.address)
+        XCTAssertEqual(model.current[1]?.id, "a-again")
+    }
+
+    /// A pane made again under a list on a linked local page that is gone
+    /// from disk stays on its document.
+    func testAPaneMadeAgainIsNotSentToAPageThatIsGone() throws {
+        let model = try makeModel()
+        model.openArtifact(file: try file("trail-detail.html"), in: 1)
+        let gone = URL(fileURLWithPath: try file("temp.html"))
+        model.viewerFollowed(URL(string: "portico-page://p/temp.html")!, file: gone, chat: 1)
+        try FileManager.default.removeItem(at: gone)
+        model.viewerPaneLanded(fresh: true, chat: 1)
+        XCTAssertNil(model.viewerPaneRequest[1])
+        XCTAssertNil(model.viewerHistory[1]?.current?.address, "the list is on the document")
     }
 
     // MARK: - the header's room

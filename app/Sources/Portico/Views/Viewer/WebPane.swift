@@ -418,7 +418,9 @@ final class ViewerPageAddress: ObservableObject {
     /// shows); `nil`: the pane is back on the document it was asked to show.
     var onFollowed: ((URL?, URL?) -> Void)?
     /// The pane's own load of its document finished: the pane is on the document.
-    var onOwnLoad: (() -> Void)?
+    /// `true`: the load the pane began when it was made; `false`: one it
+    /// was told to begin later (the agent showed the document again, a re-read).
+    var onOwnLoad: ((Bool) -> Void)?
     /// How far down the page is scrolled, as the page reports it.
     var onScrolled: ((Double) -> Void)?
     /// The pane has taken the request with this serial.
@@ -903,6 +905,9 @@ struct WebPane: NSViewRepresentable {
         private var ownLoad: WKNavigation?
         /// Where the document's own load settled (a site's address after its redirects).
         private var homeURL: URL?
+        /// The load this pane began when it was made, while it is in flight.
+        private var firstLoad: WKNavigation?
+        private var started = false
         /// The newest load in the main frame was the person's (a link, a
         /// form, the web view's Back), not one the page began by itself.
         private var personNavigated = false
@@ -1031,6 +1036,7 @@ struct WebPane: NSViewRepresentable {
                     target = served(file)
                 }
                 ownLoad = nil
+                firstLoad = nil
                 notedAway = Self.page(target)
                 failed = nil
                 failure = nil
@@ -1152,7 +1158,10 @@ struct WebPane: NSViewRepresentable {
             // page's own doing (it sent itself elsewhere by script while it
             // loaded) carries the own load on: where that lands is home.
             // The person's (a link clicked meanwhile) ends it.
-            if let own = ownLoad, own !== navigation { ownLoad = personNavigated ? nil : navigation }
+            if let own = ownLoad, own !== navigation {
+                if firstLoad === own { firstLoad = personNavigated ? nil : navigation }
+                ownLoad = personNavigated ? nil : navigation
+            }
             if pageReplacedItself(in: webView), let url = webView.url, url.absoluteString != "about:blank",
                failure == nil, failedURL == nil {
                 if notedAway != nil { notedAway = Self.page(url) } else { homeURL = url }
@@ -1181,9 +1190,11 @@ struct WebPane: NSViewRepresentable {
             if let own = ownLoad, own === navigation {
                 ownLoad = nil
                 homeURL = webView.url
-                // The pane shows its document: a list still on a page a link
-                // went to (the pane was made again under it) is told.
-                address?.onOwnLoad?()
+                // The pane shows its document: a list still on a page a
+                // link went to is told, and whether the pane was just made.
+                let fresh = firstLoad === navigation
+                firstLoad = nil
+                address?.onOwnLoad?(fresh)
             }
             // Marks are drawn again on every load. WebKit calls this on
             // Back too, from its back-forward cache or not (v0.14).
@@ -1275,6 +1286,9 @@ struct WebPane: NSViewRepresentable {
             ownLoad = nil
             homeURL = nil
             notedAway = nil
+            let first = !started
+            started = true
+            defer { firstLoad = first ? ownLoad : nil }
             view.setValue(Self.drawsBackground(for: load), forKey: "drawsBackground")
             agent?.attach(view, showing: load, coordinator: self, slot: slot)
             // Earlier pages stay registered for the coordinator's life: the
