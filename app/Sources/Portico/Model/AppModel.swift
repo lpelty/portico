@@ -172,12 +172,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var hello: HelloServer?
     /// The sidebar, exactly as the gateway last listed it.
     @Published private(set) var chats: [ChatSummary] = []
-    /// The chat shown in the conversation pane. Showing another ends focus.
+    /// The chat shown in the conversation pane. Showing another puts its own
+    /// layout up: Focus if it was left in Focus, else the ordinary one (PORT-111).
     @Published var selected: Int? {
         didSet {
             // v0.28 (PORT-77): a new thread left without a message goes away.
             if let left = oldValue, left != selected { discardIfUnused(chat: left) }
-            if let focus = viewerFocus, focus.chat != selected { endFocus() }
+            focusFollowsSelection()
             if selected != nil { conversationShown = true }
             if let selected, selected == heldViewer { applyViewerRestore(chat: selected) }
             if let selected { noteThreadSeen(chat: selected) }
@@ -248,6 +249,11 @@ final class AppModel: ObservableObject {
         var chat: Int
         var sidebarWasVisible: Bool
     }
+    /// PORT-111: the conversations that were in Focus when the person
+    /// switched away from them. Each is in Focus again when shown again;
+    /// leaving Focus by hand, or closing its viewer, takes it out. Not
+    /// remembered across launches, as Focus is not.
+    private(set) var keptFocus: Set<Int> = []
     /// Per chat, the last `status.set` line (or the last error's message).
     @Published private(set) var status: [Int: String] = [:]
     /// The last chat-less `status.set` line: lifecycle command output, "stopping".
@@ -567,11 +573,6 @@ final class AppModel: ObservableObject {
     /// Per `chat.new` request id, the first message to send once the
     /// gateway answers with the new chat (the start screen's Send).
     private var pendingStarts: [String: PendingStart] = [:]
-    /// Per `session.renew` request id, the words typed on the passed-by
-    /// welcome (spec §6), sent into the next session once it exists.
-    private(set) var passedByTexts: [String: String] = [:]
-    func holdPassedBy(_ text: String, id: String) { passedByTexts[id] = text }
-    func takePassedBy(id: String) -> String? { passedByTexts.removeValue(forKey: id) }
 
     struct PendingStart: Equatable {
         var text: String
@@ -1231,9 +1232,6 @@ final class AppModel: ObservableObject {
             // that follows says how each session is now.
             logging = [:]
             renewing = [:]
-            // Words held for a renewal that never answered go back to the composer.
-            for text in passedByTexts.values { startDraft = startDraft.isEmpty ? text : text + "\n" + startDraft }
-            passedByTexts = [:]
             // Likewise a thread start or close in flight (v0.16): the
             // proposals and `chat.list` that follow say how each stands.
             openingThread = nil
@@ -1496,10 +1494,6 @@ final class AppModel: ObservableObject {
             }
             // A refused start: the chat was never made, so the words and
             // files go back on the start screen with the gateway's reason.
-            if let id = error.id, let text = passedByTexts.removeValue(forKey: id) {
-                startDraft = startDraft.isEmpty ? text : text + "\n" + startDraft
-                startError = error.message
-            }
             if let id = error.id, let start = pendingStarts.removeValue(forKey: id) {
                 pendingNewChats.remove(id)
                 startDraft = startDraft.isEmpty ? start.text : start.text + "\n" + startDraft
@@ -2227,7 +2221,7 @@ final class AppModel: ObservableObject {
         } else if place.startedOnNothing && place.places.isEmpty {
             current[chat] = nil
             viewerVisible[chat] = false
-            if viewerFocus?.chat == chat { endFocus() }
+            dropFocus(chat: chat)
         }
     }
 
@@ -2314,7 +2308,7 @@ final class AppModel: ObservableObject {
         closeAppInViewer(chat: chat)
         current[chat] = nil
         viewerVisible[chat] = false
-        if viewerFocus?.chat == chat { endFocus() }
+        dropFocus(chat: chat)
     }
 
     /// The viewer column is there when the person opened it, or when an
@@ -2334,7 +2328,7 @@ final class AppModel: ObservableObject {
         } else {
             viewerVisible[chat] = visible
         }
-        if !visible, viewerFocus?.chat == chat { endFocus() }
+        if !visible { dropFocus(chat: chat) }
     }
 
     /// Focus is on for the chat shown.
@@ -2370,6 +2364,32 @@ final class AppModel: ObservableObject {
         guard let focus = viewerFocus else { return }
         viewerFocus = nil
         sidebarVisible = focus.sidebarWasVisible
+    }
+
+    /// `chat`'s viewer went away: it is in Focus no longer, shown or not.
+    private func dropFocus(chat: Int) {
+        keptFocus.remove(chat)
+        if viewerFocus?.chat == chat { endFocus() }
+    }
+
+    /// The shown conversation changed (PORT-111). The one left keeps its
+    /// Focus for its return; the one shown is in Focus if it was left so
+    /// and its viewer is still up, else the window is as it was before
+    /// Focus. The sidebar's state from before Focus carries across.
+    private func focusFollowsSelection() {
+        let before = viewerFocus
+        if let before {
+            guard before.chat != selected else { return }
+            keptFocus.insert(before.chat)
+        }
+        if let next = selected, keptFocus.contains(next), isViewerShown(for: next) {
+            keptFocus.remove(next)
+            viewerFocus = ViewerFocus(chat: next, sidebarWasVisible: before?.sidebarWasVisible ?? sidebarVisible)
+            sidebarVisible = false
+        } else if let before {
+            viewerFocus = nil
+            sidebarVisible = before.sidebarWasVisible
+        }
     }
 
     /// The session list's heading (v0.17 §3.6): `This session` (or chat).
@@ -3407,7 +3427,7 @@ extension AppModel {
     /// The app's copy closed with no file under it: the viewer closes too.
     func hideViewerAfterApp(chat: Int) {
         viewerVisible[chat] = false
-        if viewerFocus?.chat == chat { endFocus() }
+        dropFocus(chat: chat)
     }
 
     /// The page's `ui/open-link` (v0.18, ruling 37): an http(s) address opens in

@@ -29,14 +29,19 @@ struct StatusStripPresentation: Equatable, Sendable {
     }
 
     /// How much the strip says at its width (W4): full words, then short
-    /// ones, then without the model. It never wraps.
+    /// ones, then the model as its icon alone (PORT-115: it used to leave
+    /// the strip). It never wraps.
     enum Fit: Int, CaseIterable, Comparable, Sendable {
         case full, compact, minimal
 
         static func < (a: Fit, b: Fit) -> Bool { a.rawValue < b.rawValue }
     }
 
-    /// The model segment at a fit: the name, the short name, nothing.
+    /// The strip has a model segment, at every fit (PORT-115).
+    var showsModel: Bool { modelText != nil }
+
+    /// The model segment's words at a fit: the name, the short name, none
+    /// (the segment is then its icon, and the menu's chevron).
     func model(at fit: Fit) -> String? {
         switch fit {
         case .full: modelText
@@ -131,6 +136,12 @@ struct StatusStripPresentation: Equatable, Sendable {
         var segments: [CGFloat] = []
         if let model = model(at: fit) {
             var segment = labelled(Measure.modelIcon, min(metrics.text(model), Measure.modelMaxWidth))
+            if hasModelMenu {
+                segment += Measure.iconGap + metrics.symbol(Measure.chevron) + 2 * Measure.modelMenuPadding
+            }
+            segments.append(segment)
+        } else if showsModel {
+            var segment = metrics.symbol(Measure.modelIcon)
             if hasModelMenu {
                 segment += Measure.iconGap + metrics.symbol(Measure.chevron) + 2 * Measure.modelMenuPadding
             }
@@ -278,15 +289,14 @@ struct StatusStrip: View {
             width: width, restart: model.configStale, update: model.offeredUpdate, team: team,
             metrics: .scaled(textScale))
         let fit = layout.fit
-        let menuOnScreen = strip.model(at: fit) != nil && strip.modelMenu?.menu == true && model.shownChat != nil
+        let menuOnScreen = strip.showsModel && strip.modelMenu?.menu == true && model.shownChat != nil
         HStack(spacing: StatusStripPresentation.Measure.spacing) {
-            if let modelText = strip.model(at: fit) {
+            if let name = strip.modelText {
                 if let menu = strip.modelMenu, menu.menu, let chat = model.shownChat {
                     ModelMenuControl(
-                        menu: menu, chat: chat, label: modelText, help: strip.modelText ?? modelText,
-                        shown: $modelMenuShown)
+                        menu: menu, chat: chat, label: strip.model(at: fit), name: name, shown: $modelMenuShown)
                 } else {
-                    segment(StatusStripPresentation.Measure.modelIcon, modelText, help: strip.modelText)
+                    segment(StatusStripPresentation.Measure.modelIcon, strip.model(at: fit), help: name)
                 }
             }
             ServicesControl(services: strip.services, label: strip.servicesLabel(at: fit), shown: $servicesShown)
@@ -322,8 +332,8 @@ struct StatusStrip: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Status: \(strip.text)")
-        // `/model` (v0.26.7): open the menu; with no menu on screen (a
-        // narrow strip drops the model), the choices as one line instead.
+        // `/model` (v0.26.7): open the menu; with no menu on screen (the
+        // model is plain words), the choices as one line instead.
         .onChange(of: model.modelMenuRequests) {
             if menuOnScreen {
                 modelMenuShown = true
@@ -333,15 +343,18 @@ struct StatusStrip: View {
         }
     }
 
-    private func segment(_ icon: StatusStripPresentation.Symbol, _ text: String, help: String? = nil) -> some View {
+    /// The model as plain words; `text` nil is the icon alone (PORT-115).
+    private func segment(_ icon: StatusStripPresentation.Symbol, _ text: String?, help: String) -> some View {
         HStack(spacing: StatusStripPresentation.Measure.iconGap) {
             Image(systemName: icon.name)
                 .font(Theme.iconFont(icon.size))
-            ModelNameText(name: text)
+            if let text { ModelNameText(name: text) }
         }
         .foregroundStyle(Theme.text2)
         .fixedSize()
-        .tip(help ?? text)
+        .tip(help)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Model: \(help)")
     }
 
     private func restartButton(compact: Bool) -> some View {
@@ -503,13 +516,25 @@ struct ModelMenuPresentation: Equatable, Sendable {
 struct ModelMenuControl: View {
     let menu: ModelMenuPresentation
     let chat: Int
-    let label: String
-    /// The tooltip when the menu is not dimmed: the full model name.
-    let help: String
+    /// The words drawn; nil at the strip's narrowest fit, where the control
+    /// is its icon and chevron (PORT-115).
+    let label: String?
+    /// The full model name: the tooltip when the menu is not dimmed, and
+    /// what accessibility reads at every fit.
+    let name: String
     @Binding var shown: Bool
     @EnvironmentObject private var model: AppModel
 
     private typealias Measure = StatusStripPresentation.Measure
+
+    /// The tooltip: the model's full name, or why the menu is dimmed. As
+    /// icon and chevron alone (`named` false) nothing on screen names the
+    /// model, so a dimmed menu's reason follows the name and never
+    /// replaces it (PORT-115).
+    static func tooltip(name: String, help: String?, named: Bool) -> String {
+        guard let help else { return name }
+        return named ? help : "\(name) · \(help)"
+    }
 
     var body: some View {
         // The tooltip sits on a wrapper: a disabled button's own may not show,
@@ -521,7 +546,7 @@ struct ModelMenuControl: View {
                 HStack(spacing: Measure.iconGap) {
                     Image(systemName: Measure.modelIcon.name)
                         .font(Theme.iconFont(Measure.modelIcon.size))
-                    ModelNameText(name: label)
+                    if let label { ModelNameText(name: label) }
                     Image(systemName: shown ? "chevron.up" : Measure.chevron.name)
                         .font(Theme.iconFont(Measure.chevron.size, weight: .semibold))
                         .foregroundStyle(Theme.text3)
@@ -537,10 +562,10 @@ struct ModelMenuControl: View {
             .disabled(!menu.enabled)
             .opacity(menu.enabled ? 1 : 0.5)
         }
-        .tip(menu.help ?? help, keepsOwnHint: true)
+        .tip(Self.tooltip(name: name, help: menu.help, named: label != nil), keepsOwnHint: true)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("Model: \(label)")
+        .accessibilityLabel("Model: \(name)")
         .accessibilityHint(menu.help ?? "Choose the model")
         .onChange(of: menu.enabled) { _, enabled in
             if !enabled { shown = false }

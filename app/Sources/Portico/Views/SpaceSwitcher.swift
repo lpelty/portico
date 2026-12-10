@@ -22,6 +22,28 @@ enum ToolbarLayout {
     /// The pill's title stops here (about 220 pt pill) and truncates.
     static let switcherTitleMaxWidth: CGFloat = 160
 
+    /// The width the pill's title is drawn at when there is room: its own,
+    /// up to the cap (PORT-113). The pill is as wide as its title needs
+    /// and no wider, so it neither holds empty room nor takes the brand's.
+    static func switcherTitleWidth(_ title: String, scale: CGFloat = 1) -> CGFloat {
+        let font = Theme.nsFont(12.5, scale: scale, weight: .medium)
+        let natural = ceil((title as NSString).size(withAttributes: [.font: font]).width) + 1
+        return min(natural, switcherTitleMaxWidth)
+    }
+
+    /// Who gets the toolbar's width first (PORT-113). The spacer takes only
+    /// what the items leave: at equal priority it was offered an equal
+    /// share, so in a narrow column the brand and the switcher were cut to
+    /// "…" beside empty room. The switcher comes before the brand, whose
+    /// name truncates first when the column is truly too narrow.
+    static func priority(of item: Item) -> Double {
+        switch item {
+        case .switcher: 1
+        case .spacer: -1
+        default: 0
+        }
+    }
+
     /// Room after `item` before the next one: the brand sits 26 pt from the switcher.
     static func gap(after item: Item, next: Item?) -> CGFloat {
         switch (item, next) {
@@ -173,6 +195,7 @@ struct SpaceMenuState: Equatable {
 /// when any space has something new. Its menu is a popover.
 struct SpaceSwitcher: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.textScale) private var textScale
     @State private var open = false
     @State private var pendingRemove: SpaceInfo?
 
@@ -195,7 +218,9 @@ struct SpaceSwitcher: View {
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: ToolbarLayout.switcherTitleMaxWidth, alignment: .leading)
+                    .frame(
+                        maxWidth: ToolbarLayout.switcherTitleWidth(current?.title ?? "Work", scale: textScale),
+                        alignment: .leading)
                 if anyNew { Circle().fill(Theme.accent).frame(width: 6, height: 6) }
                 Image(systemName: "chevron.down")
                     .font(Theme.iconFont(8, weight: .semibold))

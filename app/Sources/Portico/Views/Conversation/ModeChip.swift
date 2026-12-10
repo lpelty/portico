@@ -41,11 +41,14 @@ struct PermissionModePresentation: Equatable {
 }
 
 /// The composer's mode chip: the mode's icon and label with a chevron;
-/// a click opens the three modes, the current one checked.
+/// a click opens the three modes, the current one checked. `compact` is
+/// the icon and chevron alone, for a row with no room for the label
+/// (PORT-112); the label is never wrapped or cut.
 struct ModeChip: View {
     let mode: PermissionMode
     var agentName: String = "Portico"
     var enabled: Bool = true
+    var compact: Bool = false
     let onPick: (PermissionMode) -> Void
     @State private var open = false
 
@@ -57,12 +60,16 @@ struct ModeChip: View {
             HStack(spacing: 5) {
                 Image(systemName: shown.icon)
                     .font(Theme.iconFont(11))
-                Text(shown.label)
-                    .scaledFont(12)
+                if !compact {
+                    Text(shown.label)
+                        .scaledFont(12)
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.down")
                     .font(Theme.iconFont(8, weight: .semibold))
                     .foregroundStyle(Theme.text3)
             }
+            .fixedSize()
             .foregroundStyle(Theme.text2)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)

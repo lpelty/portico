@@ -18,6 +18,28 @@ import UniformTypeIdentifiers
 /// v0.11 (item 66, AG4): `/` at the start opens the slash list above the
 /// box — Portico's own commands, then the agent's — filtered as one types;
 /// ↑/↓ move, Enter or Tab pick, Esc closes.
+/// The forms of the row under the message box's text, fullest first.
+enum ComposerControlsForm: CaseIterable, Sendable { case full, noHint, compact, tight }
+
+/// The row under the message box's text, drawn at the fullest of four
+/// forms that fits the width it is given (PORT-112): everything; without
+/// the Enter hint; with the mode chip as its icon; and, for Focus at its
+/// narrowest with Stop and Send both showing, with Stop as its icon.
+/// Nothing in it wraps or is cut mid-word to make room.
+struct ComposerControlsFit<Row: View>: View {
+    typealias Form = ComposerControlsForm
+    @ViewBuilder var row: (Form) -> Row
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(.full)
+            row(.noHint)
+            row(.compact)
+            row(.tight)
+        }
+    }
+}
+
 struct InputBar: View {
     let chat: Int
     /// The document view's open file (F3): the placeholder asks about it
@@ -122,48 +144,7 @@ struct InputBar: View {
                 chips
             }
             editor
-            HStack(spacing: 8) {
-                Button(action: pickAttachments) {
-                    Image(systemName: "plus")
-                        .font(Theme.iconFont(14))
-                        .foregroundStyle(Theme.text2)
-                        .frame(width: InputBar.iconButtonSide, height: InputBar.iconButtonSide)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.hoverBox)
-                .tip("Attach files to the next message")
-                .disabled(!connected)
-                if let mode = model.mode(of: chat) {
-                    ModeChip(
-                        mode: mode, agentName: model.hello?.brand.agentName ?? model.brand.name,
-                        enabled: connected && !renewing
-                    ) { model.setMode($0, for: chat) }
-                }
-                Spacer(minLength: 0)
-                // While Talk listens, its line in place of the Enter hint.
-                Text(DictationLine.text(dictation, composer: voiceComposer.id) ?? InputBar.enterHint)
-                    .scaledFont(11)
-                    .foregroundStyle(Theme.text3)
-                    .lineLimit(1)
-                    .layoutPriority(-1)
-                MicButton(composer: voiceComposer, side: InputBar.iconButtonSide, corner: InputBar.iconButtonCorner)
-                    .disabled(renewing && !queues)
-                if busy {
-                    let typing = InputBar.showsSendWhileBusy(queues: queues, text: draft.wrappedValue, attachments: attachments)
-                    Button(action: { model.stopTurn(chat: chat) }) {
-                        Text("Stop")
-                    }
-                    .buttonStyle(PillButtonStyle(kind: typing ? .quiet : .primary(model.brand.accent ?? Theme.accent)))
-                    .keyboardShortcut(".", modifiers: .command)
-                    .tip("Stop the running turn (⌘.)")
-                    .disabled(!connected)
-                    if typing {
-                        sendButton
-                    }
-                } else {
-                    sendButton
-                }
-            }
+            ComposerControlsFit { form in controls(form) }
         }
         .padding(EdgeInsets(top: 12, leading: 14, bottom: 10, trailing: 14))
         // v0.11 (AG1): the surface colour, 12 pt corners, 15 pt text.
@@ -183,11 +164,73 @@ struct InputBar: View {
         .onChange(of: SlashCompletion.query(in: draft.wrappedValue)) { _, query in slash.queryChanged(to: query) }
     }
 
-    private var sendButton: some View {
+    /// The row under the text, at one of its forms (PORT-112): the Enter
+    /// hint shows whole or not at all, and the mode chip keeps its label
+    /// or is its icon. Talk's line, while it listens, shows in every form
+    /// and may shorten: it is the state of a talk, not a label.
+    private func controls(_ form: ComposerControlsForm) -> some View {
+        let talk = DictationLine.text(dictation, composer: voiceComposer.id)
+        return HStack(spacing: 8) {
+                Button(action: pickAttachments) {
+                    Image(systemName: "plus")
+                        .font(Theme.iconFont(14))
+                        .foregroundStyle(Theme.text2)
+                        .frame(width: InputBar.iconButtonSide, height: InputBar.iconButtonSide)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.hoverBox)
+                .tip("Attach files to the next message")
+                .disabled(!connected)
+                if let mode = model.mode(of: chat) {
+                    ModeChip(
+                        mode: mode, agentName: model.hello?.brand.agentName ?? model.brand.name,
+                        enabled: connected && !renewing, compact: form == .compact || form == .tight
+                    ) { model.setMode($0, for: chat) }
+                }
+                Spacer(minLength: 0)
+                // While Talk listens, its line in place of the Enter hint.
+                if let talk {
+                    Text(talk)
+                        .scaledFont(11)
+                        .foregroundStyle(Theme.text3)
+                        .lineLimit(1)
+                        .frame(minWidth: 0, idealWidth: form == .full ? nil : 0, alignment: .trailing)
+                        .layoutPriority(-1)
+                } else if form == .full {
+                    Text(InputBar.enterHint)
+                        .scaledFont(11)
+                        .foregroundStyle(Theme.text3)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                MicButton(composer: voiceComposer, side: InputBar.iconButtonSide, corner: InputBar.iconButtonCorner)
+                    .disabled(renewing && !queues)
+                if busy {
+                    let typing = InputBar.showsSendWhileBusy(queues: queues, text: draft.wrappedValue, attachments: attachments)
+                    Button(action: { model.stopTurn(chat: chat) }) {
+                        InputBar.stopLabel(icon: form == .tight)
+                    }
+                    .buttonStyle(PillButtonStyle(
+                        kind: typing ? .quiet : .primary(model.brand.accent ?? Theme.accent), compact: form == .tight))
+                    .keyboardShortcut(".", modifiers: .command)
+                    .tip("Stop the running turn (⌘.)")
+                    .accessibilityLabel("Stop")
+                    .disabled(!connected)
+                    if typing {
+                        sendButton(compact: form == .tight)
+                    }
+                } else {
+                    sendButton(compact: false)
+                }
+        }
+    }
+
+    private func sendButton(compact: Bool) -> some View {
         Button(action: send) {
             Text("Send")
+                .frame(height: compact ? 16 : nil)
         }
-        .buttonStyle(PillButtonStyle(kind: .primary(model.brand.accent ?? Theme.accent)))
+        .buttonStyle(PillButtonStyle(kind: .primary(model.brand.accent ?? Theme.accent), compact: compact))
         .keyboardShortcut(.return, modifiers: .command)
         .tip(
             model.dockedQuestion(for: chat) != nil
@@ -328,6 +371,18 @@ struct InputBar: View {
     }
 
     static let enterHint = "Enter to send · Shift+Enter for a new line"
+
+    /// Stop's label: the word, or (the row's tightest form, PORT-112) the
+    /// stop square at the word's height.
+    @ViewBuilder
+    static func stopLabel(icon: Bool) -> some View {
+        if icon {
+            // With the compact pill's 10-point sides this is a 28-point square.
+            Image(systemName: "stop.fill").font(Theme.iconFont(9)).frame(width: 8, height: 16)
+        } else {
+            Text("Stop")
+        }
+    }
 
     /// v0.11 (72, AG6): `+` and the mic answer the pointer in Send's box,
     /// 28 tall with 6 corners (Send is `PillButtonStyle`: 6 + 16 + 6).
