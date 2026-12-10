@@ -417,6 +417,8 @@ final class ViewerPageAddress: ObservableObject {
     /// A link in the page went to `address` (`file`: the local file it
     /// shows); `nil`: the pane is back on the document it was asked to show.
     var onFollowed: ((URL?, URL?) -> Void)?
+    /// The pane's own load of its document finished: the pane is on the document.
+    var onOwnLoad: (() -> Void)?
     /// How far down the page is scrolled, as the page reports it.
     var onScrolled: ((Double) -> Void)?
     /// The pane has taken the request with this serial.
@@ -548,10 +550,6 @@ struct WebPane: NSViewRepresentable {
         context.coordinator.scroll(to: context.environment.webPaneFragment, in: view)
         let request = context.environment.viewerPaneRequest
         context.coordinator.take(request, in: view, fresh: true)
-        // A pane made again for the document it shows (the agent rewrote the
-        // file, Edit ended) starts on the document: if the list was on a
-        // page a link went to, it is told the pane is home again.
-        if case .page = request?.kind {} else { context.coordinator.address?.onFollowed?(nil, nil) }
         return view
     }
 
@@ -945,7 +943,13 @@ struct WebPane: NSViewRepresentable {
         /// it was when the link was followed, so what it loads from beside
         /// or above itself still resolves; any other from its own folder.
         private func served(_ file: URL) -> URL {
-            if case .html(let document) = loaded {
+            var shown: URL?
+            switch loaded {
+            case .html(let document): shown = document
+            case .markdown(let document, _): shown = document
+            default: break
+            }
+            if let document = shown, ["html", "htm"].contains(file.pathExtension.lowercased()) {
                 let root = document.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent().path
                 let path = file.standardizedFileURL.resolvingSymlinksInPath().path
                 if path.hasPrefix(root + "/") {
@@ -1116,6 +1120,10 @@ struct WebPane: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            // v0.34: another load arrived in place of the pane's own (a link
+            // followed while it was in flight). WebKit does not always say
+            // the one it replaced failed.
+            if let own = ownLoad, own !== navigation { ownLoad = nil }
             noteAddress(of: webView)
             noteFollow(of: webView)
         }
@@ -1140,6 +1148,9 @@ struct WebPane: NSViewRepresentable {
             if let own = ownLoad, own === navigation {
                 ownLoad = nil
                 homeURL = webView.url
+                // The pane shows its document: a list still on a page a link
+                // went to (the pane was made again under it) is told.
+                address?.onOwnLoad?()
             }
             // Marks are drawn again on every load. WebKit calls this on
             // Back too, from its back-forward cache or not (v0.14).

@@ -176,17 +176,56 @@ final class ViewerHistoryPaneTests: XCTestCase {
         }
     }
 
-    /// A link clicked before the document finished loading is still a
-    /// followed link: the document's interrupted load does not hide it.
-    func testALinkFollowedAfterTheDocumentsLoadWasStoppedIsTold() async throws {
+    /// The same under a Markdown document.
+    func testANewPaneServesALinkedPageUnderAMarkdownDocumentsFolder() async throws {
         let rig = try await rig()
-        rig.coordinator.apply(.html(rig.file), to: rig.view)
-        rig.coordinator.take(request(1, .stop), in: rig.view, fresh: false)
-        rig.coordinator.apply(.html(rig.file), to: rig.view)
-        try await pollAsync("the page is drawn") { await self.heading(rig) == "Trail" }
-        try await poll("loaded") { !rig.view.isLoading }
+        let dir = rig.file.deletingLastPathComponent()
+        let note = dir.appendingPathComponent("note.md")
+        try "# Note\n\ntext".write(to: note, atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try "h1 { margin-left: 123px; }".write(to: dir.appendingPathComponent("s.css"), atomically: true, encoding: .utf8)
+        let deep = dir.appendingPathComponent("sub/deep.html")
+        try "<!doctype html><html><head><link rel=stylesheet href=\"../s.css\"></head><body><h1>Deep</h1></body></html>"
+            .write(to: deep, atomically: true, encoding: .utf8)
+        rig.coordinator.apply(.markdown(note, hiding: []), to: rig.view)
+        try await pollAsync("the note shows") { await self.heading(rig) == "Note" }
+        let stale = try XCTUnwrap(URL(string: "\(RenderedPageHandler.scheme)://gone/sub/deep.html"))
+        rig.coordinator.take(request(1, .page(address: stale, file: deep, scroll: nil)), in: rig.view, fresh: false)
+        try await pollAsync("the linked page shows") { await self.heading(rig) == "Deep" }
+        try await pollAsync("with the stylesheet above it") {
+            let margin = try? await rig.view.evaluateJavaScript("getComputedStyle(document.querySelector('h1')).marginLeft")
+            return (margin as? String) == "123px"
+        }
+    }
+
+    /// A load of the pane's own that gave way before it arrived (the
+    /// person went to a link while it was in flight) does not hide that link.
+    func testALinkFollowedWhileThePanesOwnLoadIsInFlightIsTold() async throws {
+        let rig = try await rig()
+        let home = try XCTUnwrap(rig.view.url)
+        let slow = rig.file.deletingLastPathComponent().appendingPathComponent("slow.html")
+        try page("Slow").write(to: slow, atomically: true, encoding: .utf8)
+        rig.coordinator.apply(.html(slow), to: rig.view)
+        XCTAssertTrue(rig.view.isLoading, "the pane's own load is in flight")
+        // The link's page, as a click on it in the page still showing loads it.
+        rig.view.load(URLRequest(url: home.deletingLastPathComponent().appendingPathComponent("other.html")))
+        try await pollAsync("the linked page shows") { await self.heading(rig) == "Other" }
+        try await poll("the link is told") { rig.seen.followed.contains { $0.file?.lastPathComponent == "other.html" } }
+    }
+
+    /// The pane's own load of its document says so when it lands, so a
+    /// list left on a followed link by a pane made again is put right.
+    func testThePanesOwnLoadIsSaidWhenItLands() async throws {
+        var landed = 0
+        let rig = try await rig()
+        rig.address.onOwnLoad = { landed += 1 }
+        let again = rig.file.deletingLastPathComponent().appendingPathComponent("again.html")
+        try page("Again").write(to: again, atomically: true, encoding: .utf8)
+        rig.coordinator.apply(.html(again), to: rig.view)
+        try await poll("said once") { landed == 1 }
         _ = try await rig.view.evaluateJavaScript("document.getElementById('next').click(); true")
-        try await poll("the link is told") { rig.seen.followed.count == 1 }
+        try await pollAsync("the linked page shows") { await self.heading(rig) == "Other" }
+        XCTAssertEqual(landed, 1, "a followed link is not the pane's own load")
     }
 
     /// The pane back on its document by the page's own doing (a link home,

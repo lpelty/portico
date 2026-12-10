@@ -17,8 +17,7 @@ or protocol change.
   Back from a document's first page returns to the document before.
   Going somewhere new after Back drops what Forward held, as a browser
   does. A document removed from disk is passed over. Main and each
-  thread have their own list; none is kept across a restart. The
-  agent's own Back moves the same list.
+  thread have their own list; none is kept across a restart.
 - **Back returns a page where you left it.** A Markdown or HTML document
   and a web page come back at the scroll position they were left at.
   A PDF, an image, a table or a plain text file comes back at its top.

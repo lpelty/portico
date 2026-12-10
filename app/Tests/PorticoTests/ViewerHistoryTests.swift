@@ -181,6 +181,29 @@ final class ViewerHistoryTests: XCTestCase {
         XCTAssertEqual(model.current[2]?.title, "thread-1.html", "the thread's viewer is untouched")
     }
 
+    /// A pane made again under a list that is on a followed link (the
+    /// agent rewrote the open document) shows the document: told so, the
+    /// list is on the document again and Back goes to the link's page.
+    func testAPaneMadeAgainPutsTheListBackOnItsDocument() throws {
+        var history = ViewerHistory()
+        func doc(_ id: String) -> Artifact {
+            Artifact(
+                id: id, kind: .file, location: "/tmp/portico-none/trail.html", media: Media.of(path: "trail.html"),
+                title: "trail.html", source: .tool, open: true)
+        }
+        history.visit(doc("a1"))
+        history.follow(URL(string: "https://example.com/a")!, file: nil)
+        history.visit(doc("a2"))
+        history.follow(nil, file: nil)
+        XCTAssertNil(history.current?.address)
+        let back = try XCTUnwrap(history.target(-1, missing: { _ in false }))
+        XCTAssertEqual(history.entries[back].address?.host, "example.com")
+        // Said again on the document: nothing more is added.
+        let count = history.entries.count
+        history.follow(nil, file: nil)
+        XCTAssertEqual(history.entries.count, count)
+    }
+
     // MARK: - the header's room
 
     /// Criterion 15 and part 1.7: Reload moves into the title's menu before

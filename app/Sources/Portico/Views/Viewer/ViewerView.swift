@@ -237,6 +237,7 @@ struct ViewerView: View {
         let chat = chat
         page.loading = false
         page.onFollowed = { [weak model] address, file in model?.viewerFollowed(address, file: file, chat: chat) }
+        page.onOwnLoad = { [weak model] in model?.viewerFollowed(nil, file: nil, chat: chat) }
         page.onScrolled = { [weak model] y in model?.viewerScrolled(to: y, chat: chat) }
         page.onRequestTaken = { [weak model] serial in model?.viewerPaneTook(serial, chat: chat) }
     }
