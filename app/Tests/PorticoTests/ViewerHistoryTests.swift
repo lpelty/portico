@@ -4,8 +4,7 @@ import XCTest
 @testable import Portico
 
 /// v0.34 (PORT-99, Bill's design EX-039): the viewer's Back, Forward and
-/// Reload walk one list per conversation, and the viewer stays put while a
-/// comment is being written. The model's side.
+/// Reload walk one list per conversation. The model's side.
 @MainActor
 final class ViewerHistoryTests: XCTestCase {
     private var folder: URL!
@@ -182,26 +181,35 @@ final class ViewerHistoryTests: XCTestCase {
     }
 
     /// A pane made again under a list that is on a followed link (the
-    /// agent rewrote the open document) shows the document: told so, the
-    /// list is on the document again and Back goes to the link's page.
-    func testAPaneMadeAgainPutsTheListBackOnItsDocument() throws {
-        var history = ViewerHistory()
-        func doc(_ id: String) -> Artifact {
-            Artifact(
-                id: id, kind: .file, location: "/tmp/portico-none/trail.html", media: Media.of(path: "trail.html"),
-                title: "trail.html", source: .tool, open: true)
-        }
-        history.visit(doc("a1"))
-        history.follow(URL(string: "https://example.com/a")!, file: nil)
-        history.visit(doc("a2"))
-        history.follow(nil, file: nil)
-        XCTAssertNil(history.current?.address)
-        let back = try XCTUnwrap(history.target(-1, missing: { _ in false }))
-        XCTAssertEqual(history.entries[back].address?.host, "example.com")
-        // Said again on the document: nothing more is added.
-        let count = history.entries.count
-        history.follow(nil, file: nil)
-        XCTAssertEqual(history.entries.count, count)
+    /// conversation was switched away and back, the agent rewrote the
+    /// document) loads its document: told so, the model asks the pane for
+    /// the link's page. The list has not moved and Forward is kept.
+    func testAPaneMadeAgainIsAskedForThePageTheListIsOn() throws {
+        let model = try makeModel()
+        model.openArtifact(file: try file("trail-detail.html"), in: 1)
+        let one = URL(string: "https://example.com/pricing")!
+        let two = URL(string: "https://example.com/terms")!
+        model.viewerFollowed(one, file: nil, chat: 1)
+        model.viewerScrolled(to: 240, chat: 1)
+        model.viewerFollowed(two, file: nil, chat: 1)
+        XCTAssertTrue(model.viewerStep(-1, chat: 1))
+        let serial = try XCTUnwrap(model.viewerPaneRequest[1]?.serial)
+        model.viewerPaneTook(serial, chat: 1)
+        let before = model.viewerHistory[1]
+
+        // The new pane reports its document's scroll, then that it landed.
+        model.viewerScrolled(to: 0, chat: 1)
+        model.viewerPaneLanded(chat: 1)
+        XCTAssertEqual(page(model), .page(address: one, file: nil, scroll: 240))
+        XCTAssertEqual(model.viewerHistory[1], before, "the list has not moved")
+        XCTAssertEqual(model.viewerStepHelp(1, chat: 1), "Forward to example.com/terms")
+        XCTAssertTrue(model.viewerStep(1, chat: 1))
+        XCTAssertEqual(model.viewerHistory[1]?.entries[1].scroll, 240, "the document's scroll was not taken for the page's")
+
+        // On the document itself there is nothing to ask for.
+        model.openArtifact(file: try file("notes.html"), in: 2)
+        model.viewerPaneLanded(chat: 2)
+        XCTAssertNil(model.viewerPaneRequest[2])
     }
 
     // MARK: - the header's room

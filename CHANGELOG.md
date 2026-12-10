@@ -41,7 +41,10 @@ or protocol change.
 - **Not in this release:** the viewer holding its page while a comment
   is being written, and a half-written comment coming back after Back
   (part 3 of Bill's design). The app does not hear a comment's text
-  until it is posted, so both wait for that.
+  until it is posted, so both wait for that. The agent's own Back
+  (`viewer_back`) is unchanged: it uses the page's own history, which
+  the header's Back does not rewind, so after you press Back the
+  agent's Back may show the page you just left (PORT-118).
 
 ## v0.33.1 (2026-12-10)
 

@@ -198,19 +198,46 @@ final class ViewerHistoryPaneTests: XCTestCase {
         }
     }
 
-    /// A load of the pane's own that gave way before it arrived (the
-    /// person went to a link while it was in flight) does not hide that link.
-    func testALinkFollowedWhileThePanesOwnLoadIsInFlightIsTold() async throws {
+    /// A link the person clicks while the pane's own load is in flight (the
+    /// page before it is still showing) is told: the click ends the own load.
+    func testALinkClickedWhileThePanesOwnLoadIsInFlightIsTold() async throws {
         let rig = try await rig()
-        let home = try XCTUnwrap(rig.view.url)
         let slow = rig.file.deletingLastPathComponent().appendingPathComponent("slow.html")
         try page("Slow").write(to: slow, atomically: true, encoding: .utf8)
         rig.coordinator.apply(.html(slow), to: rig.view)
         XCTAssertTrue(rig.view.isLoading, "the pane's own load is in flight")
-        // The link's page, as a click on it in the page still showing loads it.
-        rig.view.load(URLRequest(url: home.deletingLastPathComponent().appendingPathComponent("other.html")))
+        rig.view.evaluateJavaScript("document.getElementById('next').click(); true") { _, _ in }
         try await pollAsync("the linked page shows") { await self.heading(rig) == "Other" }
         try await poll("the link is told") { rig.seen.followed.contains { $0.file?.lastPathComponent == "other.html" } }
+    }
+
+    /// A document that sends itself elsewhere by script while it loads has
+    /// not been left by a link: where it lands is home. Nothing is told,
+    /// and Back to the document (which sends itself on again) tells nothing.
+    func testADocumentThatRedirectsItselfWhileLoadingIsNotAFollowedLink() async throws {
+        var landed = 0
+        let rig = try await rig()
+        rig.address.onOwnLoad = { landed += 1 }
+        let hop = rig.file.deletingLastPathComponent().appendingPathComponent("hop.html")
+        try """
+        <!doctype html><html><head><meta charset=utf-8><script>location.replace('other.html')</script></head>
+        <body><h1>Hop</h1></body></html>
+        """.write(to: hop, atomically: true, encoding: .utf8)
+        rig.coordinator.apply(.html(hop), to: rig.view)
+        try await pollAsync("the page it sent itself to shows") { await self.heading(rig) == "Other" }
+        try await poll("the load is said to have landed") { landed == 1 && !rig.view.isLoading }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(rig.seen.followed.isEmpty, "a redirect is part of opening the document")
+
+        rig.coordinator.take(request(1, .page(address: nil, file: nil, scroll: nil)), in: rig.view, fresh: false)
+        try await poll("the document is loaded again, and lands") { landed == 2 && !rig.view.isLoading }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(rig.seen.followed.isEmpty)
+
+        // A link followed from there is still told.
+        _ = try await rig.view.evaluateJavaScript("location.href = 'trail-detail.html'; true")
+        try await pollAsync("the linked page shows") { await self.heading(rig) == "Trail" }
+        try await poll("the link is told") { rig.seen.followed.count == 1 }
     }
 
     /// The pane's own load of its document says so when it lands, so a

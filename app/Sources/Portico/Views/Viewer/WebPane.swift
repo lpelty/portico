@@ -903,6 +903,31 @@ struct WebPane: NSViewRepresentable {
         private var ownLoad: WKNavigation?
         /// Where the document's own load settled (a site's address after its redirects).
         private var homeURL: URL?
+        /// The newest load in the main frame was the person's (a link, a
+        /// form, the web view's Back), not one the page began by itself.
+        private var personNavigated = false
+        /// The pane is about to load what the person's click asked for.
+        private var nextLoadIsThePersons = false
+        /// The last page that arrived, and how many items the web view's
+        /// own list had behind it then.
+        private var arrivedPage: URL?
+        private var arrivedDepth = 0
+
+        /// The page put another in its own place by itself (a redirect by
+        /// script, `location.replace`): another page has arrived with the
+        /// web view's own list no deeper, and the person began no load.
+        /// That is still the place the pane was on, under a new address;
+        /// not a link followed.
+        private func pageReplacedItself(in view: WKWebView) -> Bool {
+            let depth = view.backForwardList.backList.count
+            let page = view.url.map(Self.page)
+            defer {
+                arrivedPage = page
+                arrivedDepth = depth
+            }
+            guard !personNavigated, ownLoad == nil, let before = arrivedPage, let page else { return false }
+            return page != before && depth == arrivedDepth
+        }
         private var takenRequest: Int?
 
         /// Fragments aside: a move inside one page is not another page.
@@ -915,6 +940,8 @@ struct WebPane: NSViewRepresentable {
         /// The pane is on a page a link went to, for the history: another
         /// site, another local page, or another page of the site it opened.
         private func isAwayForHistory(_ url: URL) -> Bool {
+            // Where the document's own load landed (a page it sent itself to) is not away.
+            if let homeURL, Self.page(url) == Self.page(homeURL) { return false }
             if url.scheme == RenderedPageHandler.scheme { return isOnAnotherLocalPage(url) }
             if case .url(let opened) = loaded { return Self.page(url) != Self.page(homeURL ?? opened) }
             return ViewerPageAddress.outside(current: url, loaded: loaded) != nil
@@ -1120,10 +1147,16 @@ struct WebPane: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            // v0.34: another load arrived in place of the pane's own (a link
-            // followed while it was in flight). WebKit does not always say
-            // the one it replaced failed.
-            if let own = ownLoad, own !== navigation { ownLoad = nil }
+            // v0.34: another load arrived in place of the pane's own, and
+            // WebKit does not always say the one it replaced failed. The
+            // page's own doing (it sent itself elsewhere by script while it
+            // loaded) carries the own load on: where that lands is home.
+            // The person's (a link clicked meanwhile) ends it.
+            if let own = ownLoad, own !== navigation { ownLoad = personNavigated ? nil : navigation }
+            if pageReplacedItself(in: webView), let url = webView.url, url.absoluteString != "about:blank",
+               failure == nil, failedURL == nil {
+                if notedAway != nil { notedAway = Self.page(url) } else { homeURL = url }
+            }
             noteAddress(of: webView)
             noteFollow(of: webView)
         }
@@ -1240,6 +1273,7 @@ struct WebPane: NSViewRepresentable {
             readScale = scale
             pendingScroll = scroll
             ownLoad = nil
+            homeURL = nil
             notedAway = nil
             view.setValue(Self.drawsBackground(for: load), forKey: "drawsBackground")
             agent?.attach(view, showing: load, coordinator: self, slot: slot)
@@ -1330,6 +1364,11 @@ struct WebPane: NSViewRepresentable {
                 retry(in: webView)
                 return
             }
+            if navigationAction.targetFrame?.isMainFrame == true {
+                // v0.34: `.other` is a load the page (or the pane) began by itself.
+                personNavigated = nextLoadIsThePersons || navigationAction.navigationType != .other
+                nextLoadIsThePersons = false
+            }
             // v0.22 (S1): a space-action link never loads; a click on one in
             // a space's page goes to the model, which checks it and the
             // gateway's `spaces.act`. v0.24 (sweep #2): only the person's real
@@ -1366,7 +1405,10 @@ struct WebPane: NSViewRepresentable {
                 let asked = URLComponents(url: url, resolvingAgainstBaseURL: false)
                 fresh?.percentEncodedQuery = asked?.percentEncodedQuery
                 fresh?.percentEncodedFragment = asked?.percentEncodedFragment
-                if let target = fresh?.url { webView.load(URLRequest(url: target)) }
+                if let target = fresh?.url {
+                    nextLoadIsThePersons = true
+                    webView.load(URLRequest(url: target))
+                }
                 return
             }
             decisionHandler(.allow)

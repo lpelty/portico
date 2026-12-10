@@ -2280,6 +2280,17 @@ final class AppModel: ObservableObject {
         viewerHistory[chat]?.follow(address, file: file)
     }
 
+    /// The pane's own load of its document landed. A list still on a page
+    /// a link went to (the pane was made again under it: the conversation
+    /// was switched away and back, the agent rewrote the document) asks
+    /// the pane for that page. The list does not move, so Forward is kept.
+    func viewerPaneLanded(chat: Int) {
+        guard let entry = viewerHistory[chat]?.current, entry.address != nil else { return }
+        // What the pane reported since is the document's scroll, not that page's.
+        viewerScrollNow[chat] = nil
+        askPane(.page(address: entry.address, file: entry.file, scroll: entry.scroll), chat: chat)
+    }
+
     /// The shown page's scroll, as its pane reports it. Kept aside (a
     /// scroll must not redraw the app) until the viewer leaves the page.
     func viewerScrolled(to y: Double, chat: Int) {
@@ -2309,8 +2320,7 @@ final class AppModel: ObservableObject {
         return viewerStepTarget(step, chat: chat).map { "\(word) to \($0.name)" } ?? word
     }
 
-    /// Back or Forward, the person's or the agent's (`viewer_back`): one
-    /// list. `false` with nowhere to go. A document comes back as it was
+    /// Back or Forward from the header. `false` with nowhere to go. A document comes back as it was
     /// left; a document the person opens this way always opens.
     @discardableResult
     func viewerStep(_ step: Int, chat: Int) -> Bool {
