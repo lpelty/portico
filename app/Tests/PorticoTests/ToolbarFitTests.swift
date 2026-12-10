@@ -15,7 +15,7 @@ final class ToolbarFitTests: XCTestCase {
         model.setConnection(.connected)
         model.apply(.hello(HelloServer(
             protocol: protocolVersion, gatewayVersion: "0.16.0", epoch: "e",
-            brand: Brand(name: "ethOS", agentName: "Wren"), actions: [], roots: [], commands: ["log"],
+            brand: Brand(name: "Acme", agentName: "Agent"), actions: [], roots: [], commands: ["log"],
             capabilities: ["sessions", "files", "threads.v1"], presentation: "single", canLog: true)))
         model.apply(.chatList(ChatList(chats: [
             ChatSummary(chat: 3, folder: "/tmp/acme", alias: nil, state: .idle, created: "2026-10-29T09:14:00Z")
