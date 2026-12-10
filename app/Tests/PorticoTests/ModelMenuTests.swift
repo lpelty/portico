@@ -340,9 +340,11 @@ final class ModelMenuTests: XCTestCase {
 
     /// The selector drawn into a bitmap wider than it asks for: its asked
     /// width, and the rightmost column that has any ink.
-    private func drawn(_ label: String) throws -> (asked: CGFloat, ink: CGFloat) {
+    private func drawn(_ label: String?, name: String = "Claude Opus 5.5") throws -> (asked: CGFloat, ink: CGFloat) {
         let host = NSHostingView(
-            rootView: ModelMenuControl(menu: presentation(), chat: 3, label: label, help: label, shown: .constant(false))
+            rootView: ModelMenuControl(
+                menu: presentation(), chat: 3, label: label, name: label ?? name, shown: .constant(false)
+            )
                 .environmentObject(model())
                 .frame(maxWidth: .infinity, alignment: .leading))
         let asked = host.fittingSize
@@ -359,6 +361,42 @@ final class ModelMenuTests: XCTestCase {
         }
         let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
         return (asked.width, CGFloat(last) / scale)
+    }
+
+    /// PORT-115: at the strip's narrowest fit the selector stays, as its
+    /// icon and chevron; the strip's width there counts it.
+    func testTheSelectorStaysAtTheNarrowestFitAsItsIcon() throws {
+        typealias Measure = StatusStripPresentation.Measure
+        let services = ServicesPresentation(
+            gateway: ServicesPresentation.gatewayRow(.running(port: 1), connection: .connected), services: [])
+        var strip = StatusStripPresentation(modelText: "Claude Opus 5.5", services: services, gatewayText: "")
+        var none = StatusStripPresentation(modelText: nil, services: services, gatewayText: "")
+        XCTAssertTrue(strip.showsModel)
+        XCTAssertFalse(none.showsModel)
+        XCTAssertNil(strip.model(at: .minimal), "no words at the narrowest fit")
+        let metrics = StatusStripPresentation.Metrics.system
+        func minimal(_ strip: StatusStripPresentation) -> CGFloat {
+            strip.width(at: .minimal, restart: false, update: nil, metrics: metrics)
+        }
+        let icon = metrics.symbol(Measure.modelIcon)
+        XCTAssertEqual(minimal(strip) - minimal(none), icon + Measure.spacing, "plain: the icon and one gap")
+        strip.modelMenu = presentation()
+        none.modelMenu = presentation()
+        XCTAssertEqual(
+            minimal(strip) - minimal(none),
+            icon + Measure.iconGap + metrics.symbol(Measure.chevron) + 2 * Measure.modelMenuPadding + Measure.spacing,
+            "the menu: icon, chevron and its padding")
+        XCTAssertLessThan(
+            minimal(strip), strip.width(at: .compact, restart: false, update: nil, metrics: metrics),
+            "still narrower than the short name")
+
+        let bare = try drawn(nil)
+        let named = try drawn("Opus 5.5")
+        XCTAssertGreaterThan(bare.ink, 10, "the icon and chevron are drawn")
+        XCTAssertEqual(
+            bare.asked, named.asked - StatusStripPresentation.textWidth("Opus 5.5") - Measure.iconGap, accuracy: 2,
+            "the control without its words")
+        XCTAssertLessThanOrEqual(bare.ink, bare.asked + 1)
     }
 
     func testTheSelectorDrawsAnOverlongNameInsideTheCap() throws {
