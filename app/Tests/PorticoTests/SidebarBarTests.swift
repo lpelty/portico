@@ -163,12 +163,17 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertTrue(model.sidebarBarShown, "focus closes the sidebar, and a closed sidebar always leaves its bar")
         model.toggleFocus(chat: 3)
         XCTAssertFalse(model.sidebarBarShown, "out of focus the sidebar is back, as it was")
-        // Focus belongs to one conversation: switching from the bar leaves it, as any switch does.
+        // Focus belongs to one conversation: a switch from the bar shows the other
+        // one's own layout, and this one is in Focus again on return (PORT-111).
         model.toggleFocus(chat: 3)
         model.switchToConversation(slot: 1)
         XCTAssertFalse(model.layoutFocused)
         XCTAssertTrue(model.sidebarVisible, "the sidebar was open before focus, so it is back")
         model.selected = 3
+        XCTAssertTrue(model.layoutFocused, "back in the conversation left in Focus")
+        XCTAssertTrue(model.sidebarBarShown)
+        model.toggleFocus(chat: 3)
+        XCTAssertTrue(model.sidebarVisible)
         // Closed before focus: the bar before, in and after.
         model.toggleSidebar()
         XCTAssertTrue(model.sidebarBarShown)

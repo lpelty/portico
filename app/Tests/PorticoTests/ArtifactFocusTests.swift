@@ -111,6 +111,53 @@ final class ArtifactFocusTests: XCTestCase {
         XCTAssertTrue(model.sidebarVisible)
     }
 
+    /// PORT-111: each conversation keeps its own layout across switches.
+    func testEachConversationKeepsItsOwnFocusAcrossSwitches() throws {
+        let (model, _) = try model()
+        model.sidebarVisible = true
+        model.selected = 1
+        model.toggleFocus(chat: 1)
+        model.selected = 2
+        XCTAssertNil(model.viewerFocus, "2 was never put in Focus: the ordinary layout")
+        XCTAssertTrue(model.sidebarVisible)
+        model.selected = 1
+        XCTAssertTrue(model.isFocused(chat: 1), "1 is in Focus again")
+        XCTAssertFalse(model.sidebarVisible)
+
+        // Two conversations both in Focus: it stays across the switch, either way.
+        model.selected = 2
+        model.toggleFocus(chat: 2)
+        model.selected = 1
+        XCTAssertTrue(model.isFocused(chat: 1))
+        XCTAssertFalse(model.sidebarVisible, "from Focus to Focus the sidebar never shows")
+        model.selected = 2
+        XCTAssertTrue(model.isFocused(chat: 2))
+        XCTAssertEqual(model.viewerFocus?.sidebarWasVisible, true, "what to put back is from before any Focus")
+
+        // Leaving Focus by hand is for that conversation only, and sticks.
+        model.toggleFocus(chat: 2)
+        XCTAssertTrue(model.sidebarVisible)
+        model.selected = 1
+        XCTAssertTrue(model.isFocused(chat: 1))
+        model.selected = 2
+        XCTAssertNil(model.viewerFocus)
+        XCTAssertTrue(model.sidebarVisible)
+
+        // A conversation whose viewer closed while it was away is not in Focus on return.
+        model.setViewer(visible: false, for: 1)
+        model.selected = 1
+        XCTAssertNil(model.viewerFocus)
+        XCTAssertTrue(model.keptFocus.isEmpty)
+
+        // The start screen (no conversation selected) is never in Focus; the one left keeps it.
+        model.toggleFocus(chat: 1)
+        model.selected = nil
+        XCTAssertNil(model.viewerFocus)
+        XCTAssertTrue(model.sidebarVisible)
+        model.selected = 1
+        XCTAssertTrue(model.isFocused(chat: 1))
+    }
+
     func testANewModelIsNeverFocused() throws {
         let (model, _) = try model()
         XCTAssertNil(model.viewerFocus)
