@@ -317,13 +317,6 @@ struct StartView: View {
                 }
             }
             .foregroundStyle(Theme.text3)
-            // PORT-114: a session run in a terminal since is only noted here.
-            if let note = SessionsPresentation.outsideLine(live: live.chat, outside: model.outsideSessions) {
-                Text(note)
-                    .scaledFont(12)
-                    .foregroundStyle(Theme.text3)
-                    .lineLimit(1)
-            }
             HStack(spacing: 8) {
                 SmallBorderedButton(title: "View Session \(live.chat)") { model.open(chat: live.chat) }
                     .tip("Show Session \(live.chat)'s conversation")

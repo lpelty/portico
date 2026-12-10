@@ -527,6 +527,15 @@ struct ModelMenuControl: View {
 
     private typealias Measure = StatusStripPresentation.Measure
 
+    /// The tooltip: the model's full name, or why the menu is dimmed. As
+    /// icon and chevron alone (`named` false) nothing on screen names the
+    /// model, so a dimmed menu's reason follows the name and never
+    /// replaces it (PORT-115).
+    static func tooltip(name: String, help: String?, named: Bool) -> String {
+        guard let help else { return name }
+        return named ? help : "\(name) · \(help)"
+    }
+
     var body: some View {
         // The tooltip sits on a wrapper: a disabled button's own may not show,
         // and the dimmed menu's tooltip is the reason it is dimmed.
@@ -553,7 +562,7 @@ struct ModelMenuControl: View {
             .disabled(!menu.enabled)
             .opacity(menu.enabled ? 1 : 0.5)
         }
-        .tip(menu.help ?? name, keepsOwnHint: true)
+        .tip(Self.tooltip(name: name, help: menu.help, named: label != nil), keepsOwnHint: true)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("Model: \(name)")

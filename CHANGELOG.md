@@ -4,13 +4,14 @@
 
 Fixes from the field. App only: no gateway, config or protocol change.
 
-- **The app builds with Swift 6.3.3 again: one likely cause removed.**
-  Since v0.31.1 a build with Swift 6.3.3 (Command Line Tools 26.6)
-  stopped with a compiler crash in the message box's code
+- **The Swift 6.3.3 compiler crash: one likely cause removed, not yet
+  confirmed.** Since v0.31.1 a build with Swift 6.3.3 (Command Line
+  Tools 26.6) stopped with a compiler crash in the message box's code
   (`ComposerIntake.swift`); Swift 6.4 built the same source. The
   expression the compiler stopped on is rewritten so it has nothing to
-  work out: v0.31.1 had made it return a value where none is wanted
-  (PORT-110).
+  work out: v0.31.1 had made it return a value where none is wanted.
+  This release was built with Swift 6.4 only. Whether it builds with
+  6.3.3 is not known until someone builds it there (PORT-110).
 - **Each conversation keeps its own Focus.** Switching between Main and
   the threads no longer resets the layout: a conversation left in Focus
   is in Focus when you come back to it, and one never put in Focus opens
@@ -38,14 +39,15 @@ Fixes from the field. App only: no gateway, config or protocol change.
   while the sidebar showed it as Main, and its Send ended that session
   without the log and without asking. The start screen is now the same
   as on any launch: the greeting, and a message box that continues the
-  live session. A quiet line notes it ("Session 182 ran outside the app.
-  This continues Session 180."). Ending the session is "Start a new
-  session", which asks to log first when there is unlogged work. This
-  takes back v0.19's "Continue only the newest session" (PORT-114).
+  live session. Ending the session is "Start a new session", which asks
+  to log first when there is unlogged work. The app no longer says
+  anything about sessions run elsewhere. This takes back v0.19's
+  "Continue only the newest session" (PORT-114).
 - **The model selector never leaves the status strip.** At the strip's
   narrowest (the viewer at full width) the selector used to be dropped.
   It now stays as its icon and chevron, with the model's name in its
-  tooltip, and opens the same menu (PORT-115; v0.26.6 had only stopped a
+  tooltip (before the reason, when the menu is dimmed), and opens the
+  same menu (PORT-115; v0.26.6 had only stopped a
   long name from forcing that narrowest form early).
 
 ## v0.33.0 (2026-12-05)

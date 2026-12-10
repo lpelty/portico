@@ -102,18 +102,9 @@ extension AppModel {
     var mainScreen: MainScreen {
         MainScreen.decide(
             selected: selected, listed: chatsListed, gaveUp: gaveUpConnecting || gaveUpBeforeList,
-            single: isSinglePresentation, live: liveSession?.chat, next: nextChat,
-            known: Set(chats.map(\.chat)))
+            single: isSinglePresentation, live: liveSession?.chat)
     }
 
-    /// The numbers between the live session the welcome continues and the
-    /// deployment's next that the app's list does not hold: sessions that
-    /// ran outside the app (in a terminal). The welcome only notes them
-    /// (PORT-114); it continues the live session as on any launch.
-    var outsideSessions: [Int] {
-        guard let live = continuingSession, let next = nextChat else { return [] }
-        return MainScreen.outside(live: live, next: next, known: Set(chats.map(\.chat)))
-    }
 
     /// The live session the welcome continues (Y1), when it does.
     var continuingSession: Int? {
@@ -595,17 +586,11 @@ enum MainScreen: Equatable {
     /// A selected chat is shown. Without one: wait for the first
     /// `chat.list` unless the connection has given up (then the welcome
     /// says "Not connected"); in single presentation with a live session
-    /// the welcome continues it, whatever ran outside the app since
-    /// (PORT-114); otherwise it starts one.
-    /// Numbers in live+1 ..< next that the list does not hold (threads and
-    /// ended chats share the counter, so only unlisted ones ran outside).
-    static func outside(live: Int, next: Int, known: Set<Int>) -> [Int] {
-        guard next > live + 1 else { return [] }
-        return ((live + 1)..<next).filter { !known.contains($0) }
-    }
-
+    /// the welcome continues it, whatever numbers the deployment's counter
+    /// has passed since (PORT-114: a session run in a terminal takes one,
+    /// and the welcome is the same as on any launch); otherwise it starts one.
     static func decide(
-        selected: Int?, listed: Bool, gaveUp: Bool, single: Bool, live: Int?, next: Int? = nil, known: Set<Int> = []
+        selected: Int?, listed: Bool, gaveUp: Bool, single: Bool, live: Int?
     ) -> MainScreen {
         if let selected { return .conversation(selected) }
         if !listed && !gaveUp { return .waiting }
@@ -638,21 +623,5 @@ enum ViewerRestore {
     /// person never went into the conversation), what was remembered.
     static func toRemember(showing: SavedViewer?, saved: SavedViewer?, held: Bool) -> SavedViewer? {
         showing ?? (held ? saved : nil)
-    }
-}
-
-
-// MARK: - Sessions that ran outside the app (spec §6)
-
-enum SessionsPresentation {
-    /// The welcome's quiet note under the continuing line (PORT-114): which
-    /// sessions ran elsewhere, and that this composer still continues the
-    /// live one. `nil` when none did.
-    static func outsideLine(live: Int, outside: [Int]) -> String? {
-        guard let first = outside.min(), let last = outside.max() else { return nil }
-        let ran = first == last
-            ? "Session \(first) ran outside the app."
-            : "Sessions \(first)\u{2013}\(last) ran outside the app."
-        return "\(ran) This continues Session \(live)."
     }
 }

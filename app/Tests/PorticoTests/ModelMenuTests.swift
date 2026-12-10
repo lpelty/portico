@@ -390,6 +390,16 @@ final class ModelMenuTests: XCTestCase {
             minimal(strip), strip.width(at: .compact, restart: false, update: nil, metrics: metrics),
             "still narrower than the short name")
 
+        // The tooltip names the model at this fit even when the menu is dimmed (a reply runs, or not connected).
+        XCTAssertEqual(ModelMenuControl.tooltip(name: "Claude Opus 5.5", help: nil, named: false), "Claude Opus 5.5")
+        XCTAssertEqual(
+            ModelMenuControl.tooltip(name: "Claude Opus 5.5", help: "Change the model after this reply", named: false),
+            "Claude Opus 5.5 · Change the model after this reply")
+        XCTAssertEqual(
+            ModelMenuControl.tooltip(name: "Claude Opus 5.5", help: "Change the model after this reply", named: true),
+            "Change the model after this reply", "with the name drawn, the reason alone, as before")
+        XCTAssertEqual(ModelMenuControl.tooltip(name: "Claude Opus 5.5", help: nil, named: true), "Claude Opus 5.5")
+
         let bare = try drawn(nil)
         let named = try drawn("Opus 5.5")
         XCTAssertGreaterThan(bare.ink, 10, "the icon and chevron are drawn")

@@ -39,33 +39,15 @@ final class OutsideSessionsTests: XCTestCase {
     /// PORT-114: a session run in a terminal took a number; the welcome
     /// still continues the live session, with the usual title.
     func testASessionRunOutsideTheAppDoesNotChangeTheWelcome() throws {
-        let (model, _) = try make(next: 159)
+        for next in [153, 154, 159, nil] as [Int?] {
+            let (model, _) = try make(next: next)
+            XCTAssertEqual(model.mainScreen, .continuing(152), "next \(String(describing: next))")
+            XCTAssertEqual(model.shownChat, 152, "the sidebar's Main and the welcome are the same session")
+            XCTAssertEqual(model.startTitle, "New session")
+        }
+        // A thread opened and discarded in the app leaves the same gap in the numbers: no different.
+        let (model, _) = try make(next: 155, extra: [thread(153)])
         XCTAssertEqual(model.mainScreen, .continuing(152))
-        XCTAssertEqual(model.continuingSession, 152)
-        XCTAssertEqual(model.shownChat, 152, "the sidebar's Main and the welcome are the same session")
-        XCTAssertEqual(model.startTitle, "New session")
-        XCTAssertEqual(model.outsideSessions, Array(153...158))
-    }
-
-    func testNothingRanOutside() throws {
-        XCTAssertEqual(try make(next: 153).0.outsideSessions, [])
-        XCTAssertEqual(try make(next: nil).0.outsideSessions, [])
-        XCTAssertEqual(try make(next: 153).0.mainScreen, .continuing(152))
-    }
-
-    func testTheNote() throws {
-        XCTAssertEqual(SessionsPresentation.outsideLine(live: 152, outside: Array(153...158)),
-                       "Sessions 153\u{2013}158 ran outside the app. This continues Session 152.")
-        XCTAssertEqual(SessionsPresentation.outsideLine(live: 152, outside: [153]),
-                       "Session 153 ran outside the app. This continues Session 152.")
-        XCTAssertNil(SessionsPresentation.outsideLine(live: 152, outside: []))
-    }
-
-    func testThreadsSharingTheCounterDidNotRunOutside() throws {
-        let (model, _) = try make(next: 155, extra: [thread(153), thread(154)])
-        XCTAssertEqual(model.outsideSessions, [])
-        let (other, _) = try make(next: 159, extra: [thread(153)])
-        XCTAssertEqual(other.outsideSessions, Array(154...158))
     }
 
     /// The welcome's Send continues the live session: it ends nothing, so
