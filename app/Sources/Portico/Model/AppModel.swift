@@ -222,7 +222,35 @@ final class AppModel: ObservableObject {
     @Published private(set) var artifacts: [Int: [Artifact]] = [:]
     /// Per chat, the artifact the viewer shows: the last one that
     /// auto-opened or that the person picked from the history.
-    @Published private(set) var current: [Int: Artifact] = [:]
+    @Published private(set) var current: [Int: Artifact] = [:] {
+        didSet { historyFollowsCurrent(oldValue) }
+    }
+    /// v0.34 (PORT-99): each conversation's viewer has its own Back and
+    /// Forward list. Not kept across a restart.
+    @Published private(set) var viewerHistory: [Int: ViewerHistory] = [:]
+    /// Set while Back or Forward changes what the viewer shows: that move
+    /// is along the list, not a new entry on it.
+    private var steppingHistory = false
+    private var viewerScrollNow: [Int: Double] = [:]
+    /// What the shown pane is asked to do after a Back, a Forward or a
+    /// Reload; `serial` tells requests apart.
+    struct ViewerPaneRequest: Equatable {
+        enum Kind: Equatable {
+            /// Show this entry's page (the document itself with no address), scrolled as it was left.
+            case page(address: URL?, file: URL?, scroll: Double?)
+            case reload
+            case stop
+        }
+        var serial: Int
+        var kind: Kind
+    }
+    @Published private(set) var viewerPaneRequest: [Int: ViewerPaneRequest] = [:]
+    private var viewerPaneRequests = 0
+    /// Bumped by Reload: a pane that is not a web page is made again from the file.
+    @Published private(set) var viewerReloads: [Int: Int] = [:]
+    /// The conversations whose viewer has a comment being written with text
+    /// in it: the viewer does not change document by itself there (EX-039, part 3).
+    @Published var viewerWriting: Set<Int> = []
     /// Per chat, whether the person collapsed or opened the viewer column
     /// by hand. Unset, the column follows the chat: shown when something is
     /// set to show, hidden otherwise (`isViewerShown`). An auto-open
@@ -1863,7 +1891,8 @@ final class AppModel: ObservableObject {
             // that may open (`open`), and the settings say whether this app
             // lets it, overall and per kind. Non-viewable kinds never pass
             // `shouldAutoOpen`, whatever `open` says.
-            if artifact.open && settings.shouldAutoOpen(media: artifact.media.rawValue) {
+            if artifact.open && settings.shouldAutoOpen(media: artifact.media.rawValue)
+                && !staysPut(for: artifact, in: chat) {
                 // v0.31 (PORT-98): what was shown before is remembered, so the
                 // viewer can go back if this file is removed.
                 let place = replayingHistory ? nil : placeBefore(artifact, in: chat)
@@ -2217,12 +2246,119 @@ final class AppModel: ObservableObject {
         if let back = place.places.last(where: { !ArtifactPresentation(artifact: $0).isMissing }) {
             // Only the document changes. Whether the column is open or
             // collapsed is the person's, and stays as it is now.
-            current[chat] = back
+            // v0.34: the list steps back to it; the removed file stays an
+            // entry Back and Forward pass over.
+            if viewerHistory[chat]?.stepBack(toLocation: back.location) == true {
+                steppingHistory = true
+                defer { steppingHistory = false }
+                current[chat] = back
+            } else {
+                current[chat] = back
+            }
         } else if place.startedOnNothing && place.places.isEmpty {
             current[chat] = nil
             viewerVisible[chat] = false
             dropFocus(chat: chat)
         }
+    }
+
+    // MARK: - Back, Forward and Reload (v0.34, PORT-99)
+
+    /// A new document in `chat`'s viewer joins its list. A move along the
+    /// list does not, and neither does the viewer being emptied.
+    private func historyFollowsCurrent(_ old: [Int: Artifact]) {
+        guard !steppingHistory else { return }
+        for (chat, artifact) in current where old[chat] != artifact {
+            settleScroll(chat: chat)
+            viewerHistory[chat, default: ViewerHistory()].visit(artifact)
+            // A request made for the document before is not this one's.
+            if viewerPaneRequest[chat] != nil { viewerPaneRequest[chat] = nil }
+        }
+        for chat in old.keys where current[chat] == nil { settleScroll(chat: chat) }
+    }
+
+    /// EX-039 part 3: the viewer does not change document by itself while
+    /// the person is writing a comment on the open page. The new document
+    /// is still listed and named in the conversation. With nothing open,
+    /// or for the open document itself, there is nothing to protect.
+    private func staysPut(for artifact: Artifact, in chat: Int) -> Bool {
+        guard !replayingHistory, viewerWriting.contains(chat), let shown = current[chat] else { return false }
+        return shown.location != artifact.location
+    }
+
+    /// A link inside the shown page went to `address` (`file`: the local
+    /// file it shows, if it is one).
+    func viewerFollowed(_ address: URL?, file: URL?, chat: Int) {
+        settleScroll(chat: chat)
+        viewerHistory[chat]?.follow(address, file: file)
+    }
+
+    /// The shown page's scroll, as its pane reports it. Kept aside (a
+    /// scroll must not redraw the app) until the viewer leaves the page.
+    func viewerScrolled(to y: Double, chat: Int) {
+        viewerScrollNow[chat] = y
+    }
+
+    /// The page the viewer is leaving keeps the scroll it was last seen at.
+    private func settleScroll(chat: Int) {
+        guard let y = viewerScrollNow.removeValue(forKey: chat) else { return }
+        viewerHistory[chat]?.note(scroll: y)
+    }
+
+    /// The shown pane took the request: a pane made later must not take it again.
+    func viewerPaneTook(_ serial: Int, chat: Int) {
+        if viewerPaneRequest[chat]?.serial == serial { viewerPaneRequest[chat] = nil }
+    }
+
+    /// Where Back (`-1`) or Forward (`+1`) would go, or `nil` with nowhere to go.
+    func viewerStepTarget(_ step: Int, chat: Int) -> ViewerHistory.Entry? {
+        guard let history = viewerHistory[chat], let target = history.target(step) else { return nil }
+        return history.entries[target]
+    }
+
+    /// The hover on Back and Forward: "Back to trail-detail.html".
+    func viewerStepHelp(_ step: Int, chat: Int) -> String {
+        let word = step < 0 ? "Back" : "Forward"
+        return viewerStepTarget(step, chat: chat).map { "\(word) to \($0.name)" } ?? word
+    }
+
+    /// Back or Forward, the person's or the agent's (`viewer_back`): one
+    /// list. `false` with nowhere to go. A document comes back as it was
+    /// left; a document the person opens this way always opens.
+    @discardableResult
+    func viewerStep(_ step: Int, chat: Int) -> Bool {
+        settleScroll(chat: chat)
+        guard var history = viewerHistory[chat], let from = history.current, let index = history.target(step),
+              let entry = history.go(to: index)
+        else { return false }
+        viewerHistory[chat] = history
+        if entry.artifact.location != from.artifact.location || current[chat]?.location != entry.artifact.location {
+            steppingHistory = true
+            defer { steppingHistory = false }
+            supersedeRemembered(in: chat)
+            leaveSpaceForFile()
+            closeAppInViewer(chat: chat)
+            current[chat] = entry.artifact
+            viewerVisible[chat] = true
+        }
+        askPane(.page(address: entry.address, file: entry.file, scroll: entry.scroll), chat: chat)
+        return true
+    }
+
+    /// Reload: the document as it is now. It adds nothing to the list.
+    func viewerReload(chat: Int) {
+        viewerReloads[chat, default: 0] += 1
+        askPane(.reload, chat: chat)
+    }
+
+    /// Stop a web page that is still loading (Reload is Stop meanwhile).
+    func viewerStopLoading(chat: Int) {
+        askPane(.stop, chat: chat)
+    }
+
+    private func askPane(_ kind: ViewerPaneRequest.Kind, chat: Int) {
+        viewerPaneRequests += 1
+        viewerPaneRequest[chat] = ViewerPaneRequest(serial: viewerPaneRequests, kind: kind)
     }
 
     /// Something newer is in `chat`'s viewer: nothing remembered may
@@ -2923,6 +3059,10 @@ final class AppModel: ObservableObject {
         openCards[chat] = nil
         artifacts[chat] = nil
         current[chat] = nil
+        viewerHistory[chat] = nil
+        viewerPaneRequest[chat] = nil
+        viewerReloads[chat] = nil
+        viewerWriting.remove(chat)
         viewerVisible[chat] = nil
         restoreCurrent[chat] = nil
         launchViewer[chat] = nil

@@ -211,8 +211,16 @@ struct ViewerView: View {
             edit.chat = chat
             ViewerEditing.shared.register(edit, chat: chat)
             edit.shown(model.current[chat]?.location)
+            wireHistory()
         }
-        .onChange(of: chat) { _, chat in
+        // EX-039 part 3: a comment with text in it holds the viewer on its page.
+        .onChange(of: comments.draft?.text.isEmpty == false, initial: true) { _, writing in
+            if writing { model.viewerWriting.insert(chat) } else { model.viewerWriting.remove(chat) }
+        }
+        .onChange(of: chat) { old, chat in
+            model.viewerWriting.remove(old)
+            if comments.draft?.text.isEmpty == false { model.viewerWriting.insert(chat) }
+            wireHistory()
             edit.shown(nil)
             edit.chat = chat
             ViewerEditing.shared.register(edit, chat: chat)
@@ -220,13 +228,26 @@ struct ViewerView: View {
         }
         // The viewer hidden or gone: the edit is ended (the registry keeps
         // text that couldn't be saved).
-        .onDisappear { edit.shown(nil) }
+        .onDisappear {
+            edit.shown(nil)
+            model.viewerWriting.remove(chat)
+        }
         // The agent may have written the file (§2.6): an artifact event or
         // any redraw that sees a new date or size.
         .onChange(of: editedFileIdentity) { _, identity in
             guard identity != nil, let session = edit.session else { return }
             Task { await session.recheckDisk() }
         }
+    }
+
+    /// v0.34 (PORT-99): the pane tells this conversation's history where
+    /// links went and how far the page is scrolled.
+    private func wireHistory() {
+        let chat = chat
+        page.loading = false
+        page.onFollowed = { [weak model] address, file in model?.viewerFollowed(address, file: file, chat: chat) }
+        page.onScrolled = { [weak model] y in model?.viewerScrolled(to: y, chat: chat) }
+        page.onRequestTaken = { [weak model] serial in model?.viewerPaneTook(serial, chat: chat) }
     }
 
     /// v0.23: the Markdown file the comments are for, when the toggle shows.
@@ -341,13 +362,29 @@ struct ViewerView: View {
             chipCount: chip ? spaced(measured.chipCount) : 0,
             buttonsLabelled: spaced(measured.buttonsLabelled),
             buttonsIcons: spaced(measured.buttonsIcons),
-            fixed: 32 + 8 + 8 + (8 + ViewerHeader.buttonHeight) + (8 + ViewerHeader.buttonHeight),
-            edit: editability != nil ? measured.edit + 8 : 0)
+            fixed: 32 + 8 + 8 + (8 + ViewerHeader.buttonHeight) + (8 + ViewerHeader.buttonHeight)
+                + ViewerNavButtons.arrowsWidth + 8,
+            edit: editability != nil ? measured.edit + 8 : 0,
+            reload: ViewerNavButtons.reloadWidth)
+    }
+
+    /// Reload, or Stop while a web page loads (EX-039, criteria 4 to 6).
+    private var reloadControl: ViewerNavButtons.Reload {
+        ViewerNavButtons.Reload(loading: page.loading) {
+            if page.loading { model.viewerStopLoading(chat: chat) } else { model.viewerReload(chat: chat) }
+        }
     }
 
     private var fileHeader: some View {
         let fit = HeaderFit.step(available: headerWidth, fitWidths)
         return HStack(spacing: 8) {
+            ViewerNavButtons(
+                back: model.viewerStepTarget(-1, chat: chat).map { "Back to \($0.name)" },
+                forward: model.viewerStepTarget(1, chat: chat).map { "Forward to \($0.name)" },
+                reload: fit.showsReload && model.current[chat] != nil ? reloadControl : nil,
+                keys: edit.session == nil,
+                onBack: { model.viewerStep(-1, chat: chat) },
+                onForward: { model.viewerStep(1, chat: chat) })
             titleMenu(fit)
             Spacer(minLength: 8)
             if chipShown {
@@ -454,10 +491,14 @@ struct ViewerView: View {
         }
         .buttonStyle(.hover)
         .layoutPriority(fit < .titleShrinks ? 1 : 0)
-        .disabled(made.isEmpty)
+        .disabled(made.isEmpty && fit.showsReload)
         .tip(model.current[chat].map { "\(ArtifactPresentation(artifact: $0).kindLabel) · \($0.location)" } ?? model.madeHereLabel)
         .popover(isPresented: $menuOpen, arrowEdge: .bottom) {
-            ArtifactMenu(chat: chat, artifacts: made, onPick: { menuOpen = false })
+            ArtifactMenu(
+                chat: chat, artifacts: made, onPick: { menuOpen = false },
+                // At the narrowest header Reload is here (EX-039, part 1.7).
+                onReload: fit.showsReload || model.current[chat] == nil ? nil : { menuOpen = false; reloadControl.action() },
+                reloadTitle: page.loading ? "Stop" : "Reload")
                 .popoverSurface()
         }
     }
@@ -509,6 +550,15 @@ struct ViewerView: View {
         .contentShape(Rectangle())
     }
 
+    /// What the pane is keyed on. A web page takes Reload in place, keeping
+    /// the reader's place; any other pane is made again from the file.
+    private func paneKey(_ current: Artifact) -> String {
+        let shown = ArtifactPresentation(artifact: current)
+        let key = comments.paneKey(shown.contentIdentity)
+        guard WebPane.Load(shown) == nil || shown.isMissing else { return key }
+        return key + "|reload\(model.viewerReloads[chat] ?? 0)"
+    }
+
     @ViewBuilder
     private var content: some View {
         if let current = model.current[chat], let session = edit.session, edit.location == current.location {
@@ -531,11 +581,12 @@ struct ViewerView: View {
         } else if let current = model.current[chat] {
             ArtifactContent(artifact: current)
                 // v0.23: a comment written here re-reads the page in place (paneRevision), keeping the reader's place.
-                .id(comments.paneKey(ArtifactPresentation(artifact: current).contentIdentity))
+                .id(paneKey(current))
                 .environment(\.viewerAgent, model.viewerAgent)
                 .environment(\.viewerSlot, .work)
                 .environment(\.viewerComments, comments)
                 .environment(\.webPaneRevision, comments.paneRevision)
+                .environment(\.viewerPaneRequest, model.viewerPaneRequest[chat])
         } else {
             ContentUnavailableView(
                 "Nothing open", systemImage: "rectangle.on.rectangle",
@@ -633,6 +684,71 @@ struct ViewerHeaderButton: View {
                 .aspectRatio(contentMode: .fit)
                 .frame(width: ViewerHeader.glyphSide, height: ViewerHeader.glyphSide)
                 .accessibilityHidden(true)
+        }
+    }
+}
+
+/// v0.34 (PORT-99, Bill's screens ZM1 and ZM3): Back, Forward and Reload
+/// lead the viewer's header. Plain glyphs, no fill. An arrow with nowhere
+/// to go is drawn in the stronger border colour and does nothing.
+struct ViewerNavButtons: View {
+    struct Reload {
+        var loading: Bool
+        var action: () -> Void
+    }
+
+    /// The hover for a live arrow ("Back to trail-detail.html"); `nil`: nowhere to go.
+    let back: String?
+    let forward: String?
+    /// `nil`: no Reload here (a space, or it has moved into the title's menu).
+    let reload: Reload?
+    /// ⌘[, ⌘] and ⌘R; off while the file is being edited, where they are the editor's.
+    var keys = true
+    let onBack: () -> Void
+    let onForward: () -> Void
+
+    static let side: CGFloat = ViewerHeader.buttonHeight
+    static let gap: CGFloat = 2
+    static let arrowsWidth: CGFloat = side * 2 + gap
+    /// Reload, with the gap before it.
+    static let reloadWidth: CGFloat = side + gap
+
+    var body: some View {
+        HStack(spacing: Self.gap) {
+            arrow("arrow.left", label: "Back", help: back, key: "[", action: onBack)
+            arrow("arrow.right", label: "Forward", help: forward, key: "]", action: onForward)
+            if let reload {
+                glyphButton(
+                    reload.loading ? "xmark" : "arrow.clockwise", label: reload.loading ? "Stop" : "Reload",
+                    help: reload.loading ? "Stop loading" : "Reload", live: true, key: "r", action: reload.action)
+            }
+        }
+        .fixedSize()
+    }
+
+    private func arrow(_ symbol: String, label: String, help: String?, key: KeyEquivalent, action: @escaping () -> Void) -> some View {
+        glyphButton(symbol, label: label, help: help ?? label, live: help != nil, key: key, action: action)
+    }
+
+    @ViewBuilder
+    private func glyphButton(
+        _ symbol: String, label: String, help: String, live: Bool, key: KeyEquivalent, action: @escaping () -> Void
+    ) -> some View {
+        let button = Button(action: action) {
+            Image(systemName: symbol)
+                .font(Theme.iconFont(ViewerHeader.iconSize + 1, weight: ViewerHeader.iconWeight))
+                .foregroundStyle(live ? Theme.text2 : Theme.borderStrong)
+                .frame(width: Self.side, height: Self.side)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.hover)
+        .disabled(!live)
+        .tip(help)
+        .accessibilityLabel(label)
+        if keys {
+            button.keyboardShortcut(key, modifiers: .command)
+        } else {
+            button
         }
     }
 }
@@ -952,6 +1068,10 @@ enum HeaderFit {
         /// The Edit toggle with the save state beside it (v0.20 §2.2); it
         /// keeps its room at every step.
         var edit: CGFloat = 0
+        /// v0.34 (PORT-99): Reload, with its spacing. It moves into the
+        /// title's menu before the title shortens; Back and Forward never
+        /// leave (they are in `fixed`).
+        var reload: CGFloat = 0
 
         static let zero = Widths(title: 0, note: 0, chipFull: 0, chipShort: 0, chipCount: 0,
                                  buttonsLabelled: 0, buttonsIcons: 0, fixed: 0)
@@ -966,7 +1086,7 @@ enum HeaderFit {
     }
 
     enum Step: Int, Comparable {
-        case full, buttonIcons, noteShrinks, chipShort, chipCount, titleShrinks
+        case full, buttonIcons, noteShrinks, chipShort, chipCount, reloadInMenu, titleShrinks
 
         static func < (lhs: Step, rhs: Step) -> Bool { lhs.rawValue < rhs.rawValue }
 
@@ -978,9 +1098,12 @@ enum HeaderFit {
             switch self {
             case .full, .buttonIcons, .noteShrinks: return .full
             case .chipShort: return .short
-            case .chipCount, .titleShrinks: return .count
+            case .chipCount, .reloadInMenu, .titleShrinks: return .count
             }
         }
+
+        /// Whether Reload is in the header (else in the title's menu).
+        var showsReload: Bool { self < .reloadInMenu }
     }
 
     static func step(available: CGFloat, _ w: Widths) -> Step {
@@ -991,9 +1114,11 @@ enum HeaderFit {
             (.chipShort, 0, w.chipShort, w.buttonsIcons),
             (.chipCount, 0, w.chipCount, w.buttonsIcons),
         ]
-        for (step, note, chip, buttons) in tries where w.title + note + chip + buttons + w.fixed + w.edit <= available {
+        for (step, note, chip, buttons) in tries
+        where w.title + note + chip + buttons + w.fixed + w.edit + w.reload <= available {
             return step
         }
+        if w.reload > 0, w.title + w.chipCount + w.buttonsIcons + w.fixed + w.edit <= available { return .reloadInMenu }
         return .titleShrinks
     }
 

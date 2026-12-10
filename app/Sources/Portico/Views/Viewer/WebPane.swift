@@ -342,6 +342,12 @@ extension EnvironmentValues {
         get { self[WebPaneRevisionKey.self] }
         set { self[WebPaneRevisionKey.self] = newValue }
     }
+    /// v0.34: the header's Back, Forward, Reload or Stop for the shown pane.
+    var viewerPaneRequest: AppModel.ViewerPaneRequest? {
+        get { self[ViewerPaneRequestKey.self] }
+        set { self[ViewerPaneRequestKey.self] = newValue }
+    }
+
     /// Where the file viewer's page has gone, for its header (v0.13).
     var viewerPageAddress: ViewerPageAddress? {
         get { self[ViewerPageAddressKey.self] }
@@ -383,6 +389,9 @@ private struct WebPaneFragmentKey: EnvironmentKey {
 private struct WebPaneRevisionKey: EnvironmentKey {
     static var defaultValue: String? { nil }
 }
+private struct ViewerPaneRequestKey: EnvironmentKey {
+    static var defaultValue: AppModel.ViewerPaneRequest? { nil }
+}
 private struct ViewerPageAddressKey: EnvironmentKey {
     static var defaultValue: ViewerPageAddress? { nil }
 }
@@ -403,6 +412,15 @@ private struct SetPropertiesOpenKey: EnvironmentKey {
 @MainActor
 final class ViewerPageAddress: ObservableObject {
     @Published var outside: URL?
+    /// v0.34 (PORT-99): a web page is still loading (Reload is Stop meanwhile).
+    @Published var loading = false
+    /// A link in the page went to `address` (`file`: the local file it
+    /// shows); `nil`: the pane is back on the document it was asked to show.
+    var onFollowed: ((URL?, URL?) -> Void)?
+    /// How far down the page is scrolled, as the page reports it.
+    var onScrolled: ((Double) -> Void)?
+    /// The pane has taken the request with this serial.
+    var onRequestTaken: ((Int) -> Void)?
 
     /// `current` when it is a web page that is not what the viewer opened.
     static func outside(current: URL?, loaded: WebPane.Load?) -> URL? {
@@ -528,6 +546,7 @@ struct WebPane: NSViewRepresentable {
         let view = context.coordinator.makeWebView()
         context.coordinator.apply(load, revision: context.environment.webPaneRevision, to: view)
         context.coordinator.scroll(to: context.environment.webPaneFragment, in: view)
+        context.coordinator.take(context.environment.viewerPaneRequest, in: view, fresh: true)
         return view
     }
 
@@ -539,6 +558,7 @@ struct WebPane: NSViewRepresentable {
         context.coordinator.apply(
             load, revision: context.environment.webPaneRevision, scale: context.environment.textScale, to: view)
         context.coordinator.scroll(to: context.environment.webPaneFragment, in: view)
+        context.coordinator.take(context.environment.viewerPaneRequest, in: view, fresh: false)
     }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
@@ -647,8 +667,31 @@ struct WebPane: NSViewRepresentable {
                 source: Self.newWindowClickRecorder, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.clickWorld))
             configuration.userContentController.add(
                 NewWindowClicks(self), contentWorld: Self.clickWorld, name: Self.newWindowClickHandler)
+            // v0.34 (PORT-99): the page says how far down it is scrolled, so
+            // Back can show a document where it was left.
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: Self.scrollReporter, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.clickWorld))
+            configuration.userContentController.add(
+                ScrollReports(self), contentWorld: Self.clickWorld, name: Self.scrollReportHandler)
             return configuration
         }
+
+        static let scrollReportHandler = "viewerScroll"
+        /// Posts the page's scroll, at most a few times a second.
+        static let scrollReporter = """
+            (function () {
+              if (window.top !== window) return;
+              var timer = null;
+              function post() {
+                timer = null;
+                try {
+                  var s = document.scrollingElement || document.documentElement;
+                  webkit.messageHandlers.\(scrollReportHandler).postMessage(s ? s.scrollTop : 0);
+                } catch (e) {}
+              }
+              window.addEventListener("scroll", function () { if (!timer) timer = setTimeout(post, 150); }, { passive: true, capture: true });
+            })();
+            """
 
         /// v0.24 (sweep #2): the world the click recorder runs in, apart from the page's own.
         static let clickWorld = WKContentWorld.world(name: "space-action-clicks")
@@ -840,7 +883,106 @@ struct WebPane: NSViewRepresentable {
         func detachAddress() {
             urlObservation?.invalidate()
             urlObservation = nil
+            loadingObservation?.invalidate()
+            loadingObservation = nil
+            if address?.loading == true { address?.loading = false }
             address = nil
+        }
+
+        // MARK: Back, Forward and Reload (v0.34, PORT-99)
+
+        private var loadingObservation: NSKeyValueObservation?
+        /// The page a link went to, as last told to the history; `nil` on
+        /// the document the pane was asked to show.
+        private var notedAway: URL?
+        /// A load this pane began by itself (the document, a re-read, a
+        /// retry): where it lands is home, redirects and all.
+        private var ownLoad = false
+        /// Where the document's own load settled (a site's address after its redirects).
+        private var homeURL: URL?
+        private var takenRequest: Int?
+
+        /// Fragments aside: a move inside one page is not another page.
+        private static func page(_ url: URL) -> URL {
+            guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.fragment != nil else { return url }
+            parts.fragment = nil
+            return parts.url ?? url
+        }
+
+        /// The pane is on a page a link went to, for the history: another
+        /// site, another local page, or another page of the site it opened.
+        private func isAwayForHistory(_ url: URL) -> Bool {
+            if url.scheme == RenderedPageHandler.scheme { return isOnAnotherLocalPage(url) }
+            if case .url(let opened) = loaded { return Self.page(url) != Self.page(homeURL ?? opened) }
+            return ViewerPageAddress.outside(current: url, loaded: loaded) != nil
+        }
+
+        /// Tell the history where a link went, once per page; and when the
+        /// pane comes back to its document other than by Back or Forward.
+        private func noteFollow(of view: WKWebView) {
+            guard let address, !ownLoad, failure == nil, failedURL == nil,
+                  let url = view.url, url.absoluteString != "about:blank"
+            else { return }
+            if isAwayForHistory(url) {
+                let page = Self.page(url)
+                guard page != notedAway else { return }
+                notedAway = page
+                let file = url.scheme == RenderedPageHandler.scheme ? (handler.source(for: url) ?? handler.file(for: url)) : nil
+                address.onFollowed?(page, file)
+            } else if notedAway != nil {
+                notedAway = nil
+                address.onFollowed?(nil, nil)
+            }
+        }
+
+        fileprivate func scrolled(to y: Double) {
+            address?.onScrolled?(y)
+        }
+
+        /// A Back, Forward, Reload or Stop from the header. `fresh`: the
+        /// pane was just made for the entry's document, and is loading it.
+        func take(_ request: AppModel.ViewerPaneRequest?, in view: WKWebView, fresh: Bool) {
+            guard let request, request.serial != takenRequest else { return }
+            takenRequest = request.serial
+            let taken = address?.onRequestTaken
+            DispatchQueue.main.async { taken?(request.serial) }
+            switch request.kind {
+            case .stop:
+                view.stopLoading()
+            case .reload:
+                guard !fresh, let loaded else { return }
+                if failure != nil || failedURL != nil {
+                    retry(in: view)
+                } else if notedAway != nil || isAway(in: view) {
+                    view.reload()
+                } else if case .url = loaded {
+                    view.reload()
+                } else {
+                    rereadKeepingScroll(loaded, in: view)
+                }
+            case .page(let address, let file, let scroll):
+                guard let address else {
+                    // The document itself: a new pane is already loading it.
+                    if fresh { pendingScroll = scroll; return }
+                    guard let loaded, notedAway != nil || isAway(in: view) else { return }
+                    notedAway = nil
+                    start(loaded, in: view, scroll: scroll)
+                    return
+                }
+                var target = address
+                if let file, address.scheme == RenderedPageHandler.scheme,
+                   handler.source(for: address) == nil, handler.file(for: address) == nil {
+                    // The address was another pane's: serve the file again from this one.
+                    target = renderedURL(for: file) ?? handler.register(file: file)
+                }
+                ownLoad = false
+                notedAway = Self.page(target)
+                failed = nil
+                failure = nil
+                failedURL = nil
+                pendingScroll = scroll
+                view.load(URLRequest(url: target))
+            }
         }
 
         /// Wire a view made from `configuration()` to this coordinator.
@@ -851,7 +993,21 @@ struct WebPane: NSViewRepresentable {
             view.setValue(false, forKey: "drawsBackground")
             urlObservation = view.observe(\.url, options: [.new]) { [weak self] view, _ in
                 // WebKit reports it on the main thread.
-                MainActor.assumeIsolated { self?.noteAddress(of: view) }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.noteAddress(of: view)
+                    // v0.34: a page that changes its own address without a
+                    // load (a route) is a place to go Back from too.
+                    if !view.isLoading { self.noteFollow(of: view) }
+                }
+            }
+            loadingObservation = view.observe(\.isLoading, options: [.new]) { [weak self] view, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let address = self.address else { return }
+                    let scheme = view.url?.scheme?.lowercased()
+                    let loading = view.isLoading && (scheme == "http" || scheme == "https")
+                    if address.loading != loading { address.loading = loading }
+                }
             }
             return view
         }
@@ -937,6 +1093,7 @@ struct WebPane: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             noteAddress(of: webView)
+            noteFollow(of: webView)
         }
 
         private func noteAddress(of webView: WKWebView) {
@@ -955,6 +1112,11 @@ struct WebPane: NSViewRepresentable {
             // retry) leaves no failure behind.
             if let url = webView.url, url.absoluteString != "about:blank" { failure = nil }
             noteAddress(of: webView)
+            // v0.34: where the pane's own load landed is home.
+            if ownLoad {
+                ownLoad = false
+                homeURL = webView.url
+            }
             // Marks are drawn again on every load. WebKit calls this on
             // Back too, from its back-forward cache or not (v0.14).
             agent?.pageLoaded(webView)
@@ -1042,6 +1204,8 @@ struct WebPane: NSViewRepresentable {
             readRevision = revision
             readScale = scale
             pendingScroll = scroll
+            ownLoad = true
+            notedAway = nil
             view.setValue(Self.drawsBackground(for: load), forKey: "drawsBackground")
             agent?.attach(view, showing: load, coordinator: self, slot: slot)
             // Earlier pages stay registered for the coordinator's life: the
@@ -1105,6 +1269,7 @@ struct WebPane: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Swift.Error) {
             let nsError = error as NSError
             if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
+            ownLoad = false
             // The link that failed, when it was an outside page (the
             // failure page replaces it, and Retry must ask for it).
             let link = (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL).flatMap {
@@ -1313,6 +1478,23 @@ private final class CommentsMessages: NSObject, WKScriptMessageHandler {
             }
             comments.attach(view, world: ViewerCommentsScript.world)
             comments.received(message.body)
+        }
+    }
+}
+
+/// v0.34 (PORT-99): the scroll reporter's handler, reachable only from the
+/// recorders' content world. Holds its pane weakly.
+private final class ScrollReports: NSObject, WKScriptMessageHandler {
+    weak var coordinator: WebPane.Coordinator?
+
+    init(_ coordinator: WebPane.Coordinator) {
+        self.coordinator = coordinator
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        MainActor.assumeIsolated {
+            guard message.frameInfo.isMainFrame, let y = (message.body as? NSNumber)?.doubleValue else { return }
+            coordinator?.scrolled(to: y)
         }
     }
 }

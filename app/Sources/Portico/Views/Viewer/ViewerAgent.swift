@@ -449,6 +449,19 @@ final class ViewerAgent: ObservableObject {
             assertionFailure("a show is answered by performShow")
             return ViewerResult(id: act.id, ok: true, text: Message.shown)
         case .back:
+            // v0.34 (EX-039, criterion 15): in a conversation's viewer the
+            // agent's Back and the person's move the same list.
+            if let model, model.openSpace == nil, model.current[act.chat]?.location == shown.artifact.location {
+                guard let target = model.viewerStepTarget(-1, chat: act.chat) else {
+                    return fail(act, "There's nothing to go back to in the viewer.")
+                }
+                let samePane = target.artifact.location == shown.artifact.location
+                model.viewerStep(-1, chat: act.chat)
+                try? await Task.sleep(for: .milliseconds(100))
+                guard samePane else { return ViewerResult(id: act.id, ok: true, text: "Went back. Now showing \(target.name).") }
+                await settle(view)
+                return ViewerResult(id: act.id, ok: true, text: "Went back. Now showing \(await location(of: view, shown: shown)).")
+            }
             guard view.canGoBack else { return fail(act, "There's nothing to go back to in the viewer.") }
             view.goBack()
             try? await Task.sleep(for: .milliseconds(100))

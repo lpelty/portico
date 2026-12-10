@@ -81,6 +81,9 @@ struct ArtifactMenu: View {
     let chat: Int
     let artifacts: [Artifact]
     let onPick: () -> Void
+    /// v0.34: Reload, when the header has no room for it.
+    var onReload: (() -> Void)? = nil
+    var reloadTitle = "Reload"
     @EnvironmentObject private var model: AppModel
     @State private var query = ""
     @FocusState private var filterFocused: Bool
@@ -88,6 +91,25 @@ struct ArtifactMenu: View {
     var body: some View {
         let list = SessionFilesPresentation(files: artifacts, query: query)
         VStack(alignment: .leading, spacing: 2) {
+            if let onReload {
+                Button(action: onReload) {
+                    HStack(spacing: 10) {
+                        Image(systemName: reloadTitle == "Stop" ? "xmark" : "arrow.clockwise")
+                            .font(Theme.iconFont(12))
+                            .foregroundStyle(Theme.text2)
+                            .frame(width: 16)
+                        Text(reloadTitle)
+                            .scaledFont(13)
+                            .foregroundStyle(Theme.text)
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.hover)
+                Rectangle().fill(Theme.border).frame(height: 1).padding(.vertical, 2)
+            }
             Text(model.madeHereLabel.uppercased())
                 .scaledFont(10, weight: .semibold)
                 .foregroundStyle(Theme.text2)
