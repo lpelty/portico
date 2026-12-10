@@ -736,7 +736,7 @@ struct ViewerNavButtons: View {
     ) -> some View {
         let button = Button(action: action) {
             Image(systemName: symbol)
-                .font(Theme.iconFont(ViewerHeader.iconSize + 1, weight: ViewerHeader.iconWeight))
+                .font(Theme.iconFont(ViewerHeader.iconSize, weight: ViewerHeader.iconWeight))
                 .foregroundStyle(live ? Theme.text2 : Theme.borderStrong)
                 .frame(width: Self.side, height: Self.side)
                 .contentShape(Rectangle())
