@@ -311,8 +311,13 @@ struct ComposerTextViewFinder: NSViewRepresentable {
 
         func hookSoon() {
             // The editor's own view may come into the window after this one.
+            // `hook()` has returned a Bool since v0.31.1, which made the closure
+            // below a `Bool?` where nothing is wanted. Swift 6.4 drops the value;
+            // Swift 6.3.3 crashes type-checking it (PORT-110). So the closure
+            // says outright that it returns nothing.
             DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated { self?.hook() }
+                guard let self else { return }
+                MainActor.assumeIsolated { _ = self.hook() }
             }
         }
 

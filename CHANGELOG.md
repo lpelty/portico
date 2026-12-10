@@ -1,5 +1,53 @@
 # Changelog
 
+## v0.33.1 (2026-12-10)
+
+Fixes from the field. App only: no gateway, config or protocol change.
+
+- **The app builds with Swift 6.3.3 again: one likely cause removed.**
+  Since v0.31.1 a build with Swift 6.3.3 (Command Line Tools 26.6)
+  stopped with a compiler crash in the message box's code
+  (`ComposerIntake.swift`); Swift 6.4 built the same source. The
+  expression the compiler stopped on is rewritten so it has nothing to
+  work out: v0.31.1 had made it return a value where none is wanted
+  (PORT-110).
+- **Each conversation keeps its own Focus.** Switching between Main and
+  the threads no longer resets the layout: a conversation left in Focus
+  is in Focus when you come back to it, and one never put in Focus opens
+  in the ordinary layout. From one conversation in Focus to another, the
+  sidebar stays closed. Leaving Focus, or closing the viewer, is for that
+  conversation only. The width of the conversation in Focus is still one
+  setting for all of them. Not kept across a relaunch, as Focus never
+  was (PORT-111).
+- **The controls under the message box fit a narrow column.** With the
+  viewer wide and a turn running, "Auto" broke onto two lines and the
+  Enter hint was cut to "Ente…". The row now drops whole parts as it
+  narrows: first the Enter hint, then the mode control's label (its icon
+  and chevron stay, the mode in its tooltip), and at the narrowest, with
+  Stop and Send both showing, Stop is a square with the stop symbol.
+  No label wraps or is cut (PORT-112).
+- **The toolbar's names are no longer cut to "…" beside empty room.** In
+  a narrow column the brand's name and the spaces picker were squeezed
+  while the space next to them stayed empty. The names now come first
+  and the empty space takes what is left. The picker is as wide as its
+  title needs, up to the same cap as before, so "Work" no longer sits in
+  a wide pill (PORT-113).
+- **A session run in a terminal no longer changes the start screen.**
+  When a session had run outside the app, the start screen replaced the
+  greeting with "Start Session N", said the live session "is in History"
+  while the sidebar showed it as Main, and its Send ended that session
+  without the log and without asking. The start screen is now the same
+  as on any launch: the greeting, and a message box that continues the
+  live session. A quiet line notes it ("Session 182 ran outside the app.
+  This continues Session 180."). Ending the session is "Start a new
+  session", which asks to log first when there is unlogged work. This
+  takes back v0.19's "Continue only the newest session" (PORT-114).
+- **The model selector never leaves the status strip.** At the strip's
+  narrowest (the viewer at full width) the selector used to be dropped.
+  It now stays as its icon and chevron, with the model's name in its
+  tooltip, and opens the same menu (PORT-115; v0.26.6 had only stopped a
+  long name from forcing that narrowest form early).
+
 ## v0.33.0 (2026-12-05)
 
 - **A closed sidebar leaves a narrow bar of buttons.** With the sidebar
