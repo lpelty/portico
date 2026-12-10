@@ -1,17 +1,65 @@
 # Changelog
 
+## v0.34.0 (2026-12-10)
+
+The viewer gets Back, Forward and Reload. App only: no gateway, config
+or protocol change.
+
+- **Back, Forward and Reload lead the viewer's header**, left of the
+  title, for every kind of document. An arrow with nowhere to go is grey
+  and does nothing; a live one names where it goes when you hover
+  ("Back to trail-detail.html"). Keys: Command-[ and Command-] for Back
+  and Forward, Command-R for Reload (not while a file is being edited,
+  where those keys are the editor's) (PORT-99, Bill's design).
+- **One history for each conversation's viewer.** Every document the
+  viewer showed and every link followed inside one, in the order you saw
+  them. Back from a page a link went to returns to the page before it;
+  Back from a document's first page returns to the document before.
+  Going somewhere new after Back drops what Forward held, as a browser
+  does. A document removed from disk is passed over. Main and each
+  thread have their own list; none is kept across a restart. The
+  agent's own Back moves the same list.
+- **Back returns a page where you left it.** A Markdown or HTML document
+  and a web page come back at the scroll position they were left at. A
+  comment you were writing on a Markdown document is in its field again.
+  A PDF, an image, a table or a plain text file comes back at its top.
+- **Reload shows the document as it is now and keeps your place.** A file
+  is read from disk again, a web page is loaded again. While a web page
+  loads, Reload is Stop. Reload adds nothing to the history. For a PDF,
+  an image, a table or a plain text file, Reload reads the file again
+  and shows it from the top.
+- **The viewer stays put while you are writing a comment.** With text in
+  a comment's field, a new document from the agent does not replace the
+  page. It is named in the conversation as before and opens when you
+  click its name; Back then returns to your page. In every other case
+  the viewer switches as it did. A document you open yourself always
+  opens.
+- **Room.** Back and Forward never leave the header. At its narrowest
+  and fullest, Reload moves into the title's menu before the title
+  shortens.
+- **A space has Back and Forward of its own**, for its page and the
+  links followed inside it. Its Refresh is unchanged, and it has no
+  Reload.
+- **A file dragged over the conversation shows where it will land.** One
+  thin border in the accent colour goes around the whole area that
+  takes the drop, the transcript and the message box together, and is
+  gone when the file is dropped or the drag leaves. Nothing under it
+  moves. A drag the app would not take shows none (PORT-116, Bill's
+  design).
+
 ## v0.33.1 (2026-12-10)
 
 Fixes from the field. App only: no gateway, config or protocol change.
 
-- **The Swift 6.3.3 compiler crash: one likely cause removed, not yet
-  confirmed.** Since v0.31.1 a build with Swift 6.3.3 (Command Line
-  Tools 26.6) stopped with a compiler crash in the message box's code
-  (`ComposerIntake.swift`); Swift 6.4 built the same source. The
-  expression the compiler stopped on is rewritten so it has nothing to
-  work out: v0.31.1 had made it return a value where none is wanted.
-  This release was built with Swift 6.4 only. Whether it builds with
-  6.3.3 is not known until someone builds it there (PORT-110).
+- **The app builds with Swift 6.3.3 again.** Since v0.31.1 a build with
+  Swift 6.3.3 (Command Line Tools 26.6) stopped with a compiler crash in
+  the message box's code (`ComposerIntake.swift`); Swift 6.4 built the
+  same source. The expression the compiler stopped on is rewritten so it
+  has nothing to work out: v0.31.1 had made it return a value where none
+  is wanted. Confirmed after the release was cut, with the swift.org
+  6.3.3 toolchain and the macOS 26.5 SDK: v0.33.0 fails at that line and
+  v0.33.1 builds (PORT-110; this note said "not yet confirmed" until
+  v0.34.0).
 - **Each conversation keeps its own Focus.** Switching between Main and
   the threads no longer resets the layout: a conversation left in Focus
   is in Focus when you come back to it, and one never put in Focus opens

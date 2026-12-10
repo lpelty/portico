@@ -3022,7 +3022,49 @@ final class AppModel: ObservableObject {
             return Task.detached(priority: .userInitiated) { try PastedImages.save(data, home: home, now: Date()) }
         }
         intake.promiseFolder = { [weak self] in self?.attachmentsHome.map(PastedImages.pendingFolder(home:)) }
+        intake.onDragOver = { [weak self] over in self?.dragOverText(over) }
         return intake
+    }
+
+    // MARK: - The drop highlight (v0.34, PORT-116, Bill's EX-038)
+
+    /// The parts of the conversation that take a drop: the transcript and
+    /// what is around it, the message box, and the box's own text.
+    enum DropZone: Hashable {
+        case conversation, bar, text
+    }
+
+    /// The parts a drag the app would take is over now. The conversation
+    /// shows one border around all of them while any is set.
+    @Published private(set) var dropZones: Set<DropZone> = []
+    private var textDragExpiry: Task<Void, Never>?
+    /// The text is told a drag is still over it several times a second; with
+    /// no word for this long the drag is taken to have gone.
+    static let textDragHold: Duration = .milliseconds(600)
+
+    var showsDropHighlight: Bool { !dropZones.isEmpty }
+
+    func setDropZone(_ zone: DropZone, _ over: Bool) {
+        if over {
+            if !dropZones.contains(zone) { dropZones.insert(zone) }
+        } else if dropZones.contains(zone) {
+            dropZones.remove(zone)
+        }
+    }
+
+    /// The text view says a drag is over it, or has left or dropped. Its
+    /// leaving is not always said (the drag ends outside the app), so the
+    /// mark also lapses by itself.
+    func dragOverText(_ over: Bool) {
+        textDragExpiry?.cancel()
+        textDragExpiry = nil
+        setDropZone(.text, over)
+        guard over else { return }
+        textDragExpiry = Task { [weak self] in
+            try? await Task.sleep(for: Self.textDragHold)
+            guard !Task.isCancelled else { return }
+            self?.setDropZone(.text, false)
+        }
     }
 
     /// The chat's state word as the sidebar last heard it.

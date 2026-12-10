@@ -118,7 +118,9 @@ struct InputBar: View {
             composer
         }
         // v0.28 (PORT-79): the same drop as anywhere over the conversation, promised files included.
-        .onDrop(of: DroppedFiles.types, isTargeted: nil) { _ in
+        .onDrop(of: DroppedFiles.types, isTargeted: Binding(
+            get: { model.dropZones.contains(.bar) }, set: { model.setDropZone(.bar, $0) })
+        ) { _ in
             // Read from the drag's pasteboard, not the providers (PORT-87).
             // Text, a link: not a file, so the drop is refused and nothing is attached.
             model.attachDropped(to: chat)

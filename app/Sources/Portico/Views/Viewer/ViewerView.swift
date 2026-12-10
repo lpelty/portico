@@ -845,6 +845,8 @@ struct SpaceViewer: View {
     @State private var measured = HeaderFit.Widths.zero
     /// Where the space's page has gone when a link left it (v0.15 §5.2).
     @StateObject private var page = ViewerPageAddress()
+    /// v0.34 (PORT-99): the space's own Back and Forward.
+    @StateObject private var nav = SpaceNav()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -861,6 +863,7 @@ struct SpaceViewer: View {
                     .environment(\.viewerAgent, model.viewerAgent)
                     .environment(\.viewerSlot, .space)
                     .environment(\.viewerPageAddress, page)
+                    .environment(\.viewerPaneRequest, nav.request)
                     // v0.22: the page's action links, and a notice's fragment.
                     .environment(\.spaceActionLink, spaceActionLink)
                     .environment(\.webPaneFragment, fragmentRequest)
@@ -878,6 +881,7 @@ struct SpaceViewer: View {
         // Another space (or the space's file replaced) starts at its own name.
         .onChange(of: model.openSpace) { page.outside = nil }
         .onChange(of: model.openSpaceArtifact?.id) { page.outside = nil }
+        .onChange(of: model.openSpaceArtifact?.id, initial: true) { nav.show(model.openSpaceArtifact, page: page) }
     }
 
     /// The chat whose marks the chip counts; none without a chat.
@@ -900,7 +904,8 @@ struct SpaceViewer: View {
             chipCount: chip ? spaced(measured.chipCount) : 0,
             buttonsLabelled: action != nil ? spaced(measured.buttonsLabelled) : 0,
             buttonsIcons: action != nil ? spaced(measured.buttonsIcons) : 0,
-            fixed: 32 + 8 + 8 + (8 + ViewerHeader.buttonHeight) + (chat != nil ? 8 + ViewerHeader.buttonHeight : 0))
+            fixed: 32 + 8 + 8 + (8 + ViewerHeader.buttonHeight) + (chat != nil ? 8 + ViewerHeader.buttonHeight : 0)
+                + ViewerNavButtons.arrowsWidth + 8)
     }
 
     /// The space's title, or, when a link left the space, the outside
@@ -1018,6 +1023,12 @@ struct SpaceViewer: View {
         let fit = HeaderFit.step(available: headerWidth, fitWidths)
         let accent = model.brand.accent ?? Theme.accent
         return HStack(spacing: 8) {
+            // Bill's screen ZM3: a space has Back and Forward; its own
+            // Refresh stays, so there is no Reload beside it.
+            ViewerNavButtons(
+                back: nav.target(-1).map { "Back to \($0.name)" },
+                forward: nav.target(1).map { "Forward to \($0.name)" },
+                reload: nil, onBack: { nav.step(-1) }, onForward: { nav.step(1) })
             spaceTitle(space)
                 .layoutPriority(fit < .titleShrinks ? 1 : 0)
             updatedText(space)
@@ -1054,6 +1065,52 @@ struct SpaceViewer: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerWidth = $0 }
     }
 
+}
+
+/// v0.34 (PORT-99): an open space's Back and Forward. A space belongs to
+/// the window, not to a conversation, so its list is its own: the space's
+/// page and the links followed inside it, for as long as that space is open.
+@MainActor
+final class SpaceNav: ObservableObject {
+    @Published private(set) var history = ViewerHistory()
+    @Published private(set) var request: AppModel.ViewerPaneRequest?
+    private var serial = 0
+    private var scrollNow: Double?
+
+    /// The viewer shows this space (or none): its list starts again.
+    func show(_ artifact: Artifact?, page: ViewerPageAddress) {
+        history = ViewerHistory()
+        request = nil
+        scrollNow = nil
+        if let artifact { history.visit(artifact) }
+        page.onFollowed = { [weak self] address, file in
+            guard let self else { return }
+            self.settleScroll()
+            self.history.follow(address, file: file)
+        }
+        page.onScrolled = { [weak self] y in self?.scrollNow = y }
+        page.onRequestTaken = { [weak self] serial in
+            if self?.request?.serial == serial { self?.request = nil }
+        }
+    }
+
+    func target(_ step: Int) -> ViewerHistory.Entry? {
+        history.target(step).map { history.entries[$0] }
+    }
+
+    func step(_ step: Int) {
+        settleScroll()
+        guard let index = history.target(step), let entry = history.go(to: index) else { return }
+        serial += 1
+        request = AppModel.ViewerPaneRequest(
+            serial: serial, kind: .page(address: entry.address, file: entry.file, scroll: entry.scroll))
+    }
+
+    private func settleScroll() {
+        guard let y = scrollNow else { return }
+        scrollNow = nil
+        history.note(scroll: y)
+    }
 }
 
 /// How the viewer header gives way as it narrows (v0.14 §3.4, AK5). Each
