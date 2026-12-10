@@ -311,6 +311,8 @@ struct MainToolbar: View {
             ForEach(Array(items.enumerated()), id: \.element) { index, item in
                 view(for: item)
                     .padding(.trailing, ToolbarLayout.gap(after: item, next: items.indices.contains(index + 1) ? items[index + 1] : nil))
+                    // On the padded item: a priority set inside the padding is not the row's to read.
+                    .layoutPriority(ToolbarLayout.priority(of: item))
             }
         }
         .padding(.leading, model.sidebarShown ? 16 : Theme.trafficLightsInset)
@@ -346,8 +348,7 @@ struct MainToolbar: View {
             // goes through to the title bar's stand-in behind (v0.31).
             .allowsHitTesting(false)
         case .switcher:
-            // The brand's name truncates first when the column is narrow.
-            SpaceSwitcher().layoutPriority(1)
+            SpaceSwitcher()
         case .spacer:
             Spacer(minLength: 0)
         case .viewerToggle:
