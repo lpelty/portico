@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.34.1 (2026-12-10)
+
+One fix. App only: no gateway, config or protocol change.
+
+- **"Update available" quits the app, so the update can run.** Since
+  the updater was added, a click on it started the updater and then
+  left the app half-quit on screen; the updater waited 30 seconds for
+  it to go and gave up ("did not quit within 30 seconds; not
+  updating"). The quit was asked for from inside a task on the main
+  queue, and waited there for an answer that could only arrive on that
+  same queue. It is now asked for from the run loop, as Command-Q is.
+  The updater's own last step (open the app again, then quit) goes
+  the same way now; it did not have the fault, since the updater
+  answers a quit at once (PORT-120).
+- Not changed: the updater's window can open behind the app's, and a
+  second click starts a second updater (PORT-121).
+
 ## v0.34.0 (2026-12-10)
 
 The viewer gets Back, Forward and Reload. App only: no gateway, config
