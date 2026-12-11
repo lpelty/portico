@@ -44,7 +44,12 @@ or protocol change.
   until it is posted, so both wait for that. The agent's own Back
   (`viewer_back`) is unchanged: it uses the page's own history, which
   the header's Back does not rewind, so after you press Back the
-  agent's Back may show the page you just left (PORT-118).
+  agent's Back may show the page you just left (PORT-118). And a
+  viewer that loads its document again while you are on a page a link
+  went to (you switched conversation and came back, the agent showed or
+  rewrote the document) shows the document: that is a new place in the
+  history, so Forward is empty there and Back returns to the link's page
+  (PORT-118).
 
 ## v0.33.1 (2026-12-10)
 

@@ -232,9 +232,6 @@ final class AppModel: ObservableObject {
     /// is along the list, not a new entry on it.
     private var steppingHistory = false
     private var viewerScrollNow: [Int: Double] = [:]
-    /// Conversations whose document was shown anew (the agent's open, the
-    /// person's) while their list was on a page a link in it went to.
-    private var viewerShownAnew: Set<Int> = []
     /// What the shown pane is asked to do after a Back, a Forward or a
     /// Reload; `serial` tells requests apart.
     struct ViewerPaneRequest: Equatable {
@@ -2269,9 +2266,6 @@ final class AppModel: ObservableObject {
         guard !steppingHistory else { return }
         for (chat, artifact) in current where old[chat] != artifact {
             settleScroll(chat: chat)
-            if let shown = viewerHistory[chat]?.current, shown.address != nil, shown.artifact.location == artifact.location {
-                viewerShownAnew.insert(chat)
-            }
             viewerHistory[chat, default: ViewerHistory()].visit(artifact)
             // A request made for the document before is not this one's.
             if viewerPaneRequest[chat] != nil { viewerPaneRequest[chat] = nil }
@@ -2282,25 +2276,19 @@ final class AppModel: ObservableObject {
     /// A link inside the shown page went to `address` (`file`: the local
     /// file it shows, if it is one).
     func viewerFollowed(_ address: URL?, file: URL?, chat: Int) {
-        viewerShownAnew.remove(chat)
         settleScroll(chat: chat)
         viewerHistory[chat]?.follow(address, file: file)
     }
 
-    /// The pane's own load of its document landed, with the list still on
-    /// a page a link went to. A pane only made again under it (`fresh`:
-    /// the conversation was switched away and back) is asked for that
-    /// page: the list does not move, so Forward is kept. A document shown
-    /// anew (the agent showed or rewrote it), or a page that is gone from
-    /// disk, leaves the pane on the document: the list records that as a
-    /// new place.
-    func viewerPaneLanded(fresh: Bool, chat: Int) {
-        let anew = viewerShownAnew.remove(chat) != nil
-        guard let entry = viewerHistory[chat]?.current, entry.address != nil else { return }
-        guard fresh, !anew, !entry.isMissing else { return viewerFollowed(nil, file: nil, chat: chat) }
+    /// The pane's own load of its document landed: whatever made it load
+    /// (the pane made again, the agent showing or rewriting the document, a
+    /// re-read), the viewer shows the document. A list still on a page a
+    /// link went to records the document as a new place.
+    func viewerPaneLanded(chat: Int) {
+        guard viewerHistory[chat]?.current?.address != nil else { return }
         // What the pane reported since is the document's scroll, not that page's.
         viewerScrollNow[chat] = nil
-        askPane(.page(address: entry.address, file: entry.file, scroll: entry.scroll), chat: chat)
+        viewerHistory[chat]?.follow(nil, file: nil)
     }
 
     /// The shown page's scroll, as its pane reports it. Kept aside (a
@@ -2336,7 +2324,6 @@ final class AppModel: ObservableObject {
     /// left; a document the person opens this way always opens.
     @discardableResult
     func viewerStep(_ step: Int, chat: Int) -> Bool {
-        viewerShownAnew.remove(chat)
         settleScroll(chat: chat)
         guard var history = viewerHistory[chat], let from = history.current, let index = history.target(step),
               let entry = history.go(to: index)

@@ -217,7 +217,7 @@ final class ViewerHistoryPaneTests: XCTestCase {
     func testADocumentThatRedirectsItselfWhileLoadingIsNotAFollowedLink() async throws {
         var landed = 0
         let rig = try await rig()
-        rig.address.onOwnLoad = { _ in landed += 1 }
+        rig.address.onOwnLoad = { landed += 1 }
         let hop = rig.file.deletingLastPathComponent().appendingPathComponent("hop.html")
         try """
         <!doctype html><html><head><meta charset=utf-8><script>location.replace('other.html')</script></head>
@@ -245,7 +245,7 @@ final class ViewerHistoryPaneTests: XCTestCase {
     func testThePanesOwnLoadIsSaidWhenItLands() async throws {
         var landed = 0
         let rig = try await rig()
-        rig.address.onOwnLoad = { _ in landed += 1 }
+        rig.address.onOwnLoad = { landed += 1 }
         let again = rig.file.deletingLastPathComponent().appendingPathComponent("again.html")
         try page("Again").write(to: again, atomically: true, encoding: .utf8)
         rig.coordinator.apply(.html(again), to: rig.view)
@@ -255,25 +255,17 @@ final class ViewerHistoryPaneTests: XCTestCase {
         XCTAssertEqual(landed, 1, "a followed link is not the pane's own load")
     }
 
-    /// The load a pane begins when it is made says so; one it is told to
-    /// begin later (the agent showed the document again) says that instead.
-    func testOnlyTheLoadAPaneIsMadeWithIsSaidFresh() async throws {
+    /// The agent showing the document again while the pane is on a page a
+    /// link went to loads the document, and says so when it lands.
+    func testTheDocumentShownAgainLandsAndIsSaid() async throws {
+        var landed = 0
         let rig = try await rig()
-        var landed: [Bool] = []
-        let address = ViewerPageAddress()
-        address.onOwnLoad = { landed.append($0) }
-        let coordinator = WebPane.Coordinator()
-        coordinator.address = address
-        let view = coordinator.makeWebView()
-        view.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
-        keepAlive += [view, coordinator, address]
-        coordinator.apply(.html(rig.file), to: view)
-        try await poll("the first load lands") { landed == [true] }
-        _ = try await view.evaluateJavaScript("document.getElementById('next').click(); true")
-        try await poll("the linked page shows") { !view.isLoading && view.url?.lastPathComponent == "other.html" }
-        coordinator.showAgain(in: view)
-        try await poll("the document shown again lands, not as a pane just made") { landed == [true, false] }
-        XCTAssertEqual(view.url?.lastPathComponent, "trail-detail.html")
+        rig.address.onOwnLoad = { landed += 1 }
+        _ = try await rig.view.evaluateJavaScript("document.getElementById('next').click(); true")
+        try await pollAsync("the linked page shows") { await self.heading(rig) == "Other" }
+        rig.coordinator.showAgain(in: rig.view)
+        try await poll("the document shown again lands") { landed == 1 }
+        try await pollAsync("the document shows") { await self.heading(rig) == "Trail" }
     }
 
     /// The pane back on its document by the page's own doing (a link home,
