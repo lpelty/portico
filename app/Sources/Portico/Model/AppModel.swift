@@ -2286,9 +2286,11 @@ final class AppModel: ObservableObject {
     /// link went to records the document as a new place.
     func viewerPaneLanded(chat: Int) {
         guard viewerHistory[chat]?.current?.address != nil else { return }
-        // The scroll last reported is that page's (a page reports only when
-        // it is scrolled): its entry keeps it, as on any leaving.
-        viewerFollowed(nil, file: nil, chat: chat)
+        // The scroll last reported may be that page's or the document's
+        // (it reports while it loads): it is kept for neither. The link's
+        // page keeps the scroll its entry already had.
+        viewerScrollNow[chat] = nil
+        viewerHistory[chat]?.follow(nil, file: nil)
     }
 
     /// The shown page's scroll, as its pane reports it. Kept aside (a

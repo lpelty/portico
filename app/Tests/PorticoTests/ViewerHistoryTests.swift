@@ -190,16 +190,19 @@ final class ViewerHistoryTests: XCTestCase {
         model.openArtifact(file: trail, in: 1)
         let link = URL(string: "https://example.com/pricing")!
         model.viewerFollowed(link, file: nil, chat: 1)
-        // The person scrolls the link's page; then the pane loads its document.
+        // The person scrolls the link's page; then the pane loads its
+        // document, which may report a scroll of its own before it lands.
         model.viewerScrolled(to: 240, chat: 1)
+        model.viewerScrolled(to: 900, chat: 1)
         model.viewerPaneLanded(chat: 1)
         XCTAssertNil(model.viewerPaneRequest[1], "the pane stays on its document")
         XCTAssertNil(model.viewerHistory[1]?.current?.address)
         XCTAssertEqual(model.viewerStepHelp(-1, chat: 1), "Back to example.com/pricing")
         XCTAssertNil(model.viewerStepTarget(1, chat: 1), "a new place: nothing ahead")
-        // Back to the link's page: where it was left.
+        // Back to the link's page: the scroll its entry already had (none
+        // here, so its top), never the document's.
         XCTAssertTrue(model.viewerStep(-1, chat: 1))
-        XCTAssertEqual(page(model), .page(address: link, file: nil, scroll: 240))
+        XCTAssertEqual(page(model), .page(address: link, file: nil, scroll: nil))
         if let serial = model.viewerPaneRequest[1]?.serial { model.viewerPaneTook(serial, chat: 1) }
 
         // The same under a new artifact for the same file (the gateway makes one for every show).

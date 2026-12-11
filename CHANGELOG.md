@@ -48,8 +48,9 @@ or protocol change.
   viewer that loads its document again while you are on a page a link
   went to (you switched conversation and came back, the agent showed or
   rewrote the document) shows the document: that is a new place in the
-  history, so Forward is empty there and Back returns to the link's page
-  (PORT-118).
+  history, so Forward is empty there and Back returns to the link's
+  page, at its top or where an earlier Back or Forward left it, not
+  where you last scrolled it (PORT-118).
 
 ## v0.33.1 (2026-12-10)
 
