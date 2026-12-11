@@ -11,8 +11,9 @@ One fix. App only: no gateway, config or protocol change.
   updating"). The quit was asked for from inside a task on the main
   queue, and waited there for an answer that could only arrive on that
   same queue. It is now asked for from the run loop, as Command-Q is.
-  The updater's own last step (open the app again, then quit) had the
-  same fault and the same fix (PORT-120).
+  The updater's own last step (open the app again, then quit) goes
+  the same way now; it did not have the fault, since the updater
+  answers a quit at once (PORT-120).
 - Not changed: the updater's window can open behind the app's, and a
   second click starts a second updater (PORT-121).
 
