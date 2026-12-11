@@ -85,6 +85,18 @@ enum Updater {
         }
     }
 
+    /// Run `work` on the main thread from the run loop itself, not as a job
+    /// on the main queue. The quit that follows a launch waits inside
+    /// `terminate` for an answer the app's delegate sends from a main-actor
+    /// task; the main queue starts no second job while one is running, so a
+    /// quit called from a main-actor task waited for ever (v0.34.1).
+    nonisolated static func onMainRunLoop(_ work: @escaping @MainActor () -> Void) {
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            MainActor.assumeIsolated { work() }
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
     /// Launch another instance of this app: through LaunchServices for an
     /// `.app` (a new instance, since this one is still running), else the
     /// executable directly.
@@ -95,7 +107,7 @@ enum Updater {
             configuration.createsNewApplicationInstance = true
             configuration.arguments = arguments
             NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { _, _ in
-                Task { @MainActor in done() }
+                onMainRunLoop(done)
             }
         } else if let executable = Bundle.main.executableURL {
             let process = Process()
