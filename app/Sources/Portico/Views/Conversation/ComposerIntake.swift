@@ -18,6 +18,9 @@ final class ComposerIntake: NSObject {
     /// Where a promised file is written when it is dropped on the text (v0.28,
     /// PORT-79): the pending folder. Unset, or `nil`: a promise is not taken.
     var promiseFolder: (() -> URL?)?
+    /// v0.34 (PORT-116): a drag this intake would take is over the text
+    /// (`true`, said again while it stays), or has left or been dropped (`false`).
+    var onDragOver: ((Bool) -> Void)?
     /// Where ⌘V reads: the general pasteboard, or one a test hands in.
     let pasteboard: NSPasteboard
 
@@ -208,7 +211,10 @@ enum ComposerTextViewHook {
             let selector = NSSelectorFromString(name)
             replace(selector, in: cls) { original in
                 let block: @convention(block) (NSTextView, AnyObject) -> UInt = { view, info in
-                    if takes(info, view: view) { return NSDragOperation.copy.rawValue }
+                    if takes(info, view: view) {
+                        dragOver(view, true)
+                        return NSDragOperation.copy.rawValue
+                    }
                     return unsafeBitCast(original(), to: Operation.self)(view, selector, info)
                 }
                 return block
@@ -219,11 +225,23 @@ enum ComposerTextViewHook {
             let performs = name == "performDragOperation:"
             replace(selector, in: cls) { original in
                 let block: @convention(block) (NSTextView, AnyObject) -> Bool = { view, info in
-                    if takes(info, view: view) { return performs ? drop(info, view: view) : true }
+                    if takes(info, view: view) {
+                        if performs { dragOver(view, false) }
+                        return performs ? drop(info, view: view) : true
+                    }
                     return unsafeBitCast(original(), to: Answer.self)(view, selector, info)
                 }
                 return block
             }
+        }
+        // v0.34 (PORT-116): the drag left the text.
+        let exited = NSSelectorFromString("draggingExited:")
+        replace(exited, in: cls) { original in
+            let block: @convention(block) (NSTextView, AnyObject?) -> Void = { view, info in
+                dragOver(view, false)
+                unsafeBitCast(original(), to: Action.self)(view, exited, info)
+            }
+            return block
         }
         let conclude = NSSelectorFromString("concludeDragOperation:")
         replace(conclude, in: cls) { original in
@@ -283,6 +301,11 @@ enum ComposerTextViewHook {
             guard let info = dragging as? NSDraggingInfo else { return false }
             return ComposerIntake.offers(types: info.draggingPasteboard.types ?? [])
         }
+    }
+
+    private nonisolated static func dragOver(_ view: NSTextView, _ over: Bool) {
+        guard let intake = intake(of: view) else { return }
+        MainActor.assumeIsolated { intake.onDragOver?(over) }
     }
 
     private nonisolated static func drop(_ info: AnyObject, view: NSTextView) -> Bool {

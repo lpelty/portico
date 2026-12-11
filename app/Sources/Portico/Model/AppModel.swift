@@ -222,7 +222,32 @@ final class AppModel: ObservableObject {
     @Published private(set) var artifacts: [Int: [Artifact]] = [:]
     /// Per chat, the artifact the viewer shows: the last one that
     /// auto-opened or that the person picked from the history.
-    @Published private(set) var current: [Int: Artifact] = [:]
+    @Published private(set) var current: [Int: Artifact] = [:] {
+        didSet { historyFollowsCurrent(oldValue) }
+    }
+    /// v0.34 (PORT-99): each conversation's viewer has its own Back and
+    /// Forward list. Not kept across a restart.
+    @Published private(set) var viewerHistory: [Int: ViewerHistory] = [:]
+    /// Set while Back or Forward changes what the viewer shows: that move
+    /// is along the list, not a new entry on it.
+    private var steppingHistory = false
+    private var viewerScrollNow: [Int: Double] = [:]
+    /// What the shown pane is asked to do after a Back, a Forward or a
+    /// Reload; `serial` tells requests apart.
+    struct ViewerPaneRequest: Equatable {
+        enum Kind: Equatable {
+            /// Show this entry's page (the document itself with no address), scrolled as it was left.
+            case page(address: URL?, file: URL?, scroll: Double?)
+            case reload
+            case stop
+        }
+        var serial: Int
+        var kind: Kind
+    }
+    @Published private(set) var viewerPaneRequest: [Int: ViewerPaneRequest] = [:]
+    private var viewerPaneRequests = 0
+    /// Bumped by Reload: a pane that is not a web page is made again from the file.
+    @Published private(set) var viewerReloads: [Int: Int] = [:]
     /// Per chat, whether the person collapsed or opened the viewer column
     /// by hand. Unset, the column follows the chat: shown when something is
     /// set to show, hidden otherwise (`isViewerShown`). An auto-open
@@ -2217,12 +2242,122 @@ final class AppModel: ObservableObject {
         if let back = place.places.last(where: { !ArtifactPresentation(artifact: $0).isMissing }) {
             // Only the document changes. Whether the column is open or
             // collapsed is the person's, and stays as it is now.
-            current[chat] = back
+            // v0.34: the list steps back to it; the removed file stays an
+            // entry Back and Forward pass over.
+            if viewerHistory[chat]?.stepBack(toLocation: back.location) == true {
+                steppingHistory = true
+                defer { steppingHistory = false }
+                current[chat] = back
+            } else {
+                current[chat] = back
+            }
         } else if place.startedOnNothing && place.places.isEmpty {
             current[chat] = nil
             viewerVisible[chat] = false
             dropFocus(chat: chat)
         }
+    }
+
+    // MARK: - Back, Forward and Reload (v0.34, PORT-99)
+
+    /// A new document in `chat`'s viewer joins its list. A move along the
+    /// list does not, and neither does the viewer being emptied.
+    private func historyFollowsCurrent(_ old: [Int: Artifact]) {
+        guard !steppingHistory else { return }
+        for (chat, artifact) in current where old[chat] != artifact {
+            settleScroll(chat: chat)
+            viewerHistory[chat, default: ViewerHistory()].visit(artifact)
+            // A request made for the document before is not this one's.
+            if viewerPaneRequest[chat] != nil { viewerPaneRequest[chat] = nil }
+        }
+        for chat in old.keys where current[chat] == nil { settleScroll(chat: chat) }
+    }
+
+    /// A link inside the shown page went to `address` (`file`: the local
+    /// file it shows, if it is one).
+    func viewerFollowed(_ address: URL?, file: URL?, chat: Int) {
+        settleScroll(chat: chat)
+        viewerHistory[chat]?.follow(address, file: file)
+    }
+
+    /// The pane's own load of its document landed: whatever made it load
+    /// (the pane made again, the agent showing or rewriting the document, a
+    /// re-read), the viewer shows the document. A list still on a page a
+    /// link went to records the document as a new place.
+    func viewerPaneLanded(chat: Int) {
+        guard viewerHistory[chat]?.current?.address != nil else { return }
+        // The scroll last reported may be that page's or the document's
+        // (it reports while it loads): it is kept for neither. The link's
+        // page keeps the scroll its entry already had.
+        viewerScrollNow[chat] = nil
+        viewerHistory[chat]?.follow(nil, file: nil)
+    }
+
+    /// The shown page's scroll, as its pane reports it. Kept aside (a
+    /// scroll must not redraw the app) until the viewer leaves the page.
+    func viewerScrolled(to y: Double, chat: Int) {
+        viewerScrollNow[chat] = y
+    }
+
+    /// The page the viewer is leaving keeps the scroll it was last seen at.
+    private func settleScroll(chat: Int) {
+        guard let y = viewerScrollNow.removeValue(forKey: chat) else { return }
+        viewerHistory[chat]?.note(scroll: y)
+    }
+
+    /// The shown pane took the request: a pane made later must not take it again.
+    func viewerPaneTook(_ serial: Int, chat: Int) {
+        if viewerPaneRequest[chat]?.serial == serial { viewerPaneRequest[chat] = nil }
+    }
+
+    /// Where Back (`-1`) or Forward (`+1`) would go, or `nil` with nowhere to go.
+    func viewerStepTarget(_ step: Int, chat: Int) -> ViewerHistory.Entry? {
+        guard let history = viewerHistory[chat], let target = history.target(step) else { return nil }
+        return history.entries[target]
+    }
+
+    /// The hover on Back and Forward: "Back to trail-detail.html".
+    func viewerStepHelp(_ step: Int, chat: Int) -> String {
+        let word = step < 0 ? "Back" : "Forward"
+        return viewerStepTarget(step, chat: chat).map { "\(word) to \($0.name)" } ?? word
+    }
+
+    /// Back or Forward from the header. `false` with nowhere to go. A document comes back as it was
+    /// left; a document the person opens this way always opens.
+    @discardableResult
+    func viewerStep(_ step: Int, chat: Int) -> Bool {
+        settleScroll(chat: chat)
+        guard var history = viewerHistory[chat], let from = history.current, let index = history.target(step),
+              let entry = history.go(to: index)
+        else { return false }
+        viewerHistory[chat] = history
+        if entry.artifact.location != from.artifact.location || current[chat]?.location != entry.artifact.location {
+            steppingHistory = true
+            defer { steppingHistory = false }
+            supersedeRemembered(in: chat)
+            leaveSpaceForFile()
+            closeAppInViewer(chat: chat)
+            current[chat] = entry.artifact
+            viewerVisible[chat] = true
+        }
+        askPane(.page(address: entry.address, file: entry.file, scroll: entry.scroll), chat: chat)
+        return true
+    }
+
+    /// Reload: the document as it is now. It adds nothing to the list.
+    func viewerReload(chat: Int) {
+        viewerReloads[chat, default: 0] += 1
+        askPane(.reload, chat: chat)
+    }
+
+    /// Stop a web page that is still loading (Reload is Stop meanwhile).
+    func viewerStopLoading(chat: Int) {
+        askPane(.stop, chat: chat)
+    }
+
+    private func askPane(_ kind: ViewerPaneRequest.Kind, chat: Int) {
+        viewerPaneRequests += 1
+        viewerPaneRequest[chat] = ViewerPaneRequest(serial: viewerPaneRequests, kind: kind)
     }
 
     /// Something newer is in `chat`'s viewer: nothing remembered may
@@ -2886,7 +3021,54 @@ final class AppModel: ObservableObject {
             return Task.detached(priority: .userInitiated) { try PastedImages.save(data, home: home, now: Date()) }
         }
         intake.promiseFolder = { [weak self] in self?.attachmentsHome.map(PastedImages.pendingFolder(home:)) }
+        intake.onDragOver = { [weak self] over in self?.dragOverText(over) }
         return intake
+    }
+
+    // MARK: - The drop highlight (v0.34, PORT-116, Bill's EX-038)
+
+    /// The parts of the conversation that take a drop: the transcript and
+    /// what is around it, the message box, and the box's own text.
+    enum DropZone: Hashable {
+        case conversation, bar, text
+    }
+
+    /// The parts a drag the app would take is over now. The conversation
+    /// shows one border around all of them while any is set.
+    @Published private(set) var dropZones: Set<DropZone> = []
+    private var textDragExpiry: Task<Void, Never>?
+    /// The text is told a drag is still over it several times a second; with
+    /// no word for this long the drag is taken to have gone.
+    static let textDragHold: Duration = .milliseconds(600)
+
+    var showsDropHighlight: Bool { !dropZones.isEmpty }
+
+    /// `types`: what the drag carries (the drag pasteboard's types). Only a
+    /// drag the composer would take lights a part: dragged text or a link
+    /// is offered to the same drop targets and refused at the drop.
+    func setDropZone(_ zone: DropZone, _ over: Bool, types: [NSPasteboard.PasteboardType]? = nil) {
+        let over = over && ComposerIntake.offers(types: types ?? NSPasteboard(name: .drag).types ?? [])
+        if over {
+            if !dropZones.contains(zone) { dropZones.insert(zone) }
+        } else if dropZones.contains(zone) {
+            dropZones.remove(zone)
+        }
+    }
+
+    /// The text view says a drag is over it, or has left or dropped. Its
+    /// leaving is not always said (the drag ends outside the app), so the
+    /// mark also lapses by itself.
+    func dragOverText(_ over: Bool) {
+        textDragExpiry?.cancel()
+        textDragExpiry = nil
+        // The text view has already judged the drag by its types.
+        setDropZone(.text, over, types: [.fileURL])
+        guard over else { return }
+        textDragExpiry = Task { [weak self] in
+            try? await Task.sleep(for: Self.textDragHold)
+            guard !Task.isCancelled else { return }
+            self?.setDropZone(.text, false)
+        }
     }
 
     /// The chat's state word as the sidebar last heard it.
@@ -2923,6 +3105,9 @@ final class AppModel: ObservableObject {
         openCards[chat] = nil
         artifacts[chat] = nil
         current[chat] = nil
+        viewerHistory[chat] = nil
+        viewerPaneRequest[chat] = nil
+        viewerReloads[chat] = nil
         viewerVisible[chat] = nil
         restoreCurrent[chat] = nil
         launchViewer[chat] = nil

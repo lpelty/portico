@@ -5,6 +5,8 @@ import SwiftUI
 /// turn) scrolled to the newest item, the chat's last status line, and
 /// the input bar.
 struct ConversationView: View {
+    /// The drop highlight's border (PORT-116).
+    static let dropBorderWidth: CGFloat = 2
     let chat: Int
     @EnvironmentObject private var model: AppModel
     /// For the rows, each hosted in a view of its own (`TranscriptRowEnvironment`).
@@ -123,10 +125,24 @@ struct ConversationView: View {
         }
         // v0.28 (PORT-79): a file dropped anywhere over the conversation is
         // attached to its message box. An ended session has no box: no drop.
-        .onDrop(of: model.showsEarlierBar(chat: chat) ? [] : DroppedFiles.types, isTargeted: nil) { _ in
+        .onDrop(of: model.showsEarlierBar(chat: chat) ? [] : DroppedFiles.types, isTargeted: Binding(
+            get: { model.dropZones.contains(.conversation) }, set: { model.setDropZone(.conversation, $0) })
+        ) { _ in
             // Read from the drag's pasteboard, not the providers (PORT-87).
             // Text, a link: not a file, so the drop is refused and nothing is attached.
             model.attachDropped(to: chat)
+        }
+        // v0.34 (PORT-116, Bill's EX-038): while a file the app would take is
+        // dragged over the conversation, one thin accent border goes around
+        // the whole area that takes the drop, the transcript and the message
+        // box together. An overlay: nothing under it moves. No words.
+        .overlay {
+            if model.showsDropHighlight && !model.showsEarlierBar(chat: chat) {
+                Rectangle()
+                    .strokeBorder(model.brand.accent ?? Theme.accent, lineWidth: ConversationView.dropBorderWidth)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
             conversationHeight = $0
