@@ -109,13 +109,18 @@ enum Updater {
         }
     }
 
-    /// Returns once no process with `pid` is left, or after `seconds`.
-    static func whenGone(_ pid: pid_t?, within seconds: Double = waitSeconds) async {
-        guard let pid else { return }
+    /// Waits until no process with `pid` is left, for at most `seconds`.
+    /// True when it is gone (or there was none to wait for); false when
+    /// the time ran out with it still there.
+    @discardableResult
+    static func whenGone(_ pid: pid_t?, within seconds: Double = waitSeconds) async -> Bool {
+        guard let pid else { return true }
         let deadline = Date().addingTimeInterval(seconds)
-        while isRunning(pid) && Date() < deadline {
+        while isRunning(pid) {
+            if Date() >= deadline { return false }
             try? await Task.sleep(for: .milliseconds(100))
         }
+        return true
     }
 
     /// Launch another instance of this app: through LaunchServices for an

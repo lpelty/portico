@@ -86,10 +86,10 @@ struct UpdaterView: View {
         .task {
             // v0.34.2: in front when it opens, and again once the app that
             // asked for the update has gone (its quit hands the front to
-            // some other app).
+            // some other app). Not again if that app never quit: it may be
+            // asking the person something.
             Updater.comeForward()
-            await Updater.whenGone(Updater.waitPid())
-            Updater.comeForward()
+            if await Updater.whenGone(Updater.waitPid()) { Updater.comeForward() }
         }
         .task {
             let result = await runner.run()

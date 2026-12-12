@@ -62,24 +62,33 @@ final class UpdaterQuitTests: XCTestCase {
         XCTAssertEqual(StatusStripPresentation.updateConfirmNo, "Cancel")
     }
 
-    func testWhenGoneReturnsOnceTheProcessHasExitedAndNotBefore() async throws {
+    func testWhenGoneWaitsForTheProcessToExit() async throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        process.arguments = ["0.4"]
+        process.arguments = ["0.6"]
         try process.run()
         let started = Date()
-        await Updater.whenGone(process.processIdentifier, within: 5)
-        // A child that has exited stays a process until it is waited for.
-        process.waitUntilExit()
+        let gone = await Updater.whenGone(process.processIdentifier, within: 5)
         let waited = Date().timeIntervalSince(started)
-        XCTAssertGreaterThan(waited, 0.3)
-        XCTAssertLessThan(waited, 4)
-        await Updater.whenGone(nil)
+        XCTAssertTrue(gone)
+        XCTAssertGreaterThan(waited, 0.4, "it did not return while the process ran")
+        XCTAssertLessThan(waited, 4, "it returned when the process exited, not at its limit")
+        process.waitUntilExit()
     }
 
-    func testWhenGoneGivesUpAfterItsLimit() async throws {
+    func testWhenGoneGivesUpAtItsLimitAndSaysSo() async {
         let started = Date()
-        await Updater.whenGone(ProcessInfo.processInfo.processIdentifier, within: 0.3)
-        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        let gone = await Updater.whenGone(ProcessInfo.processInfo.processIdentifier, within: 0.4)
+        let waited = Date().timeIntervalSince(started)
+        XCTAssertFalse(gone, "this process is still here")
+        XCTAssertGreaterThan(waited, 0.3)
+        XCTAssertLessThan(waited, 2)
+    }
+
+    func testWhenGoneWithNoProcessToWaitForReturnsAtOnce() async {
+        let started = Date()
+        let gone = await Updater.whenGone(nil, within: 5)
+        XCTAssertTrue(gone)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.2)
     }
 }
