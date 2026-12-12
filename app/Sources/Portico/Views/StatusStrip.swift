@@ -237,6 +237,15 @@ struct StatusStripPresentation: Equatable, Sendable {
         "Update available (\(version))"
     }
 
+    /// v0.34.2: a click on Update available asks first. The question's
+    /// title, what it says will happen, and its two buttons.
+    static func updateConfirmTitle(_ brand: String) -> String { "Update \(brand) now?" }
+    static func updateConfirmMessage(_ brand: String) -> String {
+        "Updating \(brand) closes the app and stops anything running in it, including conversations that are mid-reply. It reopens when the update is done."
+    }
+    static let updateConfirmYes = "Update"
+    static let updateConfirmNo = "Cancel"
+
     static func gatewayText(_ status: GatewaySupervisor.Status) -> String {
         switch status {
         case .stopped: "gateway stopped"
@@ -280,6 +289,8 @@ struct StatusStrip: View {
     @State private var width: CGFloat?
     @State private var servicesShown = false
     @State private var modelMenuShown = false
+    /// v0.34.2: Update available was clicked and the question is up.
+    @State private var confirmingUpdate = false
     @Environment(\.textScale) private var textScale
 
     var body: some View {
@@ -382,7 +393,7 @@ struct StatusStrip: View {
 
     private func updateButton(_ version: String, compact: Bool) -> some View {
         Button {
-            Updater.relaunchForUpdate()
+            confirmingUpdate = true
         } label: {
             HStack(spacing: 5) {
                 let icon = compact ? StatusStripPresentation.Measure.updateIconCompact : StatusStripPresentation.Measure.updateIcon
@@ -400,6 +411,14 @@ struct StatusStrip: View {
         .buttonStyle(.hover)
         .tip("\(StatusStripPresentation.updateText(version)). Install it: \(model.brand.name) closes, updates, and opens again")
         .accessibilityLabel(StatusStripPresentation.updateText(version))
+        // Nothing quits until the person says so; Cancel leaves the notice as it was.
+        .alert(StatusStripPresentation.updateConfirmTitle(model.brand.name), isPresented: $confirmingUpdate) {
+            Button(StatusStripPresentation.updateConfirmYes) { Updater.relaunchForUpdate() }
+                .keyboardShortcut(.defaultAction)
+            Button(StatusStripPresentation.updateConfirmNo, role: .cancel) {}
+        } message: {
+            Text(StatusStripPresentation.updateConfirmMessage(model.brand.name))
+        }
     }
 }
 

@@ -50,4 +50,45 @@ final class UpdaterQuitTests: XCTestCase {
         }
         XCTAssertTrue(got)
     }
+
+    // MARK: - v0.34.2: ask first; the updater's window in front
+
+    func testTheUpdateQuestionSaysWhatWillHappenInTheBrandsName() {
+        XCTAssertEqual(StatusStripPresentation.updateConfirmTitle("Acme"), "Update Acme now?")
+        XCTAssertEqual(
+            StatusStripPresentation.updateConfirmMessage("Acme"),
+            "Updating Acme closes the app and stops anything running in it, including conversations that are mid-reply. It reopens when the update is done.")
+        XCTAssertEqual(StatusStripPresentation.updateConfirmYes, "Update")
+        XCTAssertEqual(StatusStripPresentation.updateConfirmNo, "Cancel")
+    }
+
+    func testWhenGoneWaitsForTheProcessToExit() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["0.6"]
+        try process.run()
+        let started = Date()
+        let gone = await Updater.whenGone(process.processIdentifier, within: 5)
+        let waited = Date().timeIntervalSince(started)
+        XCTAssertTrue(gone)
+        XCTAssertGreaterThan(waited, 0.4, "it did not return while the process ran")
+        XCTAssertLessThan(waited, 4, "it returned when the process exited, not at its limit")
+        process.waitUntilExit()
+    }
+
+    func testWhenGoneGivesUpAtItsLimitAndSaysSo() async {
+        let started = Date()
+        let gone = await Updater.whenGone(ProcessInfo.processInfo.processIdentifier, within: 0.4)
+        let waited = Date().timeIntervalSince(started)
+        XCTAssertFalse(gone, "this process is still here")
+        XCTAssertGreaterThan(waited, 0.3)
+        XCTAssertLessThan(waited, 2)
+    }
+
+    func testWhenGoneWithNoProcessToWaitForReturnsAtOnce() async {
+        let started = Date()
+        let gone = await Updater.whenGone(nil, within: 5)
+        XCTAssertTrue(gone)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.2)
+    }
 }
