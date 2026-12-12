@@ -97,6 +97,27 @@ enum Updater {
         CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 
+    /// v0.34.2: put this app's windows above every other app's. The updater
+    /// starts while the app that launched it is quitting, and the system
+    /// then brings some third app forward; its window was left behind them.
+    @MainActor
+    static func comeForward() {
+        NSApp.activate()
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        for window in NSApp.windows where window.canBecomeMain {
+            window.orderFrontRegardless()
+        }
+    }
+
+    /// Returns once no process with `pid` is left, or after `seconds`.
+    static func whenGone(_ pid: pid_t?, within seconds: Double = waitSeconds) async {
+        guard let pid else { return }
+        let deadline = Date().addingTimeInterval(seconds)
+        while isRunning(pid) && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
     /// Launch another instance of this app: through LaunchServices for an
     /// `.app` (a new instance, since this one is still running), else the
     /// executable directly.
@@ -106,8 +127,18 @@ enum Updater {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.createsNewApplicationInstance = true
             configuration.arguments = arguments
-            NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { _, _ in
-                onMainRunLoop(done)
+            NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { launched, _ in
+                let pid = launched?.processIdentifier
+                onMainRunLoop {
+                    // v0.34.2: this app is the one in front, so it hands the
+                    // front to what it launched; otherwise the new window
+                    // opens behind every other app's.
+                    if let pid, let other = NSRunningApplication(processIdentifier: pid) {
+                        NSApp.yieldActivation(to: other)
+                        other.activate()
+                    }
+                    done()
+                }
             }
         } else if let executable = Bundle.main.executableURL {
             let process = Process()

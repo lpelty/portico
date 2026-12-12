@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.34.2 (2026-12-11)
+
+Two changes to the update. App only: no gateway, config or protocol
+change.
+
+- **"Update available" asks first.** A click no longer quits the app
+  at once. A question says what will happen ("Updating <the app's
+  name> closes the app and stops anything running in it, including
+  conversations that are mid-reply. It reopens when the update is
+  done.") with Update and Cancel. Cancel changes nothing and the
+  notice stays (PORT-122).
+- **The updater's window comes to the front.** It opened behind every
+  other window, so its progress could not be seen. The app now hands
+  the front to the updater when it starts it, and the updater puts
+  its window forward when it opens and again once the app has quit
+  (PORT-121). Not yet seen on a screen.
+- Not in this release: the question does not say whether a
+  conversation is running.
+
 ## v0.34.1 (2026-12-10)
 
 One fix. App only: no gateway, config or protocol change.

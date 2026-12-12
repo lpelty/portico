@@ -84,6 +84,14 @@ struct UpdaterView: View {
         .frame(minWidth: 520, minHeight: 320)
         .background(Theme.window)
         .task {
+            // v0.34.2: in front when it opens, and again once the app that
+            // asked for the update has gone (its quit hands the front to
+            // some other app).
+            Updater.comeForward()
+            await Updater.whenGone(Updater.waitPid())
+            Updater.comeForward()
+        }
+        .task {
             let result = await runner.run()
             if result == .succeeded { Updater.reopenApp() }
         }

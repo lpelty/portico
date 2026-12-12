@@ -50,4 +50,36 @@ final class UpdaterQuitTests: XCTestCase {
         }
         XCTAssertTrue(got)
     }
+
+    // MARK: - v0.34.2: ask first; the updater's window in front
+
+    func testTheUpdateQuestionSaysWhatWillHappenInTheBrandsName() {
+        XCTAssertEqual(StatusStripPresentation.updateConfirmTitle("Acme"), "Update Acme now?")
+        XCTAssertEqual(
+            StatusStripPresentation.updateConfirmMessage("Acme"),
+            "Updating Acme closes the app and stops anything running in it, including conversations that are mid-reply. It reopens when the update is done.")
+        XCTAssertEqual(StatusStripPresentation.updateConfirmYes, "Update")
+        XCTAssertEqual(StatusStripPresentation.updateConfirmNo, "Cancel")
+    }
+
+    func testWhenGoneReturnsOnceTheProcessHasExitedAndNotBefore() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["0.4"]
+        try process.run()
+        let started = Date()
+        await Updater.whenGone(process.processIdentifier, within: 5)
+        // A child that has exited stays a process until it is waited for.
+        process.waitUntilExit()
+        let waited = Date().timeIntervalSince(started)
+        XCTAssertGreaterThan(waited, 0.3)
+        XCTAssertLessThan(waited, 4)
+        await Updater.whenGone(nil)
+    }
+
+    func testWhenGoneGivesUpAfterItsLimit() async throws {
+        let started = Date()
+        await Updater.whenGone(ProcessInfo.processInfo.processIdentifier, within: 0.3)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+    }
 }
