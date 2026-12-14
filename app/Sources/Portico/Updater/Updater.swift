@@ -11,9 +11,17 @@ import Foundation
 /// the commands.
 enum Updater {
     static let flag = "--update"
-    /// `--wait-pid <pid>`: the app that asked for the update. The updater
+    /// `--wait-pid=<pid>`: the app that asked for the update. The updater
     /// waits for it to exit before running the update, so the old app
     /// cannot start the gateway again in the middle of it.
+    ///
+    /// One argument, never `--wait-pid <pid>` (v0.34.3). Launched with
+    /// `--update --wait-pid <pid>` the updater had no window at all until
+    /// its Dock icon was clicked, and the update, which the window starts,
+    /// waited with it: AppKit took the bare pid for a file to open, and an
+    /// app launched to open a file gets no first window from SwiftUI. Every
+    /// argument the app adds starts with `-`. The two-argument form is
+    /// still read and still stripped.
     static let waitFlag = "--wait-pid"
     /// How long the updater waits for the old app to quit.
     static let waitSeconds: Double = 30
@@ -24,9 +32,9 @@ enum Updater {
     }
 
     /// The arguments to launch the app again with (no program name): the
-    /// ones it had, without `--update` and `--wait-pid <pid>` (and without
-    /// the `-psn_` serial LaunchServices adds), plus `--update` and
-    /// `--wait-pid <this pid>` when `updating`.
+    /// ones it had, without `--update` and `--wait-pid` in either form (and
+    /// without the `-psn_` serial LaunchServices adds), plus `--update` and
+    /// `--wait-pid=<this pid>` when `updating`.
     static func relaunchArguments(
         _ arguments: [String] = CommandLine.arguments, updating: Bool,
         pid: pid_t = ProcessInfo.processInfo.processIdentifier
@@ -36,18 +44,24 @@ enum Updater {
         while let argument = rest.popFirst() {
             if argument == waitFlag {
                 _ = rest.popFirst()
-            } else if argument != flag && !argument.hasPrefix("-psn_") {
+            } else if argument != flag && !argument.hasPrefix(waitFlag + "=") && !argument.hasPrefix("-psn_") {
                 kept.append(argument)
             }
         }
-        if updating { kept += [flag, waitFlag, String(pid)] }
+        if updating { kept += [flag, "\(waitFlag)=\(pid)"] }
         return kept
     }
 
-    /// The pid after `--wait-pid`, if any.
+    /// The pid in `--wait-pid=<pid>` (or after `--wait-pid`), if any.
     static func waitPid(_ arguments: [String] = CommandLine.arguments) -> pid_t? {
-        guard let index = arguments.dropFirst().firstIndex(of: waitFlag), index + 1 < arguments.count else { return nil }
-        guard let pid = pid_t(arguments[index + 1]), pid > 0 else { return nil }
+        let rest = arguments.dropFirst()
+        var text: String?
+        if let joined = rest.first(where: { $0.hasPrefix(waitFlag + "=") }) {
+            text = String(joined.dropFirst(waitFlag.count + 1))
+        } else if let index = rest.firstIndex(of: waitFlag), index + 1 < arguments.count {
+            text = arguments[index + 1]
+        }
+        guard let text, let pid = pid_t(text), pid > 0 else { return nil }
         return pid
     }
 

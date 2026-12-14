@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.34.3 (2026-12-14)
+
+One fix. App only: no gateway, config or protocol change.
+
+- **The updater's window appears.** After a click on Update, nothing
+  showed and the update did not start until the updater's Dock icon
+  was clicked. The window was not behind other windows, as v0.34.2
+  assumed: it had not been made. The app started the updater with
+  `--update --wait-pid <pid>`, macOS took the bare number for a file
+  to open, and an app launched to open a file gets no first window.
+  The number now travels as `--wait-pid=<pid>` (PORT-121). Seen
+  working in a scratch copy of the app on macOS 27.2.1: the window
+  opens in front, the update runs, the app reopens in front.
+- The click that shows it is the update after the one that installs
+  this version: a click runs in the app that was there before.
+
 ## v0.34.2 (2026-12-11)
 
 Two changes to the update. App only: no gateway, config or protocol
