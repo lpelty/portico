@@ -61,11 +61,33 @@ final class UpdateAndStaleConfigTests: XCTestCase {
         XCTAssertFalse(Updater.isUpdaterLaunch(["--update"]), "the program's own name does not count")
         XCTAssertEqual(
             Updater.relaunchArguments(["/x/Portico", "-psn_0_123", "--verbose"], updating: true, pid: 4321),
-            ["--verbose", "--update", "--wait-pid", "4321"])
+            ["--verbose", "--update", "--wait-pid=4321"])
         XCTAssertEqual(Updater.relaunchArguments(["/x/Portico", "--update", "--wait-pid", "4321", "--verbose"], updating: false), ["--verbose"])
-        XCTAssertEqual(Updater.waitPid(["/x/Portico", "--update", "--wait-pid", "4321"]), 4321)
+        XCTAssertEqual(Updater.relaunchArguments(["/x/Portico", "--update", "--wait-pid=4321", "--verbose"], updating: false), ["--verbose"])
+        XCTAssertEqual(Updater.waitPid(["/x/Portico", "--update", "--wait-pid=4321"]), 4321)
+        XCTAssertEqual(Updater.waitPid(["/x/Portico", "--update", "--wait-pid", "4321"]), 4321, "the form v0.34.2 and earlier sent")
         XCTAssertNil(Updater.waitPid(["/x/Portico", "--update"]))
         XCTAssertNil(Updater.waitPid(["/x/Portico", "--wait-pid"]))
+        XCTAssertNil(Updater.waitPid(["/x/Portico", "--wait-pid="]))
+        XCTAssertNil(Updater.waitPid(["/x/Portico", "--wait-pid=abc"]))
+    }
+
+    /// v0.34.3: launched with `--update --wait-pid 4321`, the updater had no
+    /// window at all (seen on macOS 27.2.1, 2026-12-14): AppKit took the bare
+    /// `4321` for a file to open, and an app launched to open a file gets no
+    /// first window from SwiftUI. Launched with `--update` alone, or with
+    /// `--update --wait-pid=4321`, it has one. So nothing the app adds for
+    /// an update may be an argument that does not start with `-`.
+    func testTheUpdaterIsLaunchedWithFlagsOnly() {
+        for pid: pid_t in [1, 4321, 99999] {
+            let added = Updater.relaunchArguments(["/x/Portico"], updating: true, pid: pid)
+            XCTAssertTrue(added.allSatisfy { $0.hasPrefix("-") }, "every argument is a flag: \(added)")
+            XCTAssertEqual(Updater.waitPid(["/x/Portico"] + added), pid)
+            XCTAssertTrue(Updater.isUpdaterLaunch(["/x/Portico"] + added))
+        }
+    }
+
+    func testTheUpdaterWindowUsesTheBrandsName() {
         XCTAssertEqual(Updater.brandName(info: ["CFBundleName": "Acme Agent"]), "Acme Agent")
         XCTAssertEqual(Updater.brandName(info: ["CFBundleDisplayName": "Acme", "CFBundleName": "acme"]), "Acme")
         XCTAssertEqual(Updater.brandName(info: [:]), "Portico")
