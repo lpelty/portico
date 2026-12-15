@@ -806,8 +806,14 @@
     addShowMore(margin);
     // What was being typed goes back, and every box takes its text's height,
     // before the cards are measured (PORT-126).
+    // A thread's box holds what the app says is unposted, when the app says
+    // (a posted reply is then gone from the box on a page that was not
+    // loaded again, as in Edit mode); else what the page had.
     var again = typing ? margin.querySelector('.pc-card[data-id="' + typing.id + '"] .pc-input') : null;
-    if (again) again.value = typing.value;
+    if (again) {
+      var kept = st.threads.filter(function (t) { return t.id === typing.id; })[0];
+      again.value = kept && typeof kept.unposted === "string" ? kept.unposted : typing.value;
+    }
     margin.querySelectorAll(".pc-input").forEach(function (f) { if (f.value) fit(f); });
     placedNodes = nodes; placedTops = tops;
     restack();

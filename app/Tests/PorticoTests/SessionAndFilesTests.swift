@@ -322,10 +322,11 @@ final class SessionAndFilesTests: XCTestCase {
         call("b", "mcp__portico__comment_add", "review.md", seq: 3)
         call("c", "mcp__portico__comment_reply", "/tmp/demo/answers.md", seq: 5)
         call("d", "mcp__portico__comment_add", "refused.md", ok: false, seq: 7)
-        call("e", "Glob", "/tmp/demo", seq: 9)
+        call("e", "mcp__files__write_file", "/tmp/demo/other-tool.md", seq: 9)
         let changed = model.changedFiles(chat: 1)
-        XCTAssertEqual(changed.map(\.path), ["/tmp/demo/answers.md", "/tmp/demo/review.md"], "newest first; no list, no failed add, no other tool's path")
+        XCTAssertEqual(changed.map(\.path), ["/tmp/demo/answers.md", "/tmp/demo/review.md"], "newest first; no list, no failed add, no other write tool's `path`")
         XCTAssertEqual(changed.last?.at, SessionTime.parse("2026-12-14T09:13:00Z"), "the time the comment was added")
+        XCTAssertFalse(model.touchedFiles(chat: 1).contains { $0.path.hasSuffix("read-only.md") }, "listing comments names no file, as before")
     }
 
     func testDeclinedOrBlockedWritesAreNotChanged() throws {

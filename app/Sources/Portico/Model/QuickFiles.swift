@@ -69,15 +69,15 @@ extension AppModel {
     /// Tool names that write the file they name; anything else reads it.
     static let writeTools: Set<String> = ["Write", "Edit", "MultiEdit", "NotebookEdit"]
 
-    /// v0.34.4 (PORT-130): the agent's comment tools (`mcp__<server>__comment_add`
-    /// and the others) name their file as `path`; adding and replying write it.
-    static func isCommentTool(_ tool: String) -> Bool {
-        ["__comment_add", "__comment_reply", "__comments_list"].contains { tool.hasSuffix($0) }
+    /// v0.34.4 (PORT-130): the agent's tools that add a comment or a reply
+    /// (`mcp__<server>__comment_add`, `…__comment_reply`) write the file they
+    /// name as `path`.
+    static func isCommentWrite(_ tool: String) -> Bool {
+        tool.hasSuffix("__comment_add") || tool.hasSuffix("__comment_reply")
     }
 
     static func isWriteTool(_ tool: String) -> Bool {
-        if writeTools.contains(tool) { return true }
-        if isCommentTool(tool) { return !tool.hasSuffix("__comments_list") }
+        if writeTools.contains(tool) || isCommentWrite(tool) { return true }
         let lower = tool.lowercased()
         return lower.contains("write") || lower.contains("edit")
     }
@@ -86,7 +86,7 @@ extension AppModel {
     /// input, else its summary when that is an absolute path to a file.
     /// Relative paths are resolved against the chat's folder.
     static func filePath(of row: ToolRow, folder: String?) -> String? {
-        for key in ["file_path", "notebook_path"] + (isCommentTool(row.tool) ? ["path"] : []) {
+        for key in ["file_path", "notebook_path"] + (isCommentWrite(row.tool) ? ["path"] : []) {
             if let value = row.input[key]?.stringValue, !value.isEmpty {
                 return resolve(value, folder: folder)
             }

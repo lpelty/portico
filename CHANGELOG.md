@@ -22,7 +22,8 @@ no gateway, config, protocol or comment-format change.
 - **A reply typed and not posted is kept.** The app holds it by file
   and thread while the viewer is open and gives it back to a page
   that is loaded again; a thread that is not selected says "Reply not
-  posted". It is not written to disk (PORT-129).
+  posted". It is not written to disk. Esc in a reply box now leaves
+  the thread and keeps the text; it used to drop it (PORT-129).
 - **Changed this session lists a file the agent commented on**, with
   the time of the comment: `comment_add` and `comment_reply` count as
   changes to the file they name (PORT-130).
