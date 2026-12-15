@@ -910,6 +910,15 @@ final class CommentsPageScriptTests: XCTestCase {
         XCTAssertEqual(out?["moved"] as? Double, 0)
         let messages = try await sent(view).filter { $0["type"] as? String != "marginFocus" }
         XCTAssertTrue(messages.isEmpty, "hover tells the app nothing: \(messages)")
+        // Round 3: the pointer leaves the page straight from the text; a redraw does not bring the mark back.
+        let left = try await js("""
+            var mark = document.querySelector('mark[data-c="rs001"]');
+            mark.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+            mark.dispatchEvent(new MouseEvent('mouseout', {bubbles: true, relatedTarget: null}));
+            window.__porticoComments.render(state);
+            return document.querySelectorAll('.pc-card.pc-hot').length;
+            """, ["state": Self.state], in: view) as? Int
+        XCTAssertEqual(left, 0)
     }
 
     func testTheReplyBoxSaysHowToPostAndPostPostsIt() async throws {

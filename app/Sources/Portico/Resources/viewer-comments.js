@@ -862,6 +862,10 @@
     var m = innermostMark(e.target);
     pointAt(m ? m.getAttribute("data-c") : null);
   });
+  // The pointer left the page (to the chat, the sidebar): no mouseover says so.
+  document.addEventListener("mouseout", function (e) {
+    if (!e.relatedTarget) pointAt(null);
+  });
   window.addEventListener("resize", function () { if (state) render(state); });
 
   // The app needs to know when a margin field has the keyboard (Edit mode's
