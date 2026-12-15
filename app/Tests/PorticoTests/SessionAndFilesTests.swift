@@ -37,12 +37,12 @@ final class SessionAndFilesTests: XCTestCase {
 
     private func session(
         _ chat: Int, ended: String? = nil, logged: Bool? = nil, parent: Int? = nil, title: String? = nil,
-        compactions: Int? = nil, percent: Double? = nil, folder: String = "/tmp/demo"
+        compactions: Int? = nil, percent: Double? = nil, folder: String = "/tmp/demo", workSince: String? = nil
     ) -> ChatSummary {
         ChatSummary(
             chat: chat, folder: folder, alias: nil, state: ended == nil ? .idle : .stopped,
             created: "2026-10-27T11:42:00Z", title: title, ended: ended, logged: logged, parent: parent,
-            compactions: compactions, contextPercent: percent)
+            compactions: compactions, contextPercent: percent, workSince: workSince)
     }
 
     private var utc: Calendar {
@@ -215,18 +215,142 @@ final class SessionAndFilesTests: XCTestCase {
         XCTAssertEqual(model.compactions(for: 1), 2)
     }
 
-    func testNudgeAtEightyPercentOrTwoCompactionsAndNotNow() throws {
+    // v0.35 (CF2): by the day, never by the meter.
+
+    private func at(_ stamp: String) -> Date { SessionTime.parse(stamp)! }
+
+    /// A model whose one session's earliest unlogged work is from `workSince`, not yet come back to.
+    private func worked(_ workSince: String?, canLog: Bool = true) throws -> AppModel {
+        let (model, _) = try model()
+        model.apply(.hello(hello(canLog: canLog)))
+        model.cameBack = false
+        model.apply(.chatList(ChatList(chats: [session(4, compactions: 9, percent: 99, workSince: workSince)])))
+        return model
+    }
+
+    func testNoNudgeAtAnyLevelOrCount() throws {
+        let model = try worked("2026-12-15T09:00:00Z")
+        model.noteCameBack(now: at("2026-12-15T15:00:00Z"), calendar: utc)
+        XCTAssertFalse(model.shouldNudge(chat: 4), "99%, nine summaries, work from today only")
+        let logged = try worked(nil)
+        logged.noteCameBack(now: at("2026-12-15T15:00:00Z"), calendar: utc)
+        XCTAssertFalse(logged.shouldNudge(chat: 4), "nothing new since the log")
+    }
+
+    func testWorkFromAnEarlierDayNudgesOnlyOnComingBack() throws {
+        let model = try worked("2026-12-14T23:50:00Z")
+        XCTAssertFalse(model.shouldNudge(chat: 4), "the day changed while working: not until the next return")
+        model.noteCameBack(now: at("2026-12-15T00:10:00Z"), calendar: utc)
+        XCTAssertTrue(model.shouldNudge(chat: 4))
+        // A turn begins: it goes, and its end does not bring it back.
+        model.apply(.chatState(ChatState(chat: 4, state: .working, unlogged: true, workSince: "2026-12-14T23:50:00Z")))
+        XCTAssertFalse(model.shouldNudge(chat: 4))
+        model.noteCameBack(now: at("2026-12-15T00:20:00Z"), calendar: utc)
+        XCTAssertFalse(model.shouldNudge(chat: 4), "never in the middle of a turn")
+        model.apply(.chatState(ChatState(chat: 4, state: .idle, unlogged: true, workSince: "2026-12-14T23:50:00Z")))
+        XCTAssertFalse(model.shouldNudge(chat: 4))
+        model.noteCameBack(now: at("2026-12-15T00:30:00Z"), calendar: utc)
+        XCTAssertTrue(model.shouldNudge(chat: 4))
+        // Logged: nothing left to offer.
+        model.apply(.chatState(ChatState(chat: 4, state: .idle, unlogged: false)))
+        XCTAssertFalse(model.shouldNudge(chat: 4))
+    }
+
+    func testOpeningTheAppCountsAsComingBack() throws {
         let (model, _) = try model()
         model.apply(.hello(hello()))
-        model.apply(.chatList(ChatList(chats: [session(1, percent: 79.9), session(2, compactions: 2), session(3, ended: "2026-10-27T12:00:00Z", percent: 95)])))
-        XCTAssertFalse(model.shouldNudge(chat: 1))
-        XCTAssertTrue(model.shouldNudge(chat: 2), "two compactions")
-        XCTAssertFalse(model.shouldNudge(chat: 3), "an ended session never nudges")
-        model.apply(.contextUsage(ContextUsage(chat: 1, percent: 80)))
-        XCTAssertTrue(model.shouldNudge(chat: 1))
-        model.dismissNudge(chat: 1)
-        XCTAssertFalse(model.shouldNudge(chat: 1), "Not now holds for that session")
-        XCTAssertTrue(model.shouldNudge(chat: 2))
+        model.noteCameBack()
+        XCTAssertFalse(model.shouldNudge(chat: 4), "no sessions known yet")
+        model.apply(.chatList(ChatList(chats: [session(4, workSince: "2026-10-27T12:00:00Z")])))
+        XCTAssertTrue(model.shouldNudge(chat: 4))
+    }
+
+    func testNotNowHoldsForTheDayThroughARelaunch() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "portico-v035-\(UUID().uuidString)"))
+        func launch() -> AppModel {
+            let model = AppModel(settings: Settings(defaults: defaults))
+            model.apply(.hello(hello()))
+            model.cameBack = false
+            model.apply(.chatList(ChatList(chats: [session(4, workSince: "2026-12-11T12:00:00Z")])))
+            return model
+        }
+        let first = launch()
+        first.noteCameBack(now: at("2026-12-15T09:00:00Z"), calendar: utc)
+        XCTAssertTrue(first.shouldNudge(chat: 4))
+        first.dismissNudge(chat: 4, now: at("2026-12-15T09:01:00Z"), calendar: utc)
+        XCTAssertFalse(first.shouldNudge(chat: 4))
+        let second = launch()
+        second.noteCameBack(now: at("2026-12-15T18:00:00Z"), calendar: utc)
+        XCTAssertFalse(second.shouldNudge(chat: 4))
+        second.noteCameBack(now: at("2026-12-16T09:00:00Z"), calendar: utc)
+        XCTAssertTrue(second.shouldNudge(chat: 4), "the next day")
+    }
+
+    func testTheNudgeNamesTheDay() {
+        let us = Locale(identifier: "en_US")
+        func says(_ since: String, canLog: Bool = true) -> String {
+            NudgePresentation.sentence(
+                workSince: since, canLog: canLog, now: at("2026-12-15T09:00:00Z"), calendar: utc, locale: us)
+        }
+        XCTAssertEqual(says("2026-12-14T09:00:00Z"), "This session has work from yesterday that isn't logged. Log it and start fresh for the next goal.")
+        XCTAssertEqual(says("2026-12-11T09:00:00Z"), "This session has work from Friday that isn't logged. Log it and start fresh for the next goal.")
+        XCTAssertEqual(says("2026-12-08T09:00:00Z"), "This session has work from Dec 8 that isn't logged. Log it and start fresh for the next goal.")
+        XCTAssertEqual(says("2026-12-14T09:00:00Z", canLog: false), "This session started yesterday. Start fresh for the next goal.")
+        XCTAssertEqual(says("2026-12-11T09:00:00Z", canLog: false), "This session started on Friday. Start fresh for the next goal.")
+    }
+
+    // v0.35 (CF1 row B, CF3).
+
+    func testTheMetersShowTheWholeWindowAndTheMark() throws {
+        let (model, _) = try model()
+        model.apply(.hello(hello()))
+        var record = session(1, percent: 12)
+        record.contextCompactPercent = 36.7
+        model.apply(.chatList(ChatList(chats: [record])))
+        XCTAssertEqual(model.contextCompactPercent(for: 1), 36.7)
+        model.apply(.contextUsage(ContextUsage(chat: 1, percent: 35.2, compactPercent: 46.7)))
+        XCTAssertEqual(model.contextPercent(for: 1), 35.2)
+        XCTAssertEqual(model.contextCompactPercent(for: 1), 46.7, "the mark follows the setting")
+        model.apply(.contextUsage(ContextUsage(chat: 1, model: "m")))
+        XCTAssertNil(model.contextPercent(for: 1), "the window is not known: no figure, not an old one")
+        XCTAssertNil(model.contextCompactPercent(for: 1))
+
+        XCTAssertEqual(ContextMeterPresentation.tip(percent: 35.2, compactPercent: 36.7), "35% of the context window · summarizes at about 37%")
+        XCTAssertEqual(ContextMeterPresentation.tip(percent: 71, compactPercent: nil), "71% of the context window")
+        XCTAssertEqual(ContextMeterPresentation.fill(percent: 50, length: 200, minimum: 4), 100)
+        XCTAssertEqual(ContextMeterPresentation.fill(percent: 0, length: 200, minimum: 4), 4)
+        XCTAssertEqual(ContextMeterPresentation.mark(compactPercent: 40, length: 200, thickness: 2), 80)
+        XCTAssertEqual(ContextMeterPresentation.mark(compactPercent: 100, length: 200, thickness: 2), 199)
+        XCTAssertNil(ContextMeterPresentation.mark(compactPercent: nil, length: 200))
+    }
+
+    func testAnIdleSummaryHasItsOwnWordsAndCounts() throws {
+        let (model, _) = try model()
+        model.apply(.hello(hello()))
+        model.apply(.chatList(ChatList(chats: [session(1)])))
+        model.apply(.chatCompacted(ChatCompacted(chat: 1, trigger: "idle", seq: 5)))
+        XCTAssertEqual(model.compactions(for: 1), 1)
+        guard case .compacted(_, let trigger)? = model.transcripts[1]?.last else { return XCTFail() }
+        XCTAssertEqual(CompactedLine.text(trigger: trigger), "Summarized while idle.")
+        XCTAssertEqual(CompactedLine.text(trigger: "auto"), "Earlier in this session was summarized to make room.")
+    }
+
+    func testTheIdleSwitchIsTheGateways() throws {
+        XCTAssertEqual(GeneralSettingsPresentation.sectionTitles(capabilities: ["idle.v1"]), ["Folder", "Viewer", "Conversation"])
+        let (model, sent) = try model()
+        model.apply(.hello(hello()))
+        model.setIdleSummaries(false)
+        XCTAssertFalse(sent.types().contains("idle.settings"), "a gateway without it is sent nothing")
+        model.apply(.hello(hello(capabilities: ["sessions", "idle.v1"])))
+        model.apply(.idleState(IdleState(enabled: true)))
+        model.setIdleSummaries(false)
+        guard case .idleSettings(let message)? = sent.frames.last else { return XCTFail() }
+        XCTAssertFalse(message.enabled)
+        XCTAssertEqual(model.idleState?.enabled, false)
+        model.apply(.idleState(IdleState(enabled: true, problem: "Not saved: x.", id: message.id)))
+        XCTAssertEqual(model.idleState?.enabled, true, "it was not saved: the switch goes back and says why")
+        model.apply(.hello(hello()))
+        XCTAssertNil(model.idleState)
     }
 
     // MARK: - what the frames say

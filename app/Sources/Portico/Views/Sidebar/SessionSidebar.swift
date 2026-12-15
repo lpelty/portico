@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The single-session sidebar's upper part, frames "S1 · Session card +
 /// earlier" and "S2 · The nudge": THIS SESSION (the live session's card,
-/// which turns into the amber nudge when the session is long), then the
+/// which carries the nudge when it holds work from an earlier day), then the
 /// History row (v0.15, AN2), which opens the ended sessions in a popover.
 ///
 /// With threads on (v0.16 §9.6, AP4/AP5) the section is CONVERSATIONS: one
@@ -137,9 +137,9 @@ struct EarlierRow: View {
 
 /// The live session's card (S1, v0.4's W1): its commands, Log session
 /// (disabled with the reason when the deployment cannot log, X2) and
-/// New; or the nudge (S2) when the
-/// session is long: amber, the sentence, primary "Log and start new" and
-/// "Not now".
+/// New; or the nudge (S2; v0.35, CF2) when the person comes back to work
+/// from an earlier day that is not logged: the sentence, primary "Log and
+/// start new", "Log session" beside it, "Not now" under them.
 ///
 /// While something else has the main column (an earlier session, the
 /// welcome, the document view) the card itself is a button to the live
@@ -278,7 +278,7 @@ struct SessionCard: View {
         // In the list the card's content sits on the rows' left edge (§9.6).
         .padding(.horizontal, listed ? ConversationList.rowInset : 12)
         .padding(.vertical, listed ? 10 : 12)
-        .background(nudging ? Theme.waitSoft : Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .overlay {
             if opensLive && hovering {
                 RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
@@ -288,7 +288,7 @@ struct SessionCard: View {
         }
         .overlay(
             RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                .stroke(nudging ? Theme.wait : opensLive && hovering ? Theme.borderStrong : Theme.border, lineWidth: 1))
+                .stroke(opensLive && hovering ? Theme.borderStrong : Theme.border, lineWidth: 1))
         .accessibilityElement(children: .contain)
         // In the list (§9.6) the open card is the conversation you're in.
         .accessibilityAddTraits(listed ? .isSelected : [])
@@ -361,31 +361,30 @@ struct SessionCard: View {
         AppModel.sessionCardHint(canLogSession: canLogSession, offReason: model.logSessionOffReason(chat: chat))
     }
 
-    /// The frame's sentence, saying what made the session long.
+    /// The frame's sentence, naming the day the work is from.
     private var nudgeSentence: String {
-        let count = model.compactions(for: chat)
-        let summarized = count >= AppModel.nudgeCompactions
-            ? " and has been summarized \(count == 2 ? "twice" : "\(count) times")" : ""
-        let log = canLog ? "Log it and start fresh" : "Start fresh"
-        return "This session is long\(summarized). \(log) to keep answers sharp."
+        NudgePresentation.sentence(workSince: summary.workSince, canLog: canLog)
     }
 
     @ViewBuilder
     private var contextRow: some View {
         if let percent = model.contextPercent(for: chat) {
             let compactions = model.compactions(for: chat)
+            let mark = model.contextCompactPercent(for: chat)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(compactions > 0 ? "Context · summarized \(compactions)×" : "Context")
                         .scaledFont(12)
                         .foregroundStyle(Theme.text3)
                     Spacer(minLength: 0)
-                    Text("\(Int(percent.rounded()))%")
-                        .scaledFont(12, weight: nudging ? .semibold : .regular, monospacedDigit: true)
-                        .foregroundStyle(nudging ? Theme.wait : Theme.text2)
+                    Text(ContextMeterPresentation.figure(percent))
+                        .scaledFont(12, monospacedDigit: true)
+                        .foregroundStyle(Theme.text2)
                 }
-                ContextMeter(percent: percent, color: nudging ? Theme.wait : Theme.meterFill)
+                ContextMeter(percent: percent, compactPercent: mark)
             }
+            .contentShape(Rectangle())
+            .tip(ContextMeterPresentation.tip(percent: percent, compactPercent: mark))
         }
     }
 
@@ -395,9 +394,12 @@ struct SessionCard: View {
             threadButtons
         } else if model.canRenew(chat: chat) {
             if nudging {
-                HStack(spacing: 8) {
-                    Button(action: renew) { renewButtonLabel }
-                        .buttonStyle(PillButtonStyle(kind: .primary(model.brand.accent ?? Theme.accent)))
+                VStack(alignment: .leading, spacing: 8) {
+                    // Both labels keep their width: side by side when they fit, else stacked.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { nudgeButtons }
+                        VStack(alignment: .leading, spacing: 6) { nudgeButtons }
+                    }
                     Button("Not now") { model.dismissNudge(chat: chat) }
                         .buttonStyle(.hoverText)
                         .scaledFont(13)
@@ -427,6 +429,22 @@ struct SessionCard: View {
             }
         }
     }
+
+    /// The nudge's offers: "Log and start new", and, where there is a log step, "Log session".
+    @ViewBuilder
+    private var nudgeButtons: some View {
+        Button(action: renew) { renewButtonLabel.lineLimit(1).fixedSize() }
+            .buttonStyle(PillButtonStyle(kind: .primary(model.brand.accent ?? Theme.accent), compact: listed))
+        if canLog {
+            Button { model.logSession(chat: chat) } label: { Text("Log session").lineLimit(1).fixedSize() }
+                .buttonStyle(PillButtonStyle(kind: .quiet, compact: listed))
+                .disabled(!canLogSession)
+                .tip(model.logSessionOffReason(chat: chat) ?? Self.logSessionTip)
+        }
+    }
+
+    private static let logSessionTip =
+        "Save what this session did, so the next one can pick up where it left off. The session goes on."
 
     /// The gap between a button's symbol and its words: tighter in the
     /// list, so Log session and Close thread share a 260-pt sidebar's row.
@@ -474,8 +492,7 @@ struct SessionCard: View {
         }
         .buttonStyle(PillButtonStyle(kind: canLogSession ? .primary(model.brand.accent ?? Theme.accent) : .quiet, compact: listed))
         .disabled(!canLogSession)
-        .tip(model.logSessionOffReason(chat: chat)
-            ?? "Save what this session did, so the next one can pick up where it left off. The session goes on.")
+        .tip(model.logSessionOffReason(chat: chat) ?? Self.logSessionTip)
     }
 
     /// A thread's Log session and Close thread (§2.5). Both labels keep
@@ -548,7 +565,7 @@ struct SessionCard: View {
                 ProgressView().controlSize(.mini)
                 Text(canLog ? "Logging…" : "Starting…")
             } else {
-                Image(systemName: canLog ? "square.and.pencil" : "plus")
+                // No symbol (CF2): the label and Log session share the card's row.
                 Text(renewLabel)
             }
         }
@@ -568,17 +585,24 @@ struct SessionCard: View {
     }
 }
 
-/// The card's thin context meter: a track and a fill to `percent`.
+/// The card's thin context meter: a track, a fill to `percent` and, v0.35,
+/// a mark where summarizing happens. One colour at every level.
 struct ContextMeter: View {
     let percent: Double
-    let color: Color
+    var compactPercent: Double? = nil
 
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.meterTrack)
-                Capsule().fill(color)
-                    .frame(width: proxy.size.width * min(max(percent, 0), 100) / 100)
+                Capsule().fill(Theme.meterFill)
+                    .frame(width: ContextMeterPresentation.fill(
+                        percent: percent, length: proxy.size.width, minimum: Theme.meterHeight))
+                if let mark = ContextMeterPresentation.mark(compactPercent: compactPercent, length: proxy.size.width) {
+                    Rectangle().fill(Theme.text3)
+                        .frame(width: Theme.meterMarkThickness, height: Theme.meterMarkLength)
+                        .position(x: mark, y: proxy.size.height / 2)
+                }
             }
         }
         .frame(height: Theme.meterHeight)

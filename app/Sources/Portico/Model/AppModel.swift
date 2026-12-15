@@ -469,8 +469,12 @@ final class AppModel: ObservableObject {
     var servicesFallback: Task<Void, Never>?
     /// How long `servicesFallback` waits.
     var servicesFallbackDelay: Duration = .seconds(5)
-    /// Chats whose nudge (S2) the person put off with "Not now".
-    @Published var nudgeDismissed: Set<Int> = []
+    /// v0.35: the chat whose nudge (S2) was raised when the person last came back to the app.
+    @Published var nudgeRaised: Int?
+    /// The app was opened or brought forward and the sessions have not been looked at since.
+    var cameBack = true
+    /// v0.35: the idle switch as the gateway last said it stands; `nil` until it has.
+    @Published var idleState: IdleState?
     /// The Files pane's switch (F1 Folder, F2 Bookmarks).
     @Published var filesTab: FilesTab = .folder
     /// The quick-open palette (F4) is showing.
@@ -742,6 +746,13 @@ final class AppModel: ObservableObject {
     func sendSpendSettings(enabled: Bool? = nil) {
         guard hello?.capabilities.contains(SpendSummary.capability) == true else { return }
         send(.spendSettings(SpendSettings(enabled: enabled ?? settings.spendShown)))
+    }
+
+    /// v0.35: move the idle switch. Shown moved at once; `idle.state` says how it really stands.
+    func setIdleSummaries(_ enabled: Bool) {
+        guard hello?.capabilities.contains(IdleState.capability) == true else { return }
+        idleState = IdleState(enabled: enabled)
+        send(.idleSettings(IdleSettings(enabled: enabled, id: Self.requestId())))
     }
 
     // MARK: - viewer vision and spaces (v0.12)
@@ -1271,6 +1282,9 @@ final class AppModel: ObservableObject {
             if !hello.capabilities.contains(SpendSummary.capability) {
                 spend = nil
             }
+            if !hello.capabilities.contains(IdleState.capability) {
+                idleState = nil
+            }
             // A gateway without spaces has no list to trust: what an earlier
             // one sent is stale, and so is a space open from it.
             if !hello.capabilities.contains(SpacesList.capability) {
@@ -1322,14 +1336,21 @@ final class AppModel: ObservableObject {
             settleStartingProposal()
             loadLiveThreads()
             awaitServicesStatus()
+            considerNudge()
 
         case .chatState(let state):
             if let index = chats.firstIndex(where: { $0.chat == state.chat }) {
                 chats[index].state = state.state
                 if let mode = state.mode { chats[index].mode = mode }
-                if let unlogged = state.unlogged { chats[index].unlogged = unlogged }
+                if let unlogged = state.unlogged {
+                    chats[index].unlogged = unlogged
+                    // v0.35: sent beside it; absent with it there means no work since the log.
+                    chats[index].workSince = state.workSince
+                }
             }
             if state.state == .stopped { stopOpenWork(chat: state.chat) }
+            // v0.35: work began: the nudge waits for the next return.
+            if state.state != .idle, nudgeRaised == state.chat { nudgeRaised = nil }
             if let id = state.id, pendingNewChats.remove(id) != nil {
                 // The new session runs in what the start screen's chip
                 // showed: the pick, else the deployment's mode. Should the
@@ -1429,6 +1450,9 @@ final class AppModel: ObservableObject {
 
         case .spendSummary(let summary):
             spend = summary
+
+        case .idleState(let state):
+            idleState = state
 
         case .models(let list):
             // A switch (the current choice changed): the strip names the
@@ -1968,7 +1992,7 @@ final class AppModel: ObservableObject {
             break
 
         case .hello, .chatList, .chatState, .chatHistory, .chatLive, .filesList, .filesRoots, .statusSet, .error,
-            .contextUsage, .spendSummary, .sessionRenewed, .filesResults, .configStale, .updateAvailable, .sessionLogged, .servicesStatus,
+            .contextUsage, .spendSummary, .idleState, .sessionRenewed, .filesResults, .configStale, .updateAvailable, .sessionLogged, .servicesStatus,
             .chatQueued, .chatQueue, .chatCommands, .viewerAct, .spacesList, .models, .threadProposal, .appCallResult, .mcpServers,
             .pluginsState, .pluginsDetails, .pluginsOptions, .deploymentMessage, .signinWait, .teamState, .teamResult, .teamShareDraft, .teamShareCard:
             break
@@ -3137,7 +3161,7 @@ final class AppModel: ObservableObject {
         dismissedCalls[chat] = nil
         newThreadReplies.remove(chat)
         dismissedDone.remove(chat)
-        nudgeDismissed.remove(chat)
+        if nudgeRaised == chat { nudgeRaised = nil }
         if selected == chat { selected = nil }
     }
 

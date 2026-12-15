@@ -126,6 +126,7 @@ final class Settings: ObservableObject {
         static let spacesNotify = "spaces.notify"
         /// v0.30: whether the sidebar's footer shows the month's spend. Off unless the person turns it on.
         static let spendShown = "spend.shown"
+        static let nudgePutOff = "nudge.putOff"
         static let gatewayAdvancedOpen = "gateway.advancedOpen"
         static let spacesLastOpened = "spaces.lastOpened"
         static let spacesFirstSeen = "spaces.firstSeen"
@@ -357,6 +358,10 @@ final class Settings: ObservableObject {
     @Published var spendShown: Bool {
         didSet { defaults.set(spendShown, forKey: Key.spendShown) }
     }
+    /// v0.35: the day ("2026-12-15") each chat's nudge was last put off with "Not now".
+    @Published var nudgePutOff: [String: String] {
+        didSet { defaults.set(nudgePutOff, forKey: Key.nudgePutOff) }
+    }
     @Published var spacesNotify: Bool {
         didSet { defaults.set(spacesNotify, forKey: Key.spacesNotify) }
     }
@@ -450,6 +455,7 @@ final class Settings: ObservableObject {
         propertiesOpen = defaults.object(forKey: Key.propertiesOpen) as? Bool
         spacesNotify = defaults.object(forKey: Key.spacesNotify) as? Bool ?? true
         spendShown = defaults.object(forKey: Key.spendShown) as? Bool ?? false
+        nudgePutOff = defaults.dictionary(forKey: Key.nudgePutOff) as? [String: String] ?? [:]
         gatewayAdvancedOpen = defaults.bool(forKey: Key.gatewayAdvancedOpen)
         let opened = defaults.dictionary(forKey: Key.spacesLastOpened) as? [String: Double] ?? [:]
         spacesLastOpened = opened.mapValues { Date(timeIntervalSince1970: $0) }

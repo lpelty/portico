@@ -94,9 +94,14 @@ enum GeneralSettingsPresentation {
     /// v0.27 (ZJ5): the deployment's name for team knowledge heads its own
     /// section, between Viewer and Spaces, only when `hello.team` is there.
     static func sectionTitles(capabilities: [String], team: String? = nil) -> [String] {
-        ["Folder", "Viewer"] + (team.map { [$0] } ?? []) + (capabilities.contains("spaces.v1") ? ["Spaces"] : [])
+        ["Folder", "Viewer"] + (capabilities.contains(IdleState.capability) ? [idleTitle] : []) + (team.map { [$0] } ?? []) + (capabilities.contains("spaces.v1") ? ["Spaces"] : [])
             + (capabilities.contains(SpendSummary.capability) ? [spendTitle] : [])
     }
+
+    /// v0.35 (CF3): only on a gateway with `idle.v1`.
+    static let idleTitle = "Conversation"
+    static let idleLabel = "Summarize long conversations while I'm away"
+    static let idleNote = "After about an hour, a long conversation is summarized so your next message is quicker. The terminal does the same."
 
     /// v0.30: the Spend section, last, only on a gateway with `spend.v1`.
     static let spendTitle = "Spend"
@@ -270,6 +275,16 @@ struct GeneralSettingsTab: View {
                     SettingsSwitch("Agent checks HTML it creates", isOn: checksHTMLBinding)
                 }
                 .disabled(!GeneralSettingsPresentation.checksHTMLEnabled(canSee: model.agentCanSee))
+            }
+            if titles.contains(GeneralSettingsPresentation.idleTitle) {
+                SettingsSection(GeneralSettingsPresentation.idleTitle, footnote: model.idleState?.problem) {
+                    SettingsRow(GeneralSettingsPresentation.idleLabel, help: GeneralSettingsPresentation.idleNote) {
+                        SettingsSwitch(
+                            GeneralSettingsPresentation.idleLabel,
+                            isOn: Binding(get: { model.idleState?.enabled ?? true }, set: { model.setIdleSummaries($0) }))
+                    }
+                    .disabled(model.idleState == nil || model.connection != .connected)
+                }
             }
             if let team = model.team, titles.contains(team.label) {
                 SettingsSection(team.label) {

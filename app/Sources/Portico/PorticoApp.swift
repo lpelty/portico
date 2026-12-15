@@ -132,6 +132,10 @@ struct PorticoApp: App {
                 .onChange(of: model.hello?.brand, initial: true) { _, _ in
                     model.brand.applyApplicationIcon()
                 }
+                // v0.35: coming back to the app is the one moment the nudge may appear.
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    model.noteCameBack()
+                }
                 .task {
                     // Text that couldn't be saved is kept under the home folder (v0.20).
                     let unsaved = supervisor.home.url.appendingPathComponent("unsaved")

@@ -126,6 +126,10 @@ class ChatRecord(BaseModel):
     parent: int | None = None
     compactions: int = 0
     context_percent: float | None = None
+    # v0.35: where summarizing happens, on the same scale; and whether that scale is
+    # the model's whole window (false in an older index, whose percent is dropped).
+    context_compact_percent: float | None = None
+    context_whole: bool = False
     # v0.3: the session's permission mode (``None`` in a v0.2 index: the
     # deployment's ``permission_mode`` applies).
     mode: PermissionMode | None = None
@@ -145,6 +149,9 @@ class ChatRecord(BaseModel):
     # finished since (``None`` in an older index: the registry infers it).
     logged_at: str | None = None
     work_since_log: bool | None = None
+    # v0.35: when the earliest of that work happened (``None`` in an older index: the
+    # registry uses the last reply, which is work the log has not seen for certain).
+    work_since: str | None = None
     # v0.6: when a turn last finished (``None`` before the first, or in an
     # older index).
     last_reply: str | None = None

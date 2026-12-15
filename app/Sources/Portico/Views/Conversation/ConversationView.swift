@@ -727,8 +727,8 @@ struct TranscriptItemView: View {
             CardInlineView(card: card, status: model.cardStatus(chat: card.chat, id: card.id))
         case .turnMarker(let marker):
             TurnMarkerView(marker: marker)
-        case .compacted:
-            CompactedLine()
+        case .compacted(_, let trigger):
+            CompactedLine(trigger: trigger)
         case .notice(_, let text):
             NoticeLine(text: text)
         case .filesCreated(_, let files):
@@ -1005,14 +1005,19 @@ struct SessionDivider: View {
 /// The quiet line a compaction leaves (S5): the engine summarized the
 /// earlier conversation to make room. Shown, never hidden (design §2.1).
 struct CompactedLine: View {
-    static let text = "Earlier in this session was summarized to make room."
+    var trigger = "auto"
+
+    /// v0.35 (CF3): one made while nobody was there says so.
+    static func text(trigger: String) -> String {
+        trigger == "idle" ? "Summarized while idle." : "Earlier in this session was summarized to make room."
+    }
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "rectangle.compress.vertical")
                 .font(Theme.iconFont(11))
                 .foregroundStyle(Theme.text3)
-            Text(Self.text)
+            Text(Self.text(trigger: trigger))
                 .scaledFont(12)
                 .foregroundStyle(Theme.text2)
             Spacer(minLength: 0)
