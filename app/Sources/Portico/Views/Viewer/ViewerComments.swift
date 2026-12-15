@@ -530,7 +530,8 @@ final class ViewerComments: ObservableObject {
             perform(.reply(id: id, body: text)) { [weak self] ok in
                 guard let self, ok else { return }
                 self.error = nil
-                self.typed("", in: id)
+                // Only what was posted: text typed since (Edit mode posts after a wait) is kept.
+                if self.unpostedText(id) == text { self.typed("", in: id) }
             }
         case "resolve", "reopen":
             guard let id else { return }

@@ -932,24 +932,20 @@ final class CommentsPageScriptTests: XCTestCase {
         XCTAssertEqual(reply?["text"] as? String, "Agreed.")
     }
 
-    /// Review F1: in Edit mode the page is not loaded again after a reply, so
-    /// the redraw itself must empty the box (the app says nothing is unposted).
-    func testAPostedReplyLeavesTheBoxEmptyOnTheSamePage() async throws {
+    /// Review round 2: a redraw whose state is behind the page (the app has
+    /// not yet heard of the last keystroke) leaves the box as the person has it.
+    func testARedrawWithOlderTextFromTheAppLeavesTheBoxAsTyped() async throws {
         let view = try await page(try CommentFormatTests.read("resolved.md"))
         try await render(Self.actionState(), in: view)
         try await capture(view)
-        try await type("Agreed.", in: view)
+        try await type("abc", in: view)
         var state = Self.actionState()
         var threads = try XCTUnwrap(state["threads"] as? [[String: Any]])
-        var replies = try XCTUnwrap(threads[0]["replies"] as? [[String: Any]])
-        replies.append(["author": "Sam", "initial": "S", "agent": false, "own": true, "index": 2, "time": "just now", "text": "Agreed."])
-        threads[0]["replies"] = replies
-        threads[0]["unposted"] = ""
+        threads[0]["unposted"] = "ab"
         state["threads"] = threads
         try await render(state, in: view)
-        let box = try await js("var f = document.querySelector('.pc-card.pc-active .pc-input'); return [f.value, document.activeElement === f];", in: view) as? [Any]
-        XCTAssertEqual(box?[0] as? String, "", "the posted text is not put back")
-        XCTAssertEqual(box?[1] as? Bool, true, "the box keeps the keyboard")
+        let value = try await js("return document.querySelector('.pc-card.pc-active .pc-input').value;", in: view) as? String
+        XCTAssertEqual(value, "abc")
     }
 
     func testWhatIsTypedIsReportedAndComesBackOnANewPage() async throws {

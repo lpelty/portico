@@ -445,6 +445,7 @@ final class ViewerCommentsTests: XCTestCase {
         XCTAssertNil(c.unpostedText("ab12c"), "another file's thread of the same id has none")
         c.show(file: url)
         XCTAssertEqual(try unposted(), "Half a thought")
+        c.received(["type": "typing", "id": "ab12c", "text": "Half a thought, finished."], chat: 1, focus: FakeFocus())
         c.received(["type": "reply", "id": "ab12c", "text": "Half a thought, finished."], chat: 1, focus: FakeFocus())
         XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).contains("Half a thought, finished."))
         XCTAssertEqual(try unposted(), "", "posted: nothing is waiting")

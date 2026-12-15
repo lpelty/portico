@@ -28,6 +28,9 @@ no gateway, config, protocol or comment-format change.
   the time of the comment: `comment_add` and `comment_reply` count as
   changes to the file they name (PORT-130).
 
+Known, not fixed: in Edit mode a reply that was just posted stays in
+its box until it is cleared by hand, as before this version (PORT-131).
+
 Not seen in a running app yet: the tests drive the real page in a web
 view, not a person's mouse and keyboard.
 
