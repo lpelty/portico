@@ -426,6 +426,31 @@ final class ViewerCommentsTests: XCTestCase {
         XCTAssertNil(c.activeID)
     }
 
+    /// v0.34.4 (PORT-129): a reply typed and not posted is kept by file and
+    /// thread, goes back to the page with the thread, and is cleared by posting.
+    func testAnUnpostedReplyIsKeptUntilItIsPosted() throws {
+        let url = try file("list-after.md")
+        let c = ViewerComments(defaults: defaults())
+        c.show(file: url)
+        c.received(["type": "typing", "id": "ab12c", "text": "Half a thought"], chat: 1, focus: FakeFocus())
+        func unposted() throws -> String? {
+            let threads = try XCTUnwrap(c.pageState()["threads"] as? [[String: Any]])
+            return threads.first { $0["id"] as? String == "ab12c" }?["unposted"] as? String
+        }
+        XCTAssertEqual(try unposted(), "Half a thought")
+        // The page is loaded again (its "ready"), and another file is shown and this one again.
+        c.received(["type": "ready"], chat: 1, focus: FakeFocus())
+        XCTAssertEqual(try unposted(), "Half a thought")
+        c.show(file: try file("para.md"))
+        XCTAssertNil(c.unpostedText("ab12c"), "another file's thread of the same id has none")
+        c.show(file: url)
+        XCTAssertEqual(try unposted(), "Half a thought")
+        c.received(["type": "typing", "id": "ab12c", "text": "Half a thought, finished."], chat: 1, focus: FakeFocus())
+        c.received(["type": "reply", "id": "ab12c", "text": "Half a thought, finished."], chat: 1, focus: FakeFocus())
+        XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).contains("Half a thought, finished."))
+        XCTAssertEqual(try unposted(), "", "posted: nothing is waiting")
+    }
+
     func testPageStateSaysWhichCommentsAreYoursAndCountsResolved() throws {
         let c = ViewerComments(defaults: defaults())
         c.show(file: try file("list-after.md"))
