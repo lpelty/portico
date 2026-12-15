@@ -598,7 +598,25 @@
     });
   }
 
-  function field(placeholder, onEnter, onEscape) {
+  // A box as tall as its text (the border is outside scrollHeight).
+  function fit(t) {
+    t.style.height = "auto";
+    t.style.height = (t.scrollHeight + 2) + "px";
+  }
+
+  // v0.34.4 (PORT-126): the cards as last placed, so a box that grows while
+  // typing can move the cards below it without a redraw.
+  var placedNodes = [], placedTops = [];
+
+  function restack() {
+    if (!placedNodes.length) return;
+    var placed = stack(placedTops, placedNodes.map(function (n) { return n.getBoundingClientRect().height; }));
+    placedNodes.forEach(function (n, i) { n.style.top = placed[i] + "px"; });
+  }
+
+  // `key`: the thread's id, or "draft". What is typed goes to the app as it
+  // is typed (PORT-129), so a page loaded again gets it back.
+  function field(placeholder, key, onEnter, onEscape) {
     var t = el("textarea", "pc-field pc-input");
     t.rows = 1;
     t.placeholder = placeholder;
@@ -612,7 +630,11 @@
         onEscape();
       }
     });
-    t.addEventListener("input", function () { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; });
+    t.addEventListener("input", function () {
+      fit(t);
+      restack();
+      post({ type: "typing", id: key, text: t.value });
+    });
     return t;
   }
 
@@ -653,11 +675,17 @@
       if (t.orphan) card.appendChild(el("div", "pc-orphan-note", "Text no longer found"));
       t.replies.forEach(function (r) { card.appendChild(replyNode(r, t)); });
       if (confirming === t.id) card.appendChild(confirmBox(t));
+      if (!active && t.unposted) card.appendChild(el("div", "pc-unposted", "Reply not posted"));
       if (active && confirming !== t.id) {
         card.classList.add("pc-active");
-        card.appendChild(field("Reply", function (text) { post({ type: "reply", id: t.id, text: text }); },
-          function () { post({ type: "activate", id: null }); }));
+        var reply = field("Reply — press Return to post", t.id, function (text) { post({ type: "reply", id: t.id, text: text }); },
+          function () { post({ type: "activate", id: null }); });
+        if (t.unposted) reply.value = t.unposted;
+        card.appendChild(reply);
         var row = el("div", "pc-actions");
+        row.appendChild(button("pc-reply-post", "Post", function () {
+          if (reply.value.trim()) post({ type: "reply", id: t.id, text: reply.value });
+        }, "Post (Return)"));
         row.appendChild(button("pc-resolve", "✓ Resolve", function () { post({ type: "resolve", id: t.id }); }));
         card.appendChild(row);
         if (state.error) card.appendChild(el("div", "pc-error", state.error));
@@ -679,7 +707,7 @@
     var card = el("div", "pc-card pc-active pc-draft-card");
     card.setAttribute("data-id", "draft");
     card.appendChild(head(d.author, d.initial, false, "· New comment"));
-    var input = field("Comment", function (text) { post({ type: "post", text: text }); },
+    var input = field("Comment — press Return to post", "draft", function (text) { post({ type: "post", text: text }); },
       function () { post({ type: "cancelDraft" }); });
     if (d.text) input.value = d.text;
     card.appendChild(input);
@@ -703,8 +731,10 @@
     var typing = null;
     if (margin) {
       var f = margin.querySelector(".pc-active .pc-input");
-      if (f) typing = { id: f.closest(".pc-card").getAttribute("data-id"), value: f.value, focused: document.activeElement === f };
+      if (f) typing = { id: f.closest(".pc-card").getAttribute("data-id"), value: f.value, focused: document.activeElement === f,
+        from: f.selectionStart, to: f.selectionEnd };
     }
+    placedNodes = []; placedTops = [];
     if (!st.on) {
       document.body.classList.remove("pc-comments-on");
       if (margin) margin.remove();
@@ -774,11 +804,17 @@
     var lastAnchored = anchored.length ? anchored[anchored.length - 1].top : (box && !api.marginParent ? docTop(box) + 28 : 28);
     var tops = items.map(function (it) { return it.top == null ? lastAnchored : it.top; });
     addShowMore(margin);
-    var placed = stack(tops, nodes.map(function (n) { return n.getBoundingClientRect().height; }));
-    nodes.forEach(function (n, i) { n.style.top = placed[i] + "px"; });
-    if (typing) {
-      var again = margin.querySelector('.pc-card[data-id="' + typing.id + '"] .pc-input');
-      if (again) { again.value = typing.value; if (typing.focused) again.focus(); }
+    // What was being typed goes back, and every box takes its text's height,
+    // before the cards are measured (PORT-126).
+    var again = typing ? margin.querySelector('.pc-card[data-id="' + typing.id + '"] .pc-input') : null;
+    if (again) again.value = typing.value;
+    margin.querySelectorAll(".pc-input").forEach(function (f) { if (f.value) fit(f); });
+    placedNodes = nodes; placedTops = tops;
+    restack();
+    if (hotCard) pointAt(hotCard);
+    if (again && typing.focused) {
+      again.focus({ preventScroll: true });
+      try { again.setSelectionRange(typing.from, typing.to); } catch (e) { /* not focusable */ }
     }
     var draftField = margin.querySelector(".pc-draft-card .pc-input");
     if (draftField && !typing) draftField.focus();
@@ -806,14 +842,23 @@
     var m = innermostMark(e.target);
     if (m) post({ type: "anchorClicked", id: m.getAttribute("data-c") });
   });
+  // v0.34.4 (PORT-127): the pointer over commented text marks that thread's
+  // card and nothing else. It used to select the thread, which scrolled its
+  // card into view, put the pointer over other commented text, and so on down
+  // to the last thread.
+  var hotCard = null;
+  function pointAt(id) {
+    hotCard = id;
+    document.querySelectorAll("#pc-margin .pc-card.pc-hot").forEach(function (c) { c.classList.remove("pc-hot"); });
+    if (!id) return;
+    document.querySelectorAll("#pc-margin .pc-card").forEach(function (c) {
+      if (c.getAttribute("data-id") === id) c.classList.add("pc-hot");
+    });
+  }
   document.addEventListener("mouseover", function (e) {
     if (!state || !state.on) return;
     var m = innermostMark(e.target);
-    if (!m) return;
-    var id = m.getAttribute("data-c");
-    if (id !== state.activeID && !state.draft && state.threads.some(function (t) { return t.id === id && t.status === "open"; })) {
-      post({ type: "activate", id: id });
-    }
+    pointAt(m ? m.getAttribute("data-c") : null);
   });
   window.addEventListener("resize", function () { if (state) render(state); });
 

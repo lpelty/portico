@@ -154,6 +154,28 @@ final class ViewerComments: ObservableObject {
     /// Why comments can't be added, replied to or resolved (a read-only file); nil when they can.
     @Published var readOnly: String?
 
+    /// v0.34.4 (PORT-129): replies typed and not yet posted, by file and
+    /// thread. The page reports them as they are typed and gets them back
+    /// with the thread, so a page loaded again shows them. In memory only.
+    private(set) var unposted: [String: String] = [:]
+
+    private func unpostedKey(_ id: String) -> String? {
+        file.map { "\($0.path)#\(id)" }
+    }
+
+    func unpostedText(_ id: String) -> String? {
+        unpostedKey(id).flatMap { unposted[$0] }
+    }
+
+    /// The page's report of what a box holds; nothing is pushed back.
+    func typed(_ text: String, in id: String) {
+        if id == "draft" {
+            draft?.text = text
+        } else if let key = unpostedKey(id) {
+            unposted[key] = text.isEmpty ? nil : text
+        }
+    }
+
     /// The chat whose viewer this is, and what widens it (set by `ViewerView`).
     var chat = 0
     weak var focus: (any CommentsFocus)?
@@ -246,6 +268,7 @@ final class ViewerComments: ObservableObject {
             "threads": threads.map { t -> [String: Any] in
                 [
                     "id": t.id, "status": t.status.rawValue, "quote": t.quote, "orphan": t.isOrphan,
+                    "unposted": unpostedText(t.id) ?? "",
                     "replies": t.replies.enumerated().map { index, r -> [String: Any] in
                         [
                             "author": r.author, "initial": Self.initial(r.author), "agent": isAgent(r.author),
@@ -504,7 +527,11 @@ final class ViewerComments: ObservableObject {
             push()
         case "reply":
             guard let id, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            perform(.reply(id: id, body: text)) { [weak self] ok in if ok { self?.error = nil } }
+            perform(.reply(id: id, body: text)) { [weak self] ok in
+                guard let self, ok else { return }
+                self.error = nil
+                self.typed("", in: id)
+            }
         case "resolve", "reopen":
             guard let id else { return }
             perform(.setStatus(id: id, resolved: type == "resolve")) { [weak self] ok in
@@ -526,6 +553,8 @@ final class ViewerComments: ObservableObject {
                 self.error = nil
                 if index == 0, self.activeID == id { self.activeID = nil }
             }
+        case "typing":
+            if let id { typed(text, in: id) }
         case "marginFocus":
             marginFocused = (message["on"] as? Bool) ?? false
         case "showResolved":

@@ -4,6 +4,9 @@
 #pc-margin .pc-card, #pc-margin .pc-empty { position: absolute; left: 0; right: 0; box-sizing: border-box; }
 .pc-card { background: var(--pc-card); border: 1px solid var(--pc-border); border-radius: 8px; padding: 10px 12px; color: var(--pc-text); cursor: default; }
 .pc-card.pc-active { border-color: var(--pc-accent); }
+/* v0.34.4: the card whose text the pointer is over; a thread with a reply typed and not posted. */
+.pc-card.pc-hot { border-color: var(--pc-accent); }
+.pc-unposted { color: var(--pc-text3); font-size: 12px; margin: 6px 0 0 26px; }
 .pc-empty { color: var(--pc-text3); }
 .pc-reply + .pc-reply { margin-top: 10px; }
 .pc-head { display: flex; align-items: center; gap: 6px; }

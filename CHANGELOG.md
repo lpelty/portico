@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.34.4 (2026-12-14)
+
+Five fixes to comments in the viewer, from a field report. App only:
+no gateway, config, protocol or comment-format change.
+
+- **A reply being typed no longer runs under the next card.** The
+  cards below the one being typed in move down as its box grows, and
+  the box keeps its height and caret when the panel redraws (it
+  redraws at least once a minute, for the times on the cards). Before,
+  the box fell back to one line and the next card covered the
+  buttons (PORT-126).
+- **The pointer over commented text selects nothing.** It used to
+  select that text's thread, which scrolled the page to the thread's
+  card; in a file with many threads that ran on to the last one. Now
+  it only marks the matching card's border. A click on the text
+  selects its thread, as before (PORT-127).
+- **The reply box says how to post.** Its placeholder reads "Reply —
+  press Return to post", and a Post button sits left of Resolve
+  (PORT-128).
+- **A reply typed and not posted is kept.** The app holds it by file
+  and thread while the viewer is open and gives it back to a page
+  that is loaded again; a thread that is not selected says "Reply not
+  posted". It is not written to disk (PORT-129).
+- **Changed this session lists a file the agent commented on**, with
+  the time of the comment: `comment_add` and `comment_reply` count as
+  changes to the file they name (PORT-130).
+
+Not seen in a running app yet: the tests drive the real page in a web
+view, not a person's mouse and keyboard.
+
 ## v0.34.3 (2026-12-14)
 
 One fix. App only: no gateway, config or protocol change.

@@ -840,6 +840,127 @@ final class CommentsPageScriptTests: XCTestCase {
         let focus = try await sent(view).filter { $0["type"] as? String == "marginFocus" }.last
         XCTAssertEqual(focus?["on"] as? Bool, false)
     }
+
+    // MARK: - v0.34.4: the reply box, hover, unposted text (PORT-126 to PORT-129)
+
+    /// Type `text` in the active card's reply box as a person would (an input event).
+    private func type(_ text: String, in view: WKWebView) async throws {
+        _ = try await js("""
+            var f = document.querySelector('.pc-card.pc-active .pc-input');
+            f.focus(); f.value = text; f.setSelectionRange(3, 3);
+            f.dispatchEvent(new Event('input', {bubbles: true}));
+            return true;
+            """, ["text": text], in: view)
+    }
+
+    private func cardGeometry(_ view: WKWebView) async throws -> [String: Double] {
+        try await js("""
+            var a = document.querySelector('.pc-card[data-id="rs001"]').getBoundingClientRect();
+            var b = document.querySelector('.pc-card[data-id="rs002"]').getBoundingClientRect();
+            var f = document.querySelector('.pc-card[data-id="rs001"] .pc-input');
+            return { aBottom: a.bottom, bTop: b.top, box: f.clientHeight, text: f.scrollHeight, caret: f.selectionStart };
+            """, in: view) as? [String: Double] ?? [:]
+    }
+
+    func testTypingAReplyMovesTheCardsBelowDown() async throws {
+        let view = try await page(try CommentFormatTests.read("resolved.md"))
+        try await capture(view)
+        try await render(Self.actionState(showResolved: true), in: view)
+        let before = try await cardGeometry(view)
+        try await type(Array(repeating: "A line of the reply.", count: 8).joined(separator: "\n"), in: view)
+        let after = try await cardGeometry(view)
+        XCTAssertGreaterThan(try XCTUnwrap(after["aBottom"]), try XCTUnwrap(before["aBottom"]) + 60, "the active card grew")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(after["bTop"]), try XCTUnwrap(after["aBottom"]) + 7.5, "the next card clears it by 8")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(after["box"]), try XCTUnwrap(after["text"]), "the box shows all its text")
+    }
+
+    func testAReplyBoxKeepsItsHeightTextAndCaretThroughARedraw() async throws {
+        let view = try await page(try CommentFormatTests.read("resolved.md"))
+        try await capture(view)
+        try await render(Self.actionState(showResolved: true), in: view)
+        let text = Array(repeating: "A line of the reply.", count: 8).joined(separator: "\n")
+        try await type(text, in: view)
+        let typed = try await cardGeometry(view)
+        // The redraw the app sends every minute for the cards' times.
+        try await render(Self.actionState(showResolved: true), in: view)
+        let after = try await cardGeometry(view)
+        let value = try await js("return document.querySelector('.pc-card.pc-active .pc-input').value;", in: view) as? String
+        XCTAssertEqual(value, text)
+        XCTAssertEqual(try XCTUnwrap(after["box"]), try XCTUnwrap(typed["box"]), accuracy: 1, "the box is as tall as before")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(after["box"]), try XCTUnwrap(after["text"]))
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(after["bTop"]), try XCTUnwrap(after["aBottom"]) + 7.5, "the next card still clears it")
+        XCTAssertEqual(after["caret"], 3, "the caret is where it was")
+    }
+
+    func testThePointerOverCommentedTextSelectsNothingAndMarksItsCard() async throws {
+        let view = try await page(try CommentFormatTests.read("resolved.md"))
+        try await render(Self.state, in: view)
+        try await capture(view)
+        let out = try await js("""
+            var y = window.scrollY;
+            var mark = document.querySelector('mark[data-c="rs001"]');
+            mark.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+            var hot = document.querySelector('.pc-card[data-id="rs001"]').classList.contains('pc-hot');
+            document.querySelector('#body p').dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+            var cold = document.querySelectorAll('.pc-card.pc-hot').length;
+            return { hot: hot, cold: cold, moved: window.scrollY - y };
+            """, in: view) as? [String: Any]
+        XCTAssertEqual(out?["hot"] as? Bool, true, "the card whose text the pointer is over is marked")
+        XCTAssertEqual(out?["cold"] as? Int, 0, "and unmarked when the pointer leaves the text")
+        XCTAssertEqual(out?["moved"] as? Double, 0)
+        let messages = try await sent(view).filter { $0["type"] as? String != "marginFocus" }
+        XCTAssertTrue(messages.isEmpty, "hover tells the app nothing: \(messages)")
+    }
+
+    func testTheReplyBoxSaysHowToPostAndPostPostsIt() async throws {
+        let view = try await page(try CommentFormatTests.read("resolved.md"))
+        try await render(Self.actionState(), in: view)
+        try await capture(view)
+        let words = try await js("""
+            var row = document.querySelector('.pc-card.pc-active .pc-actions');
+            return [document.querySelector('.pc-card.pc-active .pc-input').placeholder, [...row.querySelectorAll('button')].map(b => b.textContent)];
+            """, in: view) as? [Any]
+        XCTAssertEqual(words?[0] as? String, "Reply — press Return to post")
+        XCTAssertEqual(words?[1] as? [String], ["Post", "✓ Resolve"])
+        _ = try await js("document.querySelector('.pc-reply-post').click(); return true;", in: view)
+        let empty = try await sent(view).filter { $0["type"] as? String == "reply" }
+        XCTAssertTrue(empty.isEmpty, "an empty box posts nothing")
+        try await type("Agreed.", in: view)
+        _ = try await js("document.querySelector('.pc-reply-post').click(); return true;", in: view)
+        let reply = try await sent(view).filter { $0["type"] as? String == "reply" }.last
+        XCTAssertEqual(reply?["id"] as? String, "rs001")
+        XCTAssertEqual(reply?["text"] as? String, "Agreed.")
+    }
+
+    func testWhatIsTypedIsReportedAndComesBackOnANewPage() async throws {
+        let view = try await page(try CommentFormatTests.read("resolved.md"))
+        try await render(Self.actionState(), in: view)
+        try await capture(view)
+        try await type("Half a thought", in: view)
+        let typing = try await sent(view).filter { $0["type"] as? String == "typing" }.last
+        XCTAssertEqual(typing?["id"] as? String, "rs001")
+        XCTAssertEqual(typing?["text"] as? String, "Half a thought")
+
+        // A page loaded again has nothing of its own: the app's state brings the text back.
+        let fresh = try await page(try CommentFormatTests.read("resolved.md"))
+        var state = Self.actionState()
+        var threads = try XCTUnwrap(state["threads"] as? [[String: Any]])
+        threads[0]["unposted"] = "Half a thought\nand a second line\nand a third"
+        state["threads"] = threads
+        try await render(state, in: fresh)
+        let box = try await js("""
+            var f = document.querySelector('.pc-card.pc-active .pc-input');
+            return { value: f.value, fits: f.clientHeight >= f.scrollHeight };
+            """, in: fresh) as? [String: Any]
+        XCTAssertEqual(box?["value"] as? String, "Half a thought\nand a second line\nand a third")
+        XCTAssertEqual(box?["fits"] as? Bool, true)
+        // Not selected: the card says a reply is waiting.
+        state["activeID"] = NSNull()
+        let other = try await page(try CommentFormatTests.read("resolved.md"))
+        try await render(state, in: other)
+        let note = try await js("var n = document.querySelector('.pc-card[data-id=\"rs001\"] .pc-unposted'); return n ? n.textContent : null;", in: other) as? String
+        XCTAssertEqual(note, "Reply not posted")
+    }
 }
 
 private extension NSRange {

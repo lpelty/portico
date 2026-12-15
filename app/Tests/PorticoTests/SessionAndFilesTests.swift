@@ -308,6 +308,26 @@ final class SessionAndFilesTests: XCTestCase {
         XCTAssertEqual(changed.first?.time(now: SessionTime.parse("2026-10-28T09:20:00Z")!, calendar: utc, locale: us), "6 min ago")
     }
 
+    /// v0.34.4 (PORT-130): a file the agent commented on is a changed file.
+    /// The comment tools name their file as `path`; listing comments is a read.
+    func testAFileTheAgentCommentedOnIsChanged() throws {
+        let (model, _) = try model()
+        model.apply(.hello(hello()))
+        model.apply(.chatList(ChatList(chats: [session(1, folder: "/tmp/demo")])))
+        func call(_ id: String, _ tool: String, _ path: String, ok: Bool = true, seq: Int) {
+            model.apply(.toolStarted(ToolStarted(chat: 1, turn: 1, toolUseId: id, tool: tool, summary: "", input: ["path": .string(path)], seq: seq, ts: "2026-12-14T09:10:00Z")))
+            model.apply(.toolFinished(ToolFinished(chat: 1, turn: 1, toolUseId: id, ok: ok, summary: "", seq: seq + 1, ts: "2026-12-14T09:1\(seq):00Z")))
+        }
+        call("a", "mcp__portico__comments_list", "read-only.md", seq: 1)
+        call("b", "mcp__portico__comment_add", "review.md", seq: 3)
+        call("c", "mcp__portico__comment_reply", "/tmp/demo/answers.md", seq: 5)
+        call("d", "mcp__portico__comment_add", "refused.md", ok: false, seq: 7)
+        call("e", "Glob", "/tmp/demo", seq: 9)
+        let changed = model.changedFiles(chat: 1)
+        XCTAssertEqual(changed.map(\.path), ["/tmp/demo/answers.md", "/tmp/demo/review.md"], "newest first; no list, no failed add, no other tool's path")
+        XCTAssertEqual(changed.last?.at, SessionTime.parse("2026-12-14T09:13:00Z"), "the time the comment was added")
+    }
+
     func testDeclinedOrBlockedWritesAreNotChanged() throws {
         let (model, _) = try model()
         model.apply(.hello(hello()))
