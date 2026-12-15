@@ -1383,12 +1383,6 @@ def build_options(
 # --- v0.35: the context window ---------------------------------------------------
 
 
-def _bare_model(name: str) -> str:
-    """``name`` without a trailing ``[1m]``-style tag."""
-    name = name.strip()
-    return name[: name.rindex("[")].strip() if name.endswith("]") and "[" in name else name
-
-
 def _count(value: Any) -> int | None:
     """A positive whole number, else ``None``."""
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
@@ -1399,15 +1393,14 @@ def whole_windows(model_usage: Any) -> dict[str, int]:
 
     The engine's own context reading does not give it: with ``autoCompactWindow``
     set, that setting stands in its place (measured on Claude Code 2.1.310).
+    Kept by the exact name: ``X`` and ``X[1m]`` are one ``canonicalModel``
+    with two windows.
     """
     out: dict[str, int] = {}
     for name, entry in model_usage.items() if isinstance(model_usage, Mapping) else ():
         window = _count(entry.get("contextWindow")) if isinstance(entry, Mapping) else None
-        if window is None:
-            continue
-        for key in (name, entry.get("canonicalModel")):
-            if isinstance(key, str) and key.strip():
-                out[_bare_model(key)] = window
+        if window is not None:
+            out[name] = window
     return out
 
 
@@ -1432,7 +1425,7 @@ def context_reading(usage: Mapping[str, Any], windows: Mapping[str, int]) -> Con
     raw = usage.get("totalTokens")
     tokens = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0 else None
     auto = usage.get("isAutoCompactEnabled") is True
-    window = windows.get(_bare_model(model)) if model else None
+    window = windows.get(model) if model else None
     if window is None or tokens is None:
         return ContextReading(None, model, None, tokens, auto)
     point = _count(usage.get("autoCompactThreshold")) if auto else None
@@ -1984,13 +1977,7 @@ CONTINUE_TEXT = "Your sign-in was renewed. Continue where you left off; don't re
 # turn carried on after the sign-in (live, in the ring, and in a replay).
 SIGNIN_CONTINUED_NOTICE = "signin.continued"
 SIGNIN_CONTINUED_TEXT = "Continued after sign-in"
-# v0.35: how the engine's own summary message begins, in the transcript of a session it
-# summarized (Claude Code 2.1.310). Never the person's words: a replay draws the summary's line.
-SUMMARY_PREFIX = (
-    "This session is being continued from a previous conversation that ran out of context. The summary "
-)
 _HIDDEN_USER_TEXT_PREFIXES = (
-    SUMMARY_PREFIX,
     "<system-reminder>",
     "<local-command-",
     "<command-",
@@ -2013,7 +2000,35 @@ def read_history(session_id: str | None, folder: Path) -> list[dict[str, Any]]:
     except Exception:
         log.exception("could not read the transcript for session %s in %s", session_id, folder)
         return []
-    return [dataclasses.asdict(m) for m in messages]
+    summaries = _summary_ids(session_id, folder)
+    return [{**dataclasses.asdict(m), "summary": m.uuid in summaries} for m in messages]
+
+
+def _summary_ids(session_id: str, folder: Path) -> set[str]:
+    """v0.35: the ``uuid`` of each message the engine marked ``isCompactSummary``, its summary of what came before.
+
+    The SDK leaves the mark out of what it returns, so the file is read for
+    it; the words alone would also match a summary the person pasted. Empty
+    on any failure: the summary's text then shows, as before v0.35.
+    """
+    found: set[str] = set()
+    try:
+        path = _session_file(session_id, folder)
+        if path is None:
+            return found
+        with open(path, "rb") as f:
+            for raw in f:
+                if b'"isCompactSummary"' not in raw:
+                    continue
+                try:
+                    entry = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and entry.get("isCompactSummary") is True and isinstance(entry.get("uuid"), str):
+                    found.add(entry["uuid"])
+    except Exception:
+        log.warning("could not look for summaries in the transcript of session %s", session_id)
+    return found
 
 
 # v0.26 (review L7): transcript lines longer than this (image blocks) are not
@@ -2142,14 +2157,6 @@ def _user_text(blocks: list[dict[str, Any]]) -> str:
     return "\n\n".join(parts)
 
 
-def _is_summary(blocks: list[dict[str, Any]]) -> bool:
-    """Whether a user message is the engine's summary of what came before it (v0.35)."""
-    return any(
-        b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip().startswith(SUMMARY_PREFIX)
-        for b in blocks
-    )
-
-
 def _is_continue(blocks: list[dict[str, Any]]) -> bool:
     """Whether a user message is the gateway's continue after a sign-in, and nothing else."""
     texts = [b["text"].strip() for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str)]
@@ -2249,6 +2256,11 @@ def history_events(
             continue
         role = m.get("type") or message.get("role")
         blocks = _blocks(message.get("content"))
+        if role == "user" and m.get("summary") is True:
+            # v0.35: never the person's words. The transcript does not say whether it was idle; the record keeps the count.
+            end()
+            out.append(ChatCompacted(ts=ts, chat=chat, trigger="auto"))
+            continue
         if role == "user":
             peer = peer_message(blocks)
             if peer is not None:
@@ -2256,10 +2268,6 @@ def history_events(
                 begin()
                 out.append(peer_notice(peer, chat, ts, peer_label))
             text = "" if peer is not None else _user_text(blocks)
-            if _is_summary(blocks):
-                end()
-                # The transcript does not say whether it was idle; the record keeps the count.
-                out.append(ChatCompacted(ts=ts, chat=chat, trigger="auto"))
             if not text and _is_continue(blocks):
                 # Review L5: the gateway carried the turn on after a sign-in: its note, between the replies.
                 out.append(ChatNotice(ts=ts, chat=chat, text=SIGNIN_CONTINUED_TEXT, kind=SIGNIN_CONTINUED_NOTICE))

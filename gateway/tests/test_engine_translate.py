@@ -601,6 +601,7 @@ async def test_sdk_engine_context_usage_is_of_the_models_whole_window() -> None:
     engine._note_result(a_result({
         "claude-haiku-5-5": {"contextWindow": 200_000},
         "claude-opus-5-5[1m]": {"contextWindow": 1_000_000, "canonicalModel": "claude-opus-5-5"},
+        "claude-opus-5-5": {"contextWindow": 200_000, "canonicalModel": "claude-opus-5-5"},
     }))
     assert await engine.context_usage() == (35.2, "claude-opus-5-5[1m]", 36.7, 352_000, True)
     answer.update(isAutoCompactEnabled=False, autoCompactThreshold=None)

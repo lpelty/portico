@@ -2279,7 +2279,7 @@ class GatewayServer:
         chat = self.registry.get(msg.chat)
         if chat.ended is not None:
             raise ProtocolError("session.ended", f"session {chat.number} has ended")
-        if self._busy(chat):
+        if self._busy(chat) and not self._only_idle(chat):
             raise ProtocolError("chat.busy", "Change the model after this reply")
         value = None if msg.value in (None, "default") else msg.value
         choices = self.registry.models
@@ -4664,6 +4664,13 @@ class GatewayServer:
             or chat.number in self._closing
         )
 
+    def _only_idle(self, chat: Chat) -> bool:
+        """Nothing but an idle summary (v0.35) is running: the app shows the chat idle."""
+        run = self._runs.get(chat.number)
+        return run is not None and run.idle and not (
+            chat.number in self._renewing or chat.number in self._logging or chat.number in self._closing
+        )
+
     def queued(self, chat: int) -> list[QueuedMessage]:
         """The messages ``chat`` holds for the agent, oldest first."""
         return list(self._queues.get(chat, []))
@@ -4868,11 +4875,7 @@ class GatewayServer:
         """Refuse what cannot go now; ``waits_for_idle`` (a log step, New) is not refused for an idle summary (v0.35)."""
         if chat.ended is not None:
             raise ProtocolError("session.ended", f"session {chat.number} has ended; send to the session that followed it")
-        run = self._runs.get(chat.number)
-        idle_only = run is not None and run.idle and not (
-            chat.number in self._renewing or chat.number in self._logging or chat.number in self._closing
-        )
-        if self._busy(chat) and not (waits_for_idle and idle_only):
+        if self._busy(chat) and not (waits_for_idle and self._only_idle(chat)):
             raise ProtocolError("chat.busy", f"a turn is already running in chat {chat.number}")
 
     async def start_turn(self, chat: Chat, text: str) -> TurnRun:

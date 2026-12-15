@@ -9,13 +9,16 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from claude_agent_sdk import TaskStartedMessage
+from claude_agent_sdk import SessionMessage, TaskStartedMessage
 from websockets.asyncio.client import ClientConnection, connect
 
+from portico_gateway import engine as engine_mod
 from portico_gateway import idle
 from portico_gateway.chats import ChatRegistry
-from portico_gateway.engine import history_events
+from portico_gateway.engine import history_events, read_history
 from portico_gateway.messages import (
+    ChatNotice,
+    ModelSet,
     IDLE_CAPABILITY, QUEUE_CAPABILITY, ChatCompacted, ChatQueued, ChatState, ContextUsage, HelloClient, IdleSettings,
     IdleState, MessageSend, ServicesStatus, SessionLog, SessionLogged, SessionRenew, SessionRenewed, TurnFinished,
     TurnStarted, UserText, dump,
@@ -344,25 +347,44 @@ def test_an_older_index_keeps_its_work_and_drops_its_percent(state_dir: StateDir
     assert (three.context_percent, three.context_compact_percent) == (90.0, 96.7)
 
 
-def test_a_summarized_transcript_replays_with_the_line_not_the_engines_text() -> None:
-    """The messages as Claude Code 2.1.310 leaves them after ``/compact`` (seen live 2026-12-15)."""
+async def test_the_model_can_be_changed_under_a_summary(server: GatewayServer, factory: EngineFactory, folder: Path) -> None:
+    """The app shows the chat idle, so nothing there says to wait for a reply."""
+    conn, _ = await attach_idle(server)
+    try:
+        number, engine = await a_long_chat(server, conn, factory, folder)
+        engine.script(Compact("manual"), Block())
+        await server.idle_check(time.time() + 55 * 60)
+        await engine.wait_blocked()
+        await conn.send(dump(ModelSet(ts=TS, chat=number, value="haiku", id="m1")))
+        assert (await recv_until(conn, ChatNotice))[-1].text == "Model: haiku"  # type: ignore[union-attr]
+        assert engine.model == "haiku"
+    finally:
+        await conn.close()
 
-    def user(text: str) -> dict:
-        return {"type": "user", "message": {"role": "user", "content": text}}
 
-    start = "This session is being continued from a previous conversation that ran out of context."
-    events = history_events([
-        user(f"{start} The summary below covers the earlier portion of the conversation.\n\nSummary: colours."),
-        user("<command-name>/compact</command-name>\n            <command-message>compact</command-message>"),
-        user("<local-command-stdout>Compacted </local-command-stdout>"),
-        user("What did I ask you to name?"),
-        {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Colours."}]}},
-        user(f"{start} What does that line mean?"),
-    ], chat=1)
-    assert [e.type for e in events] == [
-        "chat.compacted", "turn.started", "user.text", "text.delta", "turn.finished",
-        "turn.started", "user.text", "turn.finished",
+def test_a_replay_draws_the_line_for_a_marked_summary_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The transcript as Claude Code 2.1.310 leaves it after ``/compact``: the summary is marked
+    ``isCompactSummary``. The same words without the mark are the person's, pasted."""
+    words = "This session is being continued from a previous conversation that ran out of context. The summary below: colours."
+    texts = [
+        words,
+        "<command-name>/compact</command-name>\n            <command-message>compact</command-message>",
+        "<local-command-stdout>Compacted </local-command-stdout>",
+        words,
     ]
-    assert [e.text for e in events if isinstance(e, UserText)] == [
-        "What did I ask you to name?", f"{start} What does that line mean?",
+    session = "11111111-2222-4333-8444-555555555555"
+    lines = [
+        {"type": "user", "uuid": f"u{i}", "parentUuid": f"u{i - 1}" if i else None, "sessionId": session,
+         "timestamp": TS, "message": {"role": "user", "content": text}}
+        for i, text in enumerate(texts)
     ]
+    lines[0]["isCompactSummary"] = True
+    path = tmp_path / f"{session}.jsonl"
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    monkeypatch.setattr(engine_mod, "_session_file", lambda *_: path)
+    monkeypatch.setattr(engine_mod, "get_session_messages", lambda *_, **__: [
+        SessionMessage(type="user", uuid=line["uuid"], session_id=session, message=line["message"]) for line in lines
+    ])
+    events = history_events(read_history(session, tmp_path), chat=1)
+    assert [e.type for e in events] == ["chat.compacted", "turn.started", "user.text", "turn.finished"]
+    assert [e.text for e in events if isinstance(e, UserText)] == [words]

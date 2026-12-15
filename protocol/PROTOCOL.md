@@ -1415,7 +1415,7 @@ list `models.v1`:
 - **Not while a reply runs.** `model.set` during a turn or a log step is
   refused with `error code=chat.busy` and the message "Change the model
   after this reply": switching mid-turn would leave it unclear which model
-  answered. A `value` not in the kept list is `error code=model.unknown`,
+  answered. An idle summary (v0.35) is not a reply and does not refuse it. A `value` not in the kept list is `error code=model.unknown`,
   "That model isn't offered here." (With no list kept yet any value is
   taken and the next start checks it.) An ended session is
   `session.ended`.
