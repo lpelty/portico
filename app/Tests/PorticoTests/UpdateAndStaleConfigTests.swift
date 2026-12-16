@@ -151,7 +151,7 @@ final class UpdateAndStaleConfigTests: XCTestCase {
 
     // MARK: - after a failed update (v0.35.3)
 
-    /// The end of a real failed update (2026-12-16): the line that mattered was above all the rest.
+    /// Shaped like a failed update a person reported (2026-12-16): the line that mattered was above all the rest.
     func testWhatFailedIsFoundAboveTheClosingLines() {
         let lines = [
             "$ /x/portico-gateway update", "✓ code pulled",
@@ -165,11 +165,14 @@ final class UpdateAndStaleConfigTests: XCTestCase {
         ])
         XCTAssertEqual(UpdateFailure.problems(in: ["something broke", "fix: nothing to go with", "a ✗ inside a line"]), [])
         XCTAssertEqual(UpdateFailure.problems(in: ["✗ last line"]), ["✗ last line"])
+        XCTAssertEqual(UpdateFailure.problems(in: ["✗ a", "fix: b", "Next", "✗ a"]), ["✗ a\nfix: b"], "said again at the end")
+        XCTAssertEqual(UpdateFailure.problems(in: ["✗ a", "✗ c", "✗ a", "fix: b"]), ["✗ a\nfix: b", "✗ c"])
         XCTAssertNil(UpdateFailure.more(UpdateFailure.shown))
         XCTAssertEqual(UpdateFailure.more(UpdateFailure.shown + 2), "2 more in the output below")
     }
 
-    func testRetryRunsTheUpdateAgainWithAFreshLog() async throws {
+    /// What Retry update relies on; the button itself was pressed in a running window.
+    func testTheRunnerRunsAgainWithAFreshLog() async throws {
         let mark = FileManager.default.temporaryDirectory.appendingPathComponent("portico-retry-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: mark) }
         let script = try script("""

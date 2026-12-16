@@ -175,20 +175,25 @@ enum UpdateFailure {
     static let shown = 4
 
     /// What the command itself marked as failed: each line that starts with ✗, with the
-    /// `fix:` line right after it when there is one. A line said twice counts once.
+    /// `fix:` line right after it when there is one. A line said twice counts once, with the
+    /// first `fix:` line either of them had.
     static func problems(in lines: [String]) -> [String] {
-        var found: [String] = []
+        var found: [(line: String, fix: String?)] = []
         for (index, line) in lines.enumerated() {
             let text = line.trimmingCharacters(in: .whitespaces)
-            guard text.hasPrefix("✗") || text.hasPrefix("✘") else { continue }
-            var problem = text
+            guard text.hasPrefix("✗") else { continue }
+            var fix: String?
             if index + 1 < lines.count {
                 let next = lines[index + 1].trimmingCharacters(in: .whitespaces)
-                if next.lowercased().hasPrefix("fix:") { problem += "\n" + next }
+                if next.hasPrefix("fix:") { fix = next }
             }
-            if !found.contains(problem) { found.append(problem) }
+            if let seen = found.firstIndex(where: { $0.line == text }) {
+                found[seen].fix = found[seen].fix ?? fix
+            } else {
+                found.append((text, fix))
+            }
         }
-        return found
+        return found.map { problem in problem.fix.map { "\(problem.line)\n\($0)" } ?? problem.line }
     }
 
     static func more(_ count: Int) -> String? {

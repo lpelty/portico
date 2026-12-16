@@ -40,6 +40,8 @@ struct UpdaterView: View {
     @EnvironmentObject private var runner: UpdateRunner
     /// Copy output was just pressed.
     @State private var copied = false
+    /// Ends "Copied"; a second press starts it over.
+    @State private var copiedEnds: Task<Void, Never>?
 
     private var problems: [String] { UpdateFailure.problems(in: runner.lines) }
 
@@ -72,7 +74,7 @@ struct UpdaterView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            UpdateLog(text: runner.output)
+            UpdateLog(lines: runner.lines)
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.border, lineWidth: 1))
                 .frame(minHeight: 120)
@@ -119,9 +121,10 @@ struct UpdaterView: View {
         pasteboard.clearContents()
         pasteboard.setString(runner.output, forType: .string)
         copied = true
-        Task {
+        copiedEnds?.cancel()
+        copiedEnds = Task {
             try? await Task.sleep(for: .seconds(2))
-            copied = false
+            if !Task.isCancelled { copied = false }
         }
     }
 
@@ -144,14 +147,25 @@ struct UpdaterView: View {
 /// The update's output as one text (v0.35.3): selectable across lines, as
 /// separate rows were not. It follows the end while the end is in view.
 struct UpdateLog: NSViewRepresentable {
-    let text: String
+    let lines: [String]
     @Environment(\.textScale) private var textScale
+
+    /// What the text view holds, so that only new lines are added to it.
+    final class Shown {
+        var count = 0
+        var last: String?
+    }
+
+    func makeCoordinator() -> Shown { Shown() }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         scroll.drawsBackground = false
         scroll.hasHorizontalScroller = false
         if let view = scroll.documentView as? NSTextView {
+            // Asking for the layout manager makes this view lay out all its text (TextKit 1).
+            // Estimated heights left the end of a long log some lines out of view.
+            view.layoutManager?.allowsNonContiguousLayout = false
             view.isEditable = false
             view.isSelectable = true
             view.isRichText = false
@@ -164,16 +178,22 @@ struct UpdateLog: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? NSTextView, let storage = view.textStorage else { return }
-        let old = view.string
-        guard old != text else { return }
+        let shown = context.coordinator
+        // The log only grows, except that a retry starts it over.
+        let grew = shown.count > 0 && lines.count >= shown.count && lines[shown.count - 1] == shown.last
+        let from = grew ? shown.count : 0
+        guard from < lines.count || !grew else { return }
+        shown.count = lines.count
+        shown.last = lines.last
+        let text = lines[from...].joined(separator: "\n")
         let atEnd = scroll.contentView.bounds.maxY >= view.frame.maxY - 24
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 11 * textScale, weight: .regular),
             .foregroundColor: NSColor(Theme.text),
         ]
-        if !old.isEmpty, text.hasPrefix(old) {
-            // Only what is new: a selection made meanwhile stays.
-            storage.append(NSAttributedString(string: String(text.dropFirst(old.count)), attributes: attributes))
+        if grew {
+            // A selection made meanwhile stays.
+            storage.append(NSAttributedString(string: "\n" + text, attributes: attributes))
         } else {
             storage.setAttributedString(NSAttributedString(string: text, attributes: attributes))
         }
