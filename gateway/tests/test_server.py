@@ -364,6 +364,88 @@ async def test_update_check_at_start_reaches_the_app_now_and_later(state_dir: St
         await srv.shutdown()
 
 
+async def test_the_person_can_check_for_an_update_now(state_dir: StateDir, tmp_path: Path) -> None:
+    """v0.35.2: found (and kept for an app that attaches later), none any more, failed; each answers the request."""
+    from portico_gateway.messages import Error, UpdateAvailable, UpdateCheck, UpdateChecked
+    from tests.conftest import make_config
+
+    script = tmp_path / "check"
+    script.write_text("exit 1")
+    srv = make_server(state_dir, make_config(update={"check": f"/bin/sh {script}", "run": "true"}))
+    await srv.serve(0)
+    try:
+        conn = await connect(ws_url(srv, srv.token))
+        await conn.send(dump(HelloClient(ts=TS, app_version="0.35.2")))
+        hello = parse_server(await conn.recv())
+        assert isinstance(hello, HelloServer) and "update.check" in hello.capabilities
+        await conn.recv()  # chat.list
+        await conn.recv()  # services.status
+
+        async def ask(id: str) -> list:
+            await conn.send(dump(UpdateCheck(ts=TS, id=id)))
+            got = []
+            while not got or getattr(got[-1], "id", None) != id:
+                got.append(parse_server(await asyncio.wait_for(conn.recv(), 10)))
+            return got
+
+        [none] = await ask("u-1")
+        assert isinstance(none, UpdateChecked) and none.version is None
+
+        script.write_text("echo 0.3.1")
+        available, found = await ask("u-2")
+        assert isinstance(available, UpdateAvailable) and available.version == "0.3.1"
+        assert isinstance(found, UpdateChecked) and found.version == "0.3.1"
+        assert srv.update_version == "0.3.1"
+        [again] = await ask("u-3")  # the same version is answered again, though not announced again
+        assert isinstance(again, UpdateChecked) and again.version == "0.3.1"
+
+        script.write_text("echo 'could not reach the server' >&2; exit 7")
+        [failed] = await ask("u-4")
+        assert isinstance(failed, Error) and failed.code == "update.check_failed"
+        assert failed.message == "the update check exited 7: could not reach the server"
+        assert srv.update_version == "0.3.1", "a failed check says nothing about the version found before"
+
+        script.write_text("exit 1")
+        [gone] = await ask("u-5")
+        assert isinstance(gone, UpdateChecked) and gone.version is None and srv.update_version is None
+        await conn.close()
+    finally:
+        await srv.shutdown()
+
+
+async def test_update_checks_never_run_over_each_other(state_dir: StateDir, tmp_path: Path) -> None:
+    from tests.conftest import make_config
+
+    busy = tmp_path / "busy"
+    check = f"mkdir {busy} || exit 9; sleep 0.2; rmdir {busy}; echo 0.3.1"
+    srv = make_server(state_dir, make_config(update={"check": check, "run": "true"}))
+    results = await asyncio.gather(srv.check_update(), srv.check_update())
+    assert [(r.version, r.error) for r in results] == [("0.3.1", None)] * 2
+
+
+async def test_no_update_check_is_offered_without_both_commands(state_dir: StateDir) -> None:
+    from portico_gateway.config import hello_for
+    from portico_gateway.messages import Error, UpdateCheck
+    from tests.conftest import make_config
+
+    for update in ({}, {"check": "true"}, {"run": "true"}):
+        hello = hello_for(make_config(update=update), gateway_version="x", epoch="e")
+        assert "update.check" not in hello.capabilities, update
+    srv = make_server(state_dir, make_config())
+    await srv.serve(0)
+    try:
+        conn = await connect(ws_url(srv, srv.token))
+        await conn.send(dump(HelloClient(ts=TS, app_version="0.35.2")))
+        for _ in range(3):
+            await conn.recv()
+        await conn.send(dump(UpdateCheck(ts=TS, id="u-1")))
+        refused = parse_server(await asyncio.wait_for(conn.recv(), 5))
+        assert isinstance(refused, Error) and (refused.code, refused.id) == ("update.not_configured", "u-1")
+        await conn.close()
+    finally:
+        await srv.shutdown()
+
+
 def test_stuck_reaches_an_old_app_as_down() -> None:
     from portico_gateway.messages import Service
     from portico_gateway.server import for_app

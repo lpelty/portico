@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.35.2 (2026-12-16)
+
+- **Check for updates when you want to**, not only at the six-hourly
+  check or after a gateway restart. It is in two places: "Check for
+  Updates…" under Settings in the app's menu, and "Check for updates"
+  under Restart all in the services menu. When there is an update, the
+  app asks whether to install it; Cancel leaves "Update available" in
+  the status bar for later. When there is none, or the check fails, it
+  says so, with the reason. Both show only where the deployment has
+  set `update.check` and `update.run` (PORT-141).
+- For a gateway or app of one's own: the `update.check` capability,
+  `update.check`, `update.checked`.
+
 ## v0.35.1 (2026-12-15)
 
 Signing in to an MCP server for the first time, from the app.

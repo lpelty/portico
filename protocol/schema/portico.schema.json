@@ -2930,6 +2930,9 @@
           "$ref": "#/$defs/ServicesRestartAll"
         },
         {
+          "$ref": "#/$defs/UpdateCheck"
+        },
+        {
           "$ref": "#/$defs/SessionsClear"
         },
         {
@@ -6808,6 +6811,9 @@
         },
         {
           "$ref": "#/$defs/UpdateAvailable"
+        },
+        {
+          "$ref": "#/$defs/UpdateChecked"
         },
         {
           "$ref": "#/$defs/SessionLogged"
@@ -10942,6 +10948,132 @@
         "version"
       ],
       "title": "UpdateAvailable",
+      "type": "object"
+    },
+    "UpdateCheck": {
+      "additionalProperties": false,
+      "description": "Run the deployment's update check now (v0.35.2), not at its next six-hourly turn.\n\nOnly when ``hello.capabilities`` has ``update.check``. Answered by\n``update.checked`` with the request's ``id``, or ``error\ncode=update.check_failed`` when the check failed.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "update.check",
+          "default": "update.check",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "UpdateCheck",
+      "type": "object"
+    },
+    "UpdateChecked": {
+      "additionalProperties": false,
+      "description": "An ``update.check`` finished (v0.35.2): the newer version, or no ``version`` when there is none.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "update.checked",
+          "default": "update.checked",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "UpdateChecked",
       "type": "object"
     },
     "UserText": {

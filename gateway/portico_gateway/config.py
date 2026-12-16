@@ -62,6 +62,8 @@ CAPABILITIES: list[str] = [
 # (``[deployment] restart`` or a plug-in's ``restart_services``); the app
 # then offers Restart all services and sends ``services.restart_all``.
 RESTART_ALL_CAPABILITY = "services.restart_all"
+# v0.35.2: ``[update] check`` and ``run`` are both set: the app offers Check for Updates and sends ``update.check``.
+UPDATE_CHECK_CAPABILITY = "update.check"
 
 # v0.11: advertised in single presentation; the app's Settings then offers
 # Clear earlier sessions… and sends ``sessions.clear``.
@@ -969,6 +971,8 @@ def hello_for(
     capabilities = list(CAPABILITIES)
     if can_restart_all(config, plugins):
         capabilities.append(RESTART_ALL_CAPABILITY)
+    if config.update.check and config.update.run:
+        capabilities.append(UPDATE_CHECK_CAPABILITY)
     if config.presentation == "single":
         capabilities.append(CLEAR_SESSIONS_CAPABILITY)
         if config.threads.max > 0:

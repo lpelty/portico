@@ -70,6 +70,8 @@ EXPECTED_KEYS = {
     "client.session.log",
     "client.service.restart",
     "client.services.restart_all",
+    "client.update.check",
+    "server.update.checked",
     # v0.11: messages typed while the agent works
     "client.chat.unqueue",
     "server.chat.queued",
@@ -176,8 +178,8 @@ def test_every_type_has_schema_def_and_example():
     # v0.27's team.* (11 app → gateway, 3 gateway → app)
     # v0.28's thread.discard, chat.retitle, team.share.card
     # v0.30's spend.summary; v0.30.1's spend.settings
-    # v0.35's idle.settings, idle.state
-    assert len(ex) == 129
+    # v0.35's idle.settings, idle.state; v0.35.2's update.check, update.checked
+    assert len(ex) == 131
     assert set(ex) == EXPECTED_KEYS
 
 

@@ -533,6 +533,16 @@ struct ServicesRestartAll: Codable, Equatable, Sendable {
     var ts: String = ProtocolClock.now()
 }
 
+/// Run the deployment's update check now (v0.35.2), offered when
+/// `hello.capabilities` has `update.check`. Answered by `update.checked`,
+/// or an `error` with this `id` (`update.check_failed`).
+struct UpdateCheck: Codable, Equatable, Sendable {
+    static let messageType = "update.check"
+    static let capability = "update.check"
+    var id: String? = nil
+    var ts: String = ProtocolClock.now()
+}
+
 /// Forget the ended sessions, keeping the live one (v0.11; single
 /// presentation, when `hello.capabilities` has `sessions.clear`). Only
 /// Portico's list is cleared: the transcripts on disk stay. Answered with
@@ -1787,6 +1797,18 @@ struct ConfigStale: Codable, Equatable, Sendable {
     var envelope: Envelope { Envelope(chat: chat, id: id, seq: seq) }
 }
 
+/// An `update.check` finished (v0.35.2): the newer version, or nil when there is none.
+struct UpdateChecked: Codable, Equatable, Sendable {
+    static let messageType = "update.checked"
+    var version: String? = nil
+    var chat: Int? = nil
+    var id: String? = nil
+    var seq: Int? = nil
+    var ts: String = ProtocolClock.now()
+
+    var envelope: Envelope { Envelope(chat: chat, id: id, seq: seq) }
+}
+
 /// The deployment's update check found a newer version.
 struct UpdateAvailable: Codable, Equatable, Sendable {
     static let messageType = "update.available"
@@ -2512,6 +2534,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
     case sessionLog(SessionLog)
     case serviceRestart(ServiceRestart)
     case servicesRestartAll(ServicesRestartAll)
+    case updateCheck(UpdateCheck)
     case sessionsClear(SessionsClear)
     case chatUnqueue(ChatUnqueue)
     case viewerSettings(ViewerSettings)
@@ -2587,6 +2610,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .sessionLog: SessionLog.messageType
         case .serviceRestart: ServiceRestart.messageType
         case .servicesRestartAll: ServicesRestartAll.messageType
+        case .updateCheck: UpdateCheck.messageType
         case .sessionsClear: SessionsClear.messageType
         case .chatUnqueue: ChatUnqueue.messageType
         case .viewerSettings: ViewerSettings.messageType
@@ -2665,6 +2689,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case SessionLog.messageType: self = .sessionLog(try SessionLog(from: decoder))
         case ServiceRestart.messageType: self = .serviceRestart(try ServiceRestart(from: decoder))
         case ServicesRestartAll.messageType: self = .servicesRestartAll(try ServicesRestartAll(from: decoder))
+        case UpdateCheck.messageType: self = .updateCheck(try UpdateCheck(from: decoder))
         case SessionsClear.messageType: self = .sessionsClear(try SessionsClear(from: decoder))
         case ChatUnqueue.messageType: self = .chatUnqueue(try ChatUnqueue(from: decoder))
         case ViewerSettings.messageType: self = .viewerSettings(try ViewerSettings(from: decoder))
@@ -2745,6 +2770,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .sessionLog(let m): try m.encode(to: encoder)
         case .serviceRestart(let m): try m.encode(to: encoder)
         case .servicesRestartAll(let m): try m.encode(to: encoder)
+        case .updateCheck(let m): try m.encode(to: encoder)
         case .sessionsClear(let m): try m.encode(to: encoder)
         case .chatUnqueue(let m): try m.encode(to: encoder)
         case .viewerSettings(let m): try m.encode(to: encoder)
@@ -2832,6 +2858,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
     case chatNotice(ChatNotice)
     case configStale(ConfigStale)
     case updateAvailable(UpdateAvailable)
+    case updateChecked(UpdateChecked)
     case sessionLogged(SessionLogged)
     case servicesStatus(ServicesStatus)
     case agentStarted(AgentStarted)
@@ -2892,6 +2919,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .chatNotice: ChatNotice.messageType
         case .configStale: ConfigStale.messageType
         case .updateAvailable: UpdateAvailable.messageType
+        case .updateChecked: UpdateChecked.messageType
         case .sessionLogged: SessionLogged.messageType
         case .servicesStatus: ServicesStatus.messageType
         case .agentStarted: AgentStarted.messageType
@@ -2954,6 +2982,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .chatNotice(let m): m.envelope
         case .configStale(let m): m.envelope
         case .updateAvailable(let m): m.envelope
+        case .updateChecked(let m): m.envelope
         case .sessionLogged(let m): m.envelope
         case .servicesStatus(let m): m.envelope
         case .agentStarted(let m): m.envelope
@@ -3017,6 +3046,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case ChatNotice.messageType: self = .chatNotice(try ChatNotice(from: decoder))
         case ConfigStale.messageType: self = .configStale(try ConfigStale(from: decoder))
         case UpdateAvailable.messageType: self = .updateAvailable(try UpdateAvailable(from: decoder))
+        case UpdateChecked.messageType: self = .updateChecked(try UpdateChecked(from: decoder))
         case SessionLogged.messageType: self = .sessionLogged(try SessionLogged(from: decoder))
         case ServicesStatus.messageType: self = .servicesStatus(try ServicesStatus(from: decoder))
         case AgentStarted.messageType: self = .agentStarted(try AgentStarted(from: decoder))
@@ -3082,6 +3112,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .chatNotice(let m): try m.encode(to: encoder)
         case .configStale(let m): try m.encode(to: encoder)
         case .updateAvailable(let m): try m.encode(to: encoder)
+        case .updateChecked(let m): try m.encode(to: encoder)
         case .sessionLogged(let m): try m.encode(to: encoder)
         case .servicesStatus(let m): try m.encode(to: encoder)
         case .agentStarted(let m): try m.encode(to: encoder)

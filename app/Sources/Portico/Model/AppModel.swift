@@ -302,6 +302,7 @@ final class AppModel: ObservableObject {
             case .disconnected, .failed:
                 endMcpRequests()
                 endPluginRequests()
+                endUpdateCheck()
                 // v0.25: a wait the gateway may no longer have; it re-sends a running one on attach.
                 clearSigninCards()
             case .connecting, .connected: break
@@ -319,6 +320,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var restarting = false
     /// The version the deployment's update check found (`update.available`).
     @Published private(set) var updateVersion: String?
+    /// A check the person asked for (v0.35.2): running, or the answer the services menu shows.
+    @Published var updateCheck: UpdateCheckState?
+    /// What the window says about updates: the question, or a menu bar check's answer.
+    @Published var updateAlert: UpdateAlert?
     /// The team knowledge snapshot (`team.state`); nil until a gateway that has it sends one.
     @Published private(set) var teamState: TeamState?
     /// The arrival (`latest.id`) whose quiet strip line has left: a message was sent since it showed.
@@ -1254,6 +1259,7 @@ final class AppModel: ObservableObject {
             restartingAll = nil
             lastRestartAllId = nil
             restartAllError = nil
+            updateCheck = nil
             // Settings' MCP servers are asked for afresh (v0.18).
             resetMcpServers()
             resetPlugins()
@@ -1487,6 +1493,10 @@ final class AppModel: ObservableObject {
         case .updateAvailable(let update):
             updateVersion = update.version
 
+        case .updateChecked(let checked):
+            updateVersion = checked.version
+            finishUpdateCheck(id: checked.id, checked.version == nil ? .upToDate : .found)
+
         case .teamState(let state):
             teamState = state
             teamStateArrived(state)
@@ -1537,6 +1547,7 @@ final class AppModel: ObservableObject {
                 lastRestartAllId = nil
                 restartAllError = error.message
             }
+            finishUpdateCheck(id: error.id, .failed(error.message))
             if let id = error.id { noteThreadRefusal(id: id, code: error.code, message: error.message) }
             if let id = error.id, fileSearch?.pending[id] != nil {
                 fileSearch?.pending[id] = nil
@@ -1992,7 +2003,7 @@ final class AppModel: ObservableObject {
             break
 
         case .hello, .chatList, .chatState, .chatHistory, .chatLive, .filesList, .filesRoots, .statusSet, .error,
-            .contextUsage, .spendSummary, .idleState, .sessionRenewed, .filesResults, .configStale, .updateAvailable, .sessionLogged, .servicesStatus,
+            .contextUsage, .spendSummary, .idleState, .sessionRenewed, .filesResults, .configStale, .updateAvailable, .updateChecked, .sessionLogged, .servicesStatus,
             .chatQueued, .chatQueue, .chatCommands, .viewerAct, .spacesList, .models, .threadProposal, .appCallResult, .mcpServers,
             .pluginsState, .pluginsDetails, .pluginsOptions, .deploymentMessage, .signinWait, .teamState, .teamResult, .teamShareDraft, .teamShareCard:
             break
