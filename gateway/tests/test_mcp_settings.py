@@ -62,12 +62,16 @@ class ScriptedCli:
         self.results: dict[tuple[str, ...], CliResult] = {}
         self.gates: dict[tuple[str, ...], asyncio.Event] = {}
         self.reached: dict[tuple[str, ...], asyncio.Event] = {}
+        # The runs given a terminal of their own (v0.35.1).
+        self.terminal: list[list[str]] = []
 
     def mcp_calls(self) -> list[list[str]]:
         return [args for args, _, _ in self.calls if args[:1] == ["mcp"]]
 
-    async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None) -> CliResult:
+    async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None, terminal: bool = False) -> CliResult:
         self.calls.append((list(args), Path(cwd), timeout))
+        if terminal:
+            self.terminal.append(list(args))
         key = tuple(args[:2])
         self.reached.setdefault(key, asyncio.Event()).set()
         gate = self.gates.get(key)
@@ -499,6 +503,25 @@ async def test_sign_in_answers_at_once_then_pushes(server: GatewayServer, folder
         assert row(pushed, "acme-tracker").status == "connected"
         assert engine.reconnects == ["acme-tracker"]
         assert ["mcp", "login", "acme-tracker"] in cli.mcp_calls()
+        # v0.35.1: the sign-in, and nothing else, has a terminal: without one Claude Code gives up.
+        assert cli.terminal == [["mcp", "login", "acme-tracker"]]
+    finally:
+        await conn.close()
+
+
+async def test_a_sign_in_nobody_finished_says_so(server: GatewayServer, folder: Path, cli: ScriptedCli) -> None:
+    seed(folder)
+    cli.results[("mcp", "login")] = CliResult(-1, "", "claude mcp timed out after 300s", timed_out=True)
+    conn = await attach(server)
+    try:
+        engine = await live_engine(server, conn, folder, STATUS)
+        await ask(conn, McpSignIn(ts=TS, id="s-1", name="acme-tracker"))
+        failure = (await recv_until(conn, Error))[-1]
+        assert isinstance(failure, Error) and failure.code == "mcp.failed"
+        assert failure.message == "The sign-in to acme-tracker wasn't finished in 5 minutes. Choose Sign in to try again."
+        pushed = (await recv_until(conn, McpServers))[-1]
+        assert isinstance(pushed, McpServers) and row(pushed, "acme-tracker").status != "signing_in"
+        assert engine.reconnects == []
     finally:
         await conn.close()
 

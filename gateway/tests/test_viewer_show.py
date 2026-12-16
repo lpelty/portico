@@ -351,6 +351,11 @@ async def test_show_files_refuses_clearly_and_shows_nothing(
 
         assert await server.show_files(chat, ["missing.html"]) == "Not shown: there is no file at missing.html."
         assert await server.show_files(chat, ["dir.html"]) == "Not shown: there is no file at dir.html."
+        # v0.35.1: a sign-in belongs in the person's browser, and so does where it comes back to.
+        sign_in = "https://accounts.example.com/o/oauth2/auth?response_type=code&client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A8000%2Foauth2callback"
+        refused = await server.show_files(chat, [sign_in])
+        assert isinstance(refused, str) and "can't be finished in the viewer" in refused and "in their browser" in refused
+        assert isinstance(await server.show_files(chat, ["http://localhost:8000/oauth2callback"]), str)
         assert await server.show_files(chat, [str(outside)]) == f"Not shown: {outside} is outside this session's folders."
         assert await server.show_files(chat, ["../elsewhere/x.html"]) == "Not shown: ../elsewhere/x.html is outside this session's folders."
         assert await server.show_files(chat, ["link.html"]) == "Not shown: link.html is outside this session's folders."

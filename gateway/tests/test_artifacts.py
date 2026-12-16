@@ -152,6 +152,30 @@ def test_urls_in_finds_local_addresses_only() -> None:
     )
     assert urls_in(text) == ["http://localhost:5173/", "http://127.0.0.1:8000/docs", "http://localhost"]
     assert urls_in("nothing here") == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:8000/oauth2callback",
+        "http://localhost:8000/oauth2callback?state=s&code=c",
+        "http://localhost:53682/callback",
+        "http://127.0.0.1:3000/oauth/callback/",
+        "http://localhost:3000/api/auth/callback/google",
+        "http://localhost:8085/?state=s&code=c",
+    ],
+)
+def test_where_a_sign_in_comes_back_to_is_not_a_page(url: str) -> None:
+    """v0.35.1: opened in the viewer it shows an error, or uses up the code the browser was sent with."""
+    assert urls_in(f"Google sends you back to {url}, then http://localhost:5173/ shows it.") == ["http://localhost:5173/"]
+
+
+def test_pages_that_only_look_like_one_still_count() -> None:
+    for url in ("http://localhost:3000/docs/callbacks", "http://localhost:3000/?code=c", "http://localhost:3000/login"):
+        assert urls_in(url) == [url]
+
+
+def test_urls_in_prose() -> None:
     assert urls_in("(see http://localhost:3000/app)") == ["http://localhost:3000/app"]
 
 

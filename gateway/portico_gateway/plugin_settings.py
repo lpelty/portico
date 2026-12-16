@@ -76,6 +76,11 @@ BAD_ID = "That isn't a plugin id (name@marketplace)"
 BAD_SOURCE = "Enter the marketplace's GitHub repo, web address or folder"
 ONE_LINE = "Each value has to fit on one line"
 NOTHING_CHANGED = "There's nothing to save"
+NO_MARKETPLACE = (
+    "Couldn't read that marketplace. Check its address, and that this Mac is signed in to an account that can open it."
+)
+# What git prints when a repository is missing or closed to this Mac; its last line says nothing by itself.
+_GIT_REFUSALS = ("Repository not found", "Please make sure you have the correct access rights")
 
 
 def _parse_json(text: str, what: str) -> Any:
@@ -367,6 +372,8 @@ class PluginSettings:
         if command_check and _runs_a_command(result.stdout):
             log.info("refused %s: the plugin runs a command to install", " ".join(args[:2]))
             raise ProtocolError("plugins.refused", COMMAND_INSTALL)
+        if result.code != 0 and args[1] == "marketplace" and any(said in result.stderr for said in _GIT_REFUSALS):
+            raise ProtocolError("plugins.failed", NO_MARKETPLACE)
         if result.code != 0:
             raise ProtocolError("plugins.failed", _cli_message(result.stderr, args, result.code))
         # R-c13: a marketplace's source can be an address carrying a key; it is never logged.

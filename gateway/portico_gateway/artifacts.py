@@ -7,7 +7,8 @@ endpoint the server exposes (``POST /v1/artifact``):
 1. **Tool events** — the file-writing tools (``Write``, ``Edit``,
    ``MultiEdit``, ``NotebookEdit``) name the path they touch.
 2. **Local URLs in the agent's text** — ``http://localhost[:port]/…`` and
-   ``http://127.0.0.1[:port]/…``; a dev server is just a URL.
+   ``http://127.0.0.1[:port]/…``; a dev server is just a URL. Not an
+   address a sign-in comes back to (v0.35.1, ``is_sign_in_return``).
 3. **Viewable paths named in the agent's text** that exist on disk when
    the turn ends — a report a script wrote through the shell produces no
    file-tool event, but the agent nearly always names the path.
@@ -46,6 +47,7 @@ import uuid
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
+from urllib.parse import parse_qs, urlsplit
 
 from .messages import Artifact, Media
 
@@ -59,6 +61,8 @@ __all__ = [
     "TurnCollector",
     "artifact_for_location",
     "from_tool",
+    "is_sign_in",
+    "is_sign_in_return",
     "is_url",
     "is_viewable",
     "media_for",
@@ -148,6 +152,42 @@ def is_url(location: str) -> bool:
     return bool(_URL_SCHEME.match(location))
 
 
+# A path segment that names where a sign-in comes back to: ``callback``, ``oauth2callback``, ``auth-callback``.
+_RETURN_SEGMENT = re.compile(r"(?:oauth2?|auth)?[-_]?callback", re.IGNORECASE)
+_LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _address(url: str) -> tuple[str, list[str], dict[str, list[str]]] | None:
+    """A web address's host, path segments and query; ``None`` when it does not parse."""
+    try:
+        parts = urlsplit(url)
+        return (parts.hostname or "").lower(), parts.path.split("/"), parse_qs(parts.query, keep_blank_values=True)
+    except ValueError:
+        return None
+
+
+def is_sign_in_return(url: str) -> bool:
+    """Whether a local address is where an OAuth sign-in comes back to (v0.35.1).
+
+    It is for the browser the person signed in with, once. Opened in the
+    viewer it shows the listening program's error page, or uses up the code.
+    """
+    address = _address(url)
+    if address is None or address[0] not in _LOOPBACK:
+        return False
+    _, segments, query = address
+    return any(_RETURN_SEGMENT.fullmatch(s) for s in segments) or {"code", "state"} <= query.keys()
+
+
+def is_sign_in(url: str) -> bool:
+    """Whether an address starts an OAuth sign-in on the web (v0.35.1): it names where to come back to.
+
+    One on this Mac is a page being built, and is shown like any other.
+    """
+    address = _address(url)
+    return address is not None and address[0] not in _LOOPBACK and {"redirect_uri", "response_type"} <= address[2].keys()
+
+
 def title_for(location: str) -> str:
     """A URL's title is the URL; a file's is its name."""
     if is_url(location):
@@ -189,7 +229,7 @@ def _dedup(items: Iterable[Any]) -> list[Any]:
 
 
 def _urls_at(text: str) -> list[tuple[int, str]]:
-    """``(offset, url)`` for every local address in ``text``, in order of appearance."""
+    """``(offset, url)`` for every local address in ``text``, in order of appearance, but where a sign-in comes back to."""
     found: list[tuple[int, str]] = []
     for match in _LOCAL_URL.finditer(text):
         url = match.group(0).rstrip(_TRAIL)
@@ -197,7 +237,8 @@ def _urls_at(text: str) -> list[tuple[int, str]]:
         for open_char, close_char in ("()", "[]", "{}"):
             while url.endswith(close_char) and url.count(close_char) > url.count(open_char):
                 url = url[:-1].rstrip(_TRAIL)
-        found.append((match.start(), url))
+        if not is_sign_in_return(url):
+            found.append((match.start(), url))
     return found
 
 
