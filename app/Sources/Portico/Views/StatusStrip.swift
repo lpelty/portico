@@ -289,8 +289,6 @@ struct StatusStrip: View {
     @State private var width: CGFloat?
     @State private var servicesShown = false
     @State private var modelMenuShown = false
-    /// v0.34.2: Update available was clicked and the question is up.
-    @State private var confirmingUpdate = false
     @Environment(\.textScale) private var textScale
 
     var body: some View {
@@ -343,6 +341,7 @@ struct StatusStrip: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Status: \(strip.text)")
+        .updateAlert(model)
         // `/model` (v0.26.7): open the menu; with no menu on screen (the
         // model is plain words), the choices as one line instead.
         .onChange(of: model.modelMenuRequests) {
@@ -393,7 +392,7 @@ struct StatusStrip: View {
 
     private func updateButton(_ version: String, compact: Bool) -> some View {
         Button {
-            confirmingUpdate = true
+            model.updateAlert = .offer
         } label: {
             HStack(spacing: 5) {
                 let icon = compact ? StatusStripPresentation.Measure.updateIconCompact : StatusStripPresentation.Measure.updateIcon
@@ -411,14 +410,6 @@ struct StatusStrip: View {
         .buttonStyle(.hover)
         .tip("\(StatusStripPresentation.updateText(version)). Install it: \(model.brand.name) closes, updates, and opens again")
         .accessibilityLabel(StatusStripPresentation.updateText(version))
-        // Nothing quits until the person says so; Cancel leaves the notice as it was.
-        .alert(StatusStripPresentation.updateConfirmTitle(model.brand.name), isPresented: $confirmingUpdate) {
-            Button(StatusStripPresentation.updateConfirmYes) { Updater.relaunchForUpdate() }
-                .keyboardShortcut(.defaultAction)
-            Button(StatusStripPresentation.updateConfirmNo, role: .cancel) {}
-        } message: {
-            Text(StatusStripPresentation.updateConfirmMessage(model.brand.name))
-        }
     }
 }
 
@@ -770,12 +761,112 @@ struct ServicesMenu: View {
                 .padding(.top, 4)
             RestartAllRow(closeMenu: closeMenu)
                 .padding(EdgeInsets(top: 6, leading: 8, bottom: 4, trailing: 8))
+            if model.offersUpdateCheck {
+                UpdateCheckRow()
+                    .padding(EdgeInsets(top: 0, leading: 8, bottom: 4, trailing: 8))
+            }
         }
+        // The question is the window's: the menu must not cover it.
+        .onChange(of: model.updateAlert) { _, alert in if alert != nil { closeMenu() } }
+        .onDisappear { model.servicesMenuClosed() }
         .padding(8)
         .frame(width: 420)
         // A popover takes its content's ideal size; without this the
         // wrapped lines above are measured as one line and cut short.
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Check for updates, under Restart all and quieter than it (v0.35.2). The
+/// answer takes the button's place until the menu closes; an update found
+/// asks in the window instead.
+struct UpdateCheckRow: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Group {
+            switch model.updateCheck {
+            case .upToDate?:
+                Text(UpdateCheckPresentation.upToDate(model.brand.name))
+                    .scaledFont(12)
+                    .foregroundStyle(Theme.text2)
+                    .padding(.vertical, 3)
+            case .failed(let reason)?:
+                VStack(spacing: 2) {
+                    button
+                    Text("\(UpdateCheckPresentation.failedTitle). \(UpdateCheckPresentation.reason(reason))")
+                        .scaledFont(12)
+                        .foregroundStyle(Theme.deny)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            default:
+                button
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var button: some View {
+        Button {
+            model.checkForUpdate(from: .services)
+        } label: {
+            HStack(spacing: 6) {
+                if model.checkingForUpdate { ProgressView().controlSize(.mini) }
+                Text(model.checkingForUpdate ? UpdateCheckPresentation.checking : UpdateCheckPresentation.buttonTitle)
+                    .scaledFont(12)
+                    .foregroundStyle(Theme.text2)
+            }
+            .padding(.vertical, 3)
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.hover)
+        .disabled(model.checkingForUpdate || model.connection != .connected)
+    }
+}
+
+extension View {
+    /// The window's words about updates: the question before one is installed
+    /// (v0.34.2), and the answers to a check from the menu bar (v0.35.2).
+    func updateAlert(_ model: AppModel) -> some View {
+        let brand = model.brand.name
+        let title = switch model.updateAlert {
+        case .upToDate?: UpdateCheckPresentation.upToDate(brand)
+        case .failed?: UpdateCheckPresentation.failedTitle
+        case .offer?, nil: StatusStripPresentation.updateConfirmTitle(brand)
+        }
+        return alert(
+            title,
+            isPresented: Binding(get: { model.updateAlert != nil }, set: { if !$0 { model.updateAlert = nil } }),
+            presenting: model.updateAlert
+        ) { shown in
+            if shown == .offer {
+                // Nothing quits until the person says so; Cancel leaves the notice as it was.
+                Button(StatusStripPresentation.updateConfirmYes) { Updater.relaunchForUpdate() }
+                    .keyboardShortcut(.defaultAction)
+                Button(StatusStripPresentation.updateConfirmNo, role: .cancel) {}
+            } else {
+                Button("OK") {}
+                    .keyboardShortcut(.defaultAction)
+            }
+        } message: { shown in
+            switch shown {
+            case .offer: Text(StatusStripPresentation.updateConfirmMessage(brand))
+            case .failed(let reason): Text(UpdateCheckPresentation.reason(reason))
+            case .upToDate: EmptyView()
+            }
+        }
+        // Asked from the menu bar with Settings in front, or this window in the Dock: the answer is here.
+        .onChange(of: model.updateAlert) { _, shown in
+            guard shown != nil else { return }
+            let window = NSApp.windows.first {
+                $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized)
+                    && $0.identifier?.rawValue.contains("Settings") != true
+            }
+            if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+            window?.makeKeyAndOrderFront(nil)
+        }
     }
 }
 

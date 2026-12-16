@@ -358,6 +358,8 @@ from .messages import (
     TurnStarted,
     TurnStop,
     UpdateAvailable,
+    UpdateCheck,
+    UpdateChecked,
     UserText,
     dump,
     parse_client,
@@ -396,7 +398,7 @@ from .viewer import MARKS_CAPABILITY, SHOW_CAPABILITY, STOPPED, VIEWER_CAPABILIT
 from .titles import REPLY_CHARS, TITLE_TIMEOUT, Titler, generate_title, settings_env
 from .team import INTERVALS as TEAM_INTERVALS
 from .team import TeamMonitor, TeamSource
-from .update import UPDATE_CHECK_SECONDS, check_for_update
+from .update import UPDATE_CHECK_SECONDS, CheckResult, run_check
 
 log = logging.getLogger(__name__)
 
@@ -1173,6 +1175,8 @@ class GatewayServer:
         self.started_at = _now()
         # The version the deployment's update check last found, if any.
         self.update_version: str | None = None
+        # One check at a time: the six-hourly one and the person's (v0.35.2) never run over each other.
+        self._update_lock = asyncio.Lock()
         self.plugins = plugins if plugins is not None else Plugins.none()
         self.state = state
         self.registry = registry
@@ -1357,6 +1361,7 @@ class GatewayServer:
         self.register("session.log", self.on_session_log)
         self.register("service.restart", self.on_service_restart)
         self.register("services.restart_all", self.on_services_restart_all)
+        self.register("update.check", self.on_update_check)
         self.register("sessions.clear", self.on_sessions_clear)
         for type_name, handler in (
             ("team.check", self.on_team_check),
@@ -1639,17 +1644,21 @@ class GatewayServer:
             await asyncio.sleep(CONFIG_CHECK_SECONDS)
             await self.check_config()
 
-    async def check_update(self) -> None:
+    async def check_update(self) -> CheckResult:
         """Run the deployment's update check once; a newly found version goes to the app as ``update.available``."""
         command = self.config.update.check
         if not command:
-            return
-        version = await check_for_update(command, float(self.config.command_timeout_seconds))
-        if version is None or version == self.update_version:
-            return
-        self.update_version = version
-        log.info("update available: %s", version)
-        await self.broadcast(UpdateAvailable(ts=_now(), version=version))
+            return CheckResult()
+        async with self._update_lock:
+            result = await run_check(command, float(self.config.command_timeout_seconds))
+            if result.error is not None:
+                log.warning("%s", result.error)
+            version = result.version
+            if version is not None and version != self.update_version:
+                self.update_version = version
+                log.info("update available: %s", version)
+                await self.broadcast(UpdateAvailable(ts=_now(), version=version))
+            return result
 
     async def _watch_updates(self) -> None:
         """At start, then every ``UPDATE_CHECK_SECONDS``; in the background, never in anyone's way."""
@@ -4345,6 +4354,25 @@ class GatewayServer:
         except Exception as e:
             log.exception("services: restart all failed")
             await self._send(conn, self.error("services.restart_failed", f"services.restart_all failed: {e}", id=msg.id))
+
+    async def on_update_check(self, msg: UpdateCheck, conn: ServerConnection) -> None:
+        """Check for an update now (v0.35.2). Runs as a task: a check may take as long as any deployment command."""
+        if not (self.config.update.check and self.config.update.run):
+            raise ProtocolError("update.not_configured", "this deployment has no update check, or no update command")
+        self._spawn(self._update_check_task(msg, conn), name="portico-update-check-now")
+
+    async def _update_check_task(self, msg: UpdateCheck, conn: ServerConnection) -> None:
+        try:
+            result = await self.check_update()
+        except Exception as e:
+            log.exception("update check failed")
+            result = CheckResult(error=f"the update check failed: {e}")
+        if result.error is not None:
+            await self._send(conn, self.error("update.check_failed", result.error, id=msg.id))
+            return
+        # None now, though one was found before: an app that attaches later is not offered it.
+        self.update_version = result.version
+        await self._send(conn, UpdateChecked(ts=_now(), id=msg.id, version=result.version))
 
     # --- handlers: team knowledge (v0.27) ---------------------------------------------
 

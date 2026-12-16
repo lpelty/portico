@@ -825,6 +825,17 @@ class ServicesRestartAll(Envelope):
     type: Literal["services.restart_all"] = "services.restart_all"
 
 
+class UpdateCheck(Envelope):
+    """Run the deployment's update check now (v0.35.2), not at its next six-hourly turn.
+
+    Only when ``hello.capabilities`` has ``update.check``. Answered by
+    ``update.checked`` with the request's ``id``, or ``error
+    code=update.check_failed`` when the check failed.
+    """
+
+    type: Literal["update.check"] = "update.check"
+
+
 class SessionsClear(Envelope):
     """Forget the ended sessions, keeping the live one (v0.11, single presentation only).
 
@@ -1433,6 +1444,13 @@ class UpdateAvailable(Envelope):
 
     type: Literal["update.available"] = "update.available"
     version: str
+
+
+class UpdateChecked(Envelope):
+    """An ``update.check`` finished (v0.35.2): the newer version, or no ``version`` when there is none."""
+
+    type: Literal["update.checked"] = "update.checked"
+    version: str | None = None
 
 
 # --- team knowledge (v0.27, ``team.v1``) --------------------------------------
@@ -2155,6 +2173,7 @@ CLIENT_TYPES: tuple[type[Envelope], ...] = (
     SessionLog,
     ServiceRestart,
     ServicesRestartAll,
+    UpdateCheck,
     SessionsClear,
     ChatUnqueue,
     ViewerSettings,
@@ -2237,6 +2256,7 @@ SERVER_TYPES: tuple[type[Envelope], ...] = (
     ChatNotice,
     ConfigStale,
     UpdateAvailable,
+    UpdateChecked,
     SessionLogged,
     ServicesStatus,
     AgentStarted,
@@ -2438,6 +2458,7 @@ def example_messages() -> dict[str, BaseModel]:
         SessionLog(ts=_TS, id="req-6", chat=14),
         ServiceRestart(ts=_TS, id="req-7", service="memory"),
         ServicesRestartAll(ts=_TS, id="req-8"),
+        UpdateCheck(ts=_TS, id="req-11"),
         SessionsClear(ts=_TS, id="req-9"),
         ChatUnqueue(ts=_TS, chat=1, id="req-10"),
         ViewerSettings(ts=_TS, can_see=True, check_html=True),
@@ -2639,6 +2660,7 @@ def example_messages() -> dict[str, BaseModel]:
         ChatNotice(ts=_TS, chat=1, seq=53, text="No command /foo here"),
         ConfigStale(ts=_TS),
         UpdateAvailable(ts=_TS, version="0.3.1"),
+        UpdateChecked(ts=_TS, id="req-11", version="0.3.1"),
         SessionLogged(
             ts=_TS,
             id="req-6",

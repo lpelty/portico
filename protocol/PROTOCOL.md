@@ -484,6 +484,14 @@ service has no `restart` command: `can_restart` is false), v0.8:
 v0.8: with a deployment status (see Services), the service is read
 again through that status after its restart command, not through a check.
 
+### `update.check` — `UpdateCheck` *(v0.35.2)*
+`id`. Only when `hello.capabilities` has `update.check` (the config has
+both `update.check` and `update.run`). Runs the deployment's update
+check now, after one already running. Answered by `update.checked` with
+the `id`; a version not found before also goes out as `update.available`,
+first. Errors: `update.check_failed` (the check failed; the message says
+why), `update.not_configured`.
+
 ### `services.restart_all` — `ServicesRestartAll` *(v0.8)*
 `id`. Only when `hello.capabilities` has `services.restart_all`. Runs the
 deployment's one restart for all its services (a plug-in's
@@ -565,7 +573,8 @@ v0.1–v0.3; v0.4: `["log"]` when the deployment can log, i.e. `can_log`),
 `capabilities: [string]` (v0.1: `cards.form`,
 `files`, `producer`; v0.8: `services.restart_all` when the deployment can
 restart all its services at once, so the app offers Restart all
-services; v0.10: `agents.v1` when the gateway sends subagent and workflow
+services; v0.35.2: `update.check` when config `update.check` and
+`update.run` are both set, so the app offers Check for Updates; v0.10: `agents.v1` when the gateway sends subagent and workflow
 frames to an app that lists the same in its own `hello`; v0.11:
 `sessions.clear` in single presentation, so the app offers Clear earlier
 sessions…; v0.11: `queue.v1` when it queues a send made during a turn for
@@ -1203,6 +1212,11 @@ appeared; v0.25: or it changed in any way, or was deleted), or (v0.24) the
 the app says "restart the gateway to apply". Sent once when the gateway
 notices; `hello.config_stale` carries the same fact on connect.
 
+### `update.checked` — `UpdateChecked` *(v0.35.2)*
+`id` (the `update.check`'s), `version?`. The check the person asked for
+finished: the newer version, or no `version` when there is none, and then
+an `update.available` sent before no longer holds.
+
 ### `update.available` — `UpdateAvailable` *(v0.3)*
 `version`. The deployment's update check (config `update.check`) found a
 newer version. The app offers the update; `portico-gateway update` runs
@@ -1320,6 +1334,7 @@ carries its last line and no chat was created),
 `thread.limit`, `thread.not_open`, `thread.renew` (v0.16: `session.renew`
 on a thread: "a thread closes rather than renews; close it with
 thread.close"; see Threads),
+`update.check_failed`, `update.not_configured` (v0.35.2: see `update.check`),
 `gateway.error` (a handler failed; the message says which).
 
 An `error` that answers a request carries the request's `id` and `chat`
@@ -2839,7 +2854,7 @@ for the reference gateway, not protocol messages.
   presentation. It does what the `sessions.clear` message does.
 
 The running gateway also checks for updates itself: `update.check` at
-start and every 6 hours, in the background; a version found goes to the
+start, every 6 hours and (v0.35.2) on an `update.check`, in the background; a version found goes to the
 attached app as `update.available`, and again to an app that attaches
 later. It watches the config files every ~10 seconds and sends `config.stale`
 once when `config.toml` is newer than at start (or appeared) or (v0.24) the

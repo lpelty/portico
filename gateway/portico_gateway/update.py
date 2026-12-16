@@ -1,7 +1,7 @@
 """The deployment's update commands: ``[update] check`` and ``[update] run``.
 
-Portico owns when they run (the gateway checks at start and every
-``UPDATE_CHECK_SECONDS``; ``portico-gateway update`` runs the update after
+Portico owns when they run (the gateway checks at start, every
+``UPDATE_CHECK_SECONDS`` and when the person asks; ``portico-gateway update`` runs the update after
 stopping the gateway) and the app's window around them. The deployment owns
 what they do: ``check`` exits 0 and prints the available version when there
 is an update (its last non-blank line of output is the version); exit 1,
@@ -13,12 +13,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 import os
 import signal
 from dataclasses import dataclass
-
-log = logging.getLogger(__name__)
 
 SHELL = "/bin/sh"
 UPDATE_CHECK_SECONDS = 6 * 60 * 60
@@ -67,14 +64,6 @@ async def run_check(command: str, timeout: float) -> CheckResult:
         return CheckResult(error=reason)
     lines = [line.strip() for line in out.decode(errors="replace").splitlines() if line.strip()]
     return CheckResult(version=lines[-1] if lines else None)
-
-
-async def check_for_update(command: str, timeout: float) -> str | None:
-    """Run ``command``; the version it printed when it exited 0, else ``None``. A failure is logged, never raised."""
-    result = await run_check(command, timeout)
-    if result.error is not None:
-        log.warning("%s", result.error)
-    return result.version
 
 
 def _kill(pid: int) -> None:

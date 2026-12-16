@@ -254,6 +254,15 @@ struct PorticoApp: App {
                     model.brand.showAboutPanel(version: Self.version)
                 }
             }
+            // v0.35.2: under Settings…, only where the deployment can check and update. Not
+            // `after: .appSettings`: that puts it above Settings… (seen on macOS 27.2).
+            CommandGroup(before: .systemServices) {
+                if model.offersUpdateCheck {
+                    Button(UpdateCheckPresentation.menuTitle) { model.checkForUpdate(from: .menuBar) }
+                        .disabled(model.connection != .connected)
+                    Divider()
+                }
+            }
             CommandMenu("Agent") {
                 Button("Start") { model.startGateway() }
                     .disabled(model.connection == .connected || supervisor.status == .starting)
