@@ -104,6 +104,8 @@ def write_switch(path: Path, enabled: bool) -> None:
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             out.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+            out.flush()
+            os.fsync(out.fileno())  # the contents are on disk before the name points at them
         os.chmod(tmp, mode)
         os.replace(tmp, target)
     except OSError as e:

@@ -298,6 +298,8 @@ extension AppModel {
     /// The context window's fullness: the latest `context.usage`, else
     /// the record's last value; `nil` when it is not known.
     func contextPercent(for chat: Int) -> Double? {
+        // A gateway from before v0.35 sends the room used before the next summary: another scale, so no figure.
+        if let hello, !hello.capabilities.contains(IdleState.capability) { return nil }
         if let usage = contextUsage[chat] { return usage.percent }
         return summary(of: chat)?.contextPercent
     }

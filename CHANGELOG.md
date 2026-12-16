@@ -16,7 +16,8 @@ while idle.
   engine's own setting, and both numbers in their tooltip. They keep
   one colour at every level. A session opened from before this
   version shows no figure until its next reply, and nor does one
-  whose model's window the engine does not give (PORT-133).
+  whose model's window the engine does not give, or one on a gateway
+  from before this version (PORT-133).
 - **"Log and start new" is offered by the day, not by the meter.** It
   shows when you come back to the app and the session has work from
   an earlier day that is not logged, and it names the day. It no

@@ -26,7 +26,7 @@ final class SessionAndFilesTests: XCTestCase {
 
     private func hello(
         single: Bool = true, canLog: Bool = true,
-        capabilities: [String] = ["files", "sessions", "files.search", "context"],
+        capabilities: [String] = ["files", "sessions", "files.search", "context", "idle.v1"],
         roots: [Root] = []
     ) -> HelloServer {
         HelloServer(
@@ -301,6 +301,17 @@ final class SessionAndFilesTests: XCTestCase {
 
     // v0.35 (CF1 row B, CF3).
 
+    func testAnOlderGatewaysPercentageIsNotShown() throws {
+        // Before v0.35 it was the room used before the next summary: 88 there is about 35 of the window.
+        let (model, _) = try model()
+        model.apply(.hello(hello(capabilities: ["files", "sessions", "context"])))
+        model.apply(.chatList(ChatList(chats: [session(1, percent: 88)])))
+        XCTAssertNil(model.contextPercent(for: 1))
+        model.apply(.contextUsage(ContextUsage(chat: 1, percent: 88, model: "claude-opus-5-5")))
+        XCTAssertNil(model.contextPercent(for: 1))
+        XCTAssertEqual(model.modelName(for: 1), "claude-opus-5-5", "the model's name still shows")
+    }
+
     func testTheMetersShowTheWholeWindowAndTheMark() throws {
         let (model, _) = try model()
         model.apply(.hello(hello()))
@@ -338,7 +349,7 @@ final class SessionAndFilesTests: XCTestCase {
     func testTheIdleSwitchIsTheGateways() throws {
         XCTAssertEqual(GeneralSettingsPresentation.sectionTitles(capabilities: ["idle.v1"]), ["Folder", "Viewer", "Conversation"])
         let (model, sent) = try model()
-        model.apply(.hello(hello()))
+        model.apply(.hello(hello(capabilities: ["files", "sessions"])))
         model.setIdleSummaries(false)
         XCTAssertFalse(sent.types().contains("idle.settings"), "a gateway without it is sent nothing")
         model.apply(.hello(hello(capabilities: ["sessions", "idle.v1"])))
@@ -349,7 +360,7 @@ final class SessionAndFilesTests: XCTestCase {
         XCTAssertEqual(model.idleState?.enabled, false)
         model.apply(.idleState(IdleState(enabled: true, problem: "Not saved: x.", id: message.id)))
         XCTAssertEqual(model.idleState?.enabled, true, "it was not saved: the switch goes back and says why")
-        model.apply(.hello(hello()))
+        model.apply(.hello(hello(capabilities: ["files", "sessions"])))
         XCTAssertNil(model.idleState)
     }
 
