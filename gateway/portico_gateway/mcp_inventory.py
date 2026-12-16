@@ -26,6 +26,7 @@ import asyncio
 import json
 import logging
 import os
+import pty
 import re
 import shutil
 import time
@@ -213,10 +214,14 @@ class CliResult:
     code: int
     stdout: str
     stderr: str
+    # Killed at its time limit.
+    timed_out: bool = False
 
 
 class CliRunner(Protocol):
-    async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None) -> CliResult: ...
+    async def run(
+        self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None, terminal: bool = False
+    ) -> CliResult: ...
 
 
 def cli_path() -> str:
@@ -234,9 +239,20 @@ class SubprocessCli:
 
     Stdin is closed unless ``stdin_text`` is given. A run past ``timeout`` is
     killed and comes back as code -1 with "timed out" in ``stderr``.
+
+    v0.35.1: ``terminal`` gives the command a terminal of its own (a pty) for
+    standard input and output. ``claude mcp login`` needs both: without one on
+    its input it gives up as soon as it waits for the browser, and without one
+    on its output it never opens the browser. Nobody types there, and what it
+    prints is thrown away unread (it holds the sign-in's address), so
+    ``stdout`` is empty; ``stderr`` is still a pipe.
     """
 
-    async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None) -> CliResult:
+    async def run(
+        self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None, terminal: bool = False
+    ) -> CliResult:
+        if terminal:
+            return await self._run_in_terminal(args, cwd=cwd, timeout=timeout)
         proc = await asyncio.create_subprocess_exec(
             cli_path(),
             *args,
@@ -253,12 +269,62 @@ class SubprocessCli:
         except TimeoutError:
             proc.kill()
             await proc.wait()
-            return CliResult(code=-1, stdout="", stderr=f"claude {args[0] if args else ''} timed out after {timeout:.0f}s")
+            return _timed_out(args, timeout)
         return CliResult(
             code=proc.returncode if proc.returncode is not None else -1,
             stdout=out.decode("utf-8", errors="replace"),
             stderr=err.decode("utf-8", errors="replace"),
         )
+
+    async def _run_in_terminal(self, args: list[str], *, cwd: Path, timeout: float) -> CliResult:
+        ours, theirs = pty.openpty()
+        loop = asyncio.get_running_loop()
+        proc: asyncio.subprocess.Process | None = None
+
+        def discard() -> None:
+            try:
+                more = os.read(ours, 65536)
+            except OSError:
+                more = b""
+            if not more:  # the command closed its end
+                loop.remove_reader(ours)
+
+        try:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    cli_path(),
+                    *args,
+                    cwd=str(cwd),
+                    env=dict(os.environ),
+                    stdin=theirs,
+                    stdout=theirs,
+                    stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True,
+                )
+            finally:
+                os.close(theirs)
+            loop.add_reader(ours, discard)
+            try:
+                _, err = await asyncio.wait_for(proc.communicate(), timeout)
+            except TimeoutError:
+                return _timed_out(args, timeout)
+            return CliResult(
+                code=proc.returncode if proc.returncode is not None else -1,
+                stdout="",
+                stderr=err.decode("utf-8", errors="replace"),
+            )
+        finally:
+            # Also when the caller is cancelled (the gateway stopping): the command never outlives the wait.
+            loop.remove_reader(ours)
+            os.close(ours)
+            if proc is not None and proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+
+
+def _timed_out(args: list[str], timeout: float) -> CliResult:
+    stderr = f"claude {args[0] if args else ''} timed out after {timeout:.0f}s"
+    return CliResult(code=-1, stdout="", stderr=stderr, timed_out=True)
 
 
 # --- plugins (ruling 3) --------------------------------------------------------------

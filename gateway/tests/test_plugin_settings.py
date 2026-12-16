@@ -86,7 +86,7 @@ class FixtureCli:
             if not any(a[: len(r)] == r for r in reads) and not (a[:2] == ["plugin", "configure"] and a[-1] == "--json")
         ]
 
-    async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None) -> CliResult:
+    async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None, terminal: bool = False) -> CliResult:
         self.calls.append((list(args), Path(cwd), timeout, stdin_text))
         for n in range(len(args), 0, -1):
             key = tuple(args[:n])
@@ -563,3 +563,24 @@ def test_fixtures_name_no_real_plugins() -> None:
     text = " ".join(p.read_text(encoding="utf-8") for p in FIXTURES.iterdir())
     for word in ("superpowers", "telegram", "figma"):
         assert word not in text.lower()
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "remote: Repository not found.\nfatal: repository 'https://github.com/acme/x.git/' not found\n",
+        "git@github.com: Permission denied (publickey).\n\nPlease make sure you have the correct access rights\nand the repository exists.\n",
+    ],
+)
+async def test_a_marketplace_git_cannot_read_is_said_plainly(plugins: PluginSettings, cli: FixtureCli, stderr: str) -> None:
+    """v0.35.1: git's last line alone read "and the repository exists."."""
+
+    async def run(args: list[str], **_: Any) -> CliResult:
+        return CliResult(1, "", stderr)
+
+    cli.run = run  # type: ignore[method-assign]
+    with pytest.raises(ProtocolError) as refused:
+        await plugins.marketplace_add("acme/x")
+    assert refused.value.message == (
+        "Couldn't read that marketplace. Check its address, and that this Mac is signed in to an account that can open it."
+    )

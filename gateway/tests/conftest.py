@@ -448,7 +448,7 @@ class FakeCli:
         self.result = result or CliResult(code=0, stdout="[]", stderr="")
         self.calls: list[tuple[list[str], Path, float, str | None]] = []
 
-    async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None) -> CliResult:
+    async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None, terminal: bool = False) -> CliResult:
         self.calls.append((list(args), Path(cwd), timeout, stdin_text))
         return self.result
 

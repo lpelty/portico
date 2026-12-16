@@ -78,6 +78,7 @@ CONNECTING = "Connecting…"
 OFF = "Off"
 OFF_SHIPPED = "Off for you · it stays off through updates"
 SIGNING_IN = "Signing in… finish in your browser"
+SIGN_IN_UNFINISHED = "The sign-in to {name} wasn't finished in {minutes:g} minutes. Choose Sign in to try again."
 PORTICO_WHAT = "the viewer, files and screen"
 
 # Refusals.
@@ -548,7 +549,11 @@ class McpSettings:
                 # person finishes in the browser, and it writes only the OAuth
                 # credentials, never the server list the other writers change.
                 # R-c9a: login stays outside the lock: a 300 s browser login would freeze every Settings change.
-                await self._run(["mcp", "login", name], timeout=LOGIN_TIMEOUT, lock=False)
+                # v0.35.1: in a terminal, without which Claude Code neither opens the browser nor waits for it.
+                unfinished = SIGN_IN_UNFINISHED.format(name=name, minutes=LOGIN_TIMEOUT / 60)
+                await self._run(
+                    ["mcp", "login", name], timeout=LOGIN_TIMEOUT, lock=False, terminal=True, timed_out=unfinished
+                )
             except ProtocolError as e:
                 failure = e.message
             except Exception as e:
@@ -589,16 +594,29 @@ class McpSettings:
         self.policy.set(server, tool, policy, read_only)
         return await self.servers(id)
 
-    async def _run(self, args: list[str], timeout: float = CLI_TIMEOUT, *, lock: bool = True) -> None:
-        """Run the CLI in Settings' folder; with ``lock`` (every run but sign-in) under the config lock (R-c9)."""
+    async def _run(
+        self,
+        args: list[str],
+        timeout: float = CLI_TIMEOUT,
+        *,
+        lock: bool = True,
+        terminal: bool = False,
+        timed_out: str | None = None,
+    ) -> None:
+        """Run the CLI in Settings' folder; with ``lock`` (every run but sign-in) under the config lock (R-c9).
+
+        ``timed_out`` is what the person is told when the time limit ended it.
+        """
         try:
             if lock:
                 async with self._config_lock:
-                    result = await self.cli.run(args, cwd=self.folder(), timeout=timeout)
+                    result = await self.cli.run(args, cwd=self.folder(), timeout=timeout, terminal=terminal)
             else:
-                result = await self.cli.run(args, cwd=self.folder(), timeout=timeout)
+                result = await self.cli.run(args, cwd=self.folder(), timeout=timeout, terminal=terminal)
         except Exception as e:
             raise ProtocolError("mcp.failed", f"Couldn't run Claude Code: {type(e).__name__}") from e
+        if result.timed_out and timed_out is not None:
+            raise ProtocolError("mcp.failed", timed_out)
         if result.code != 0:
             raise ProtocolError("mcp.failed", _cli_message(result.stderr, args, result.code))
 

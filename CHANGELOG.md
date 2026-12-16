@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.35.1 (2026-12-15)
+
+Signing in to an MCP server for the first time, from the app.
+
+- **Sign in, in Settings › MCP servers, now finishes.** It opens your
+  browser, waits for you there, and connects the server. Before, it
+  failed at once for every server with a web sign-in, with a message
+  about `ssh -t`: the app ran Claude Code's sign-in without the
+  terminal it insists on. One nobody finishes ends after five minutes
+  and says so (PORT-139).
+- **Sign-in pages stay in your browser.** When the agent named the
+  address a sign-in comes back to, such as
+  `http://localhost:8000/oauth2callback` for Google Workspace, the
+  viewer opened it by itself and showed "Authentication failed". It no
+  longer opens such an address, and the agent can no longer show a
+  sign-in page in the viewer: it is told to give you the link
+  (PORT-140).
+- A plugin marketplace that can't be read now says what to check. It
+  used to say only "and the repository exists."
+
 ## v0.35.0 (2026-12-15)
 
 Long sessions shown as normal: a new meaning for the context

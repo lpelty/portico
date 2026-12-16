@@ -168,7 +168,16 @@ from websockets.server import ServerProtocol
 
 from .agents import AgentTracker
 from .apps import AppHost, build_ui_map
-from .artifacts import TurnCollector, artifact_for_location, from_tool, is_url, is_viewable, media_for
+from .artifacts import (
+    TurnCollector,
+    artifact_for_location,
+    from_tool,
+    is_sign_in,
+    is_sign_in_return,
+    is_url,
+    is_viewable,
+    media_for,
+)
 from .cards import CardBroker
 from .chats import Chat, ChatRegistry, UnknownChat, title_from
 from .cc_version import PROMPT_CHANGED, CachedVersion
@@ -608,6 +617,13 @@ _CAPABILITIES_ATTR = "portico_capabilities"
 
 def _set_capabilities(conn: ServerConnection, capabilities: list[str]) -> None:
     setattr(conn, _CAPABILITIES_ATTR, frozenset(capabilities))
+
+
+# v0.35.1: what the agent hears when it asks the viewer for a sign-in page, or for where one comes back to.
+SIGN_IN_NOT_SHOWN = (
+    "Not shown: a sign-in can't be finished in the viewer. "
+    "Give the person the sign-in link in your reply, to open in their browser."
+)
 
 
 def _has_host(url: str) -> bool:
@@ -3044,6 +3060,8 @@ class GatewayServer:
                 if is_url(raw):
                     if not _has_host(raw):
                         return f"Not shown: '{raw}' is not a web address."
+                    if is_sign_in(raw) or is_sign_in_return(raw):
+                        return SIGN_IN_NOT_SHOWN
                     shown.append(raw)
                     continue
                 checked = self._showable(chat, raw)

@@ -2,12 +2,15 @@
 
 Every test builds a throwaway ``CLAUDE_CONFIG_DIR`` under ``tmp_path`` and
 passes it as ``env``; nothing here reads the machine's own config, and no
-test runs the real ``claude`` CLI (the runner is a fake).
+test runs the real ``claude`` CLI (the runner is a fake, or the real runner on a stand-in script).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -172,7 +175,7 @@ class ListRunner:
         self.result = CliResult(code=code, stdout=stdout, stderr=stderr)
         self.calls: list[tuple[list[str], Path, float, str | None]] = []
 
-    async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None) -> CliResult:
+    async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None, terminal: bool = False) -> CliResult:
         self.calls.append((list(args), cwd, timeout, stdin_text))
         return self.result
 
@@ -240,7 +243,7 @@ async def test_plugin_list_failure_log_is_stripped(tmp_path: Path, caplog: pytes
     assert await plugin_paths_for_engine(ListRunner(code=1, stderr=stderr), folder, ["project"]) == []
 
     class Raising(ListRunner):
-        async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None) -> CliResult:
+        async def run(self, args: list[str], *, cwd: Path, timeout: float, stdin_text: str | None = None, terminal: bool = False) -> CliResult:
             raise OSError("no route to https://person:secret@market.example/p?key=abc")
 
     invalidate_plugin_cache()
@@ -307,3 +310,60 @@ def test_server_default_cli_is_faked_in_tests(tmp_path: Path) -> None:
     registry = ChatRegistry(index=state.load_index(), state=state, history_buffer=config.history_buffer)
     srv = GatewayServer(config=config, state=state, registry=registry, engine_factory=FakeEngine, version=__version__)
     assert isinstance(srv.cli, FakeCli)
+
+
+# --- v0.35.1: a command that needs a terminal ------------------------------------------
+
+
+def _stand_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
+    """``claude`` is a Python script for one test."""
+    script = tmp_path / "claude"
+    script.write_text(f"#!{sys.executable}\nimport os, sys, time\n{body}", encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setattr(mcp_inventory, "cli_path", lambda: str(script))
+
+
+IS_TERMINAL = "print(sys.stdin.isatty(), sys.stdout.isatty(), sys.stderr.isatty(), file=sys.stderr)\n"
+
+
+async def test_a_terminal_only_when_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _stand_in(tmp_path, monkeypatch, IS_TERMINAL + "sys.exit(3)\n")
+    plain = await mcp_inventory.SubprocessCli().run(["mcp", "list"], cwd=tmp_path, timeout=20)
+    assert (plain.code, plain.stderr.strip()) == (3, "False False False")
+    given = await mcp_inventory.SubprocessCli().run(["mcp", "login", "x"], cwd=tmp_path, timeout=20, terminal=True)
+    # Its errors still come back on their own.
+    assert (given.code, given.stderr.strip(), given.stdout, given.timed_out) == (3, "True True False", "", False)
+
+
+async def test_a_terminal_is_read_so_the_command_never_stalls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _stand_in(tmp_path, monkeypatch, "sys.stdout.write('x' * 500_000)\nsys.stdout.flush()\n")
+    result = await mcp_inventory.SubprocessCli().run(["mcp", "login", "x"], cwd=tmp_path, timeout=20, terminal=True)
+    assert (result.code, result.timed_out) == (0, False)
+
+
+async def test_a_terminal_command_ends_at_its_time_limit_and_with_its_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid_file = tmp_path / "pid"
+    _stand_in(tmp_path, monkeypatch, f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
+    cli = mcp_inventory.SubprocessCli()
+
+    def alive() -> bool:
+        try:
+            os.kill(int(pid_file.read_text()), 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    result = await cli.run(["mcp", "login", "x"], cwd=tmp_path, timeout=2, terminal=True)
+    assert result.code == -1 and result.timed_out and not alive()
+
+    pid_file.unlink()
+    task = asyncio.create_task(cli.run(["mcp", "login", "x"], cwd=tmp_path, timeout=60, terminal=True))
+    async with asyncio.timeout(20):
+        while not (pid_file.exists() and pid_file.read_text()):
+            await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not alive()

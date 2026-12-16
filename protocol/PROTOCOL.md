@@ -964,7 +964,9 @@ every artifact. `text` never auto-opens.
 `source` says where the gateway found it: `tool` (a file-writing tool —
 `Write`, `Edit`, `MultiEdit`, `NotebookEdit` — named the path), `text`
 (the agent's text printed a `http://localhost` / `http://127.0.0.1`
-address, or named a viewable file that exists when the turn ends), or
+address, or named a viewable file that exists when the turn ends; since
+0.35.1 not an address a sign-in comes back to, such as
+`http://localhost:8000/oauth2callback`), or
 `producer` (the HTTP endpoint). `title` is the file name or the URL
 unless a producer gave one. A file is reported wherever it lives — a
 scratch directory outside the chat's folder is listed like any other (and,
@@ -992,7 +994,9 @@ gateway catches, sends the file at once as `artifact.created` with
 folder or a configured root (v0.17: or, through `show_in_viewer` only, an
 `http://` or `https://` address, sent as `kind: url`; one with no host
 name, such as `https://` alone, is refused "Not shown: '<address>' is not
-a web address."; a caught `open` of an address still runs as before). Such a file is not reported again at the end
+a web address."; since 0.35.1 a web sign-in's address (one with `redirect_uri`
+and `response_type`), or a local one it comes back to, is refused too, and the
+agent is told to give the person the link; a caught `open` of an address still runs as before). Such a file is not reported again at the end
 of the turn. A relative path given to `show_in_viewer` is the chat
 folder's; a relative path in a caught `open` is the shell's working
 directory's (the Bash tool's directory persists between calls, so after
@@ -1535,7 +1539,8 @@ gateway starts its sign-in (the browser opens) and the row reads
 ### `mcp.sign_in` — `McpSignIn` *(app → gateway)*
 `name`, `id`. Answered at once, the row reading `signing_in` ("Signing in…
 finish in your browser"); `claude mcp login` runs in the background (up to
-300 s). When it ends the gateway reconnects the server in the live engines
+300 s), in a terminal of its own, which it needs to open the browser and wait
+for it (0.35.1). When it ends the gateway reconnects the server in the live engines
 on Settings' folder (on success) and sends a fresh `mcp.servers` with no
 `id`; a failure also sends `error code=mcp.failed` with no `id`.
 
