@@ -1714,7 +1714,7 @@
     },
     "ChatCompacted": {
       "additionalProperties": false,
-      "description": "The engine summarized earlier conversation to make room.",
+      "description": "The engine summarized earlier conversation: to make room (``auto``), because the person\nasked (``manual``), or, v0.35, while the conversation was idle (``idle``).",
       "properties": {
         "chat": {
           "title": "Chat",
@@ -1747,7 +1747,8 @@
         "trigger": {
           "enum": [
             "auto",
-            "manual"
+            "manual",
+            "idle"
           ],
           "title": "Trigger",
           "type": "string"
@@ -2558,6 +2559,18 @@
           ],
           "default": null,
           "title": "Unlogged"
+        },
+        "work_since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Work Since"
         }
       },
       "required": [
@@ -2640,6 +2653,18 @@
           "default": 0,
           "title": "Compactions",
           "type": "integer"
+        },
+        "context_compact_percent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context Compact Percent"
         },
         "context_percent": {
           "anyOf": [
@@ -2775,6 +2800,18 @@
           "default": false,
           "title": "Unlogged",
           "type": "boolean"
+        },
+        "work_since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Work Since"
         }
       },
       "required": [
@@ -2903,6 +2940,9 @@
         },
         {
           "$ref": "#/$defs/SpendSettings"
+        },
+        {
+          "$ref": "#/$defs/IdleSettings"
         },
         {
           "$ref": "#/$defs/ViewerResult"
@@ -3106,11 +3146,23 @@
     },
     "ContextUsage": {
       "additionalProperties": false,
-      "description": "How full the session's context window is, after each turn.",
+      "description": "How full the model's whole context window is, after each turn.\n\nv0.35: ``percent`` is of the whole window (absent when the window is not\nknown); ``compact_percent`` is where summarizing happens on that scale\n(absent when it is off or not known).",
       "properties": {
         "chat": {
           "title": "Chat",
           "type": "integer"
+        },
+        "compact_percent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Compact Percent"
         },
         "id": {
           "anyOf": [
@@ -3149,8 +3201,16 @@
           "title": "Model Name"
         },
         "percent": {
-          "title": "Percent",
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Percent"
         },
         "seq": {
           "anyOf": [
@@ -3177,8 +3237,7 @@
       },
       "required": [
         "chat",
-        "ts",
-        "percent"
+        "ts"
       ],
       "title": "ContextUsage",
       "type": "object"
@@ -4295,6 +4354,142 @@
         "path"
       ],
       "title": "Hit",
+      "type": "object"
+    },
+    "IdleSettings": {
+      "additionalProperties": false,
+      "description": "v0.35: the person's switch for summarizing long conversations while idle. Answered by ``idle.state``.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "idle.settings",
+          "default": "idle.settings",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "enabled"
+      ],
+      "title": "IdleSettings",
+      "type": "object"
+    },
+    "IdleState": {
+      "additionalProperties": false,
+      "description": "v0.35 (``idle.v1``): whether long conversations are summarized while idle.\n\nSent after ``hello``, after each ``idle.settings`` and when the setting\nchanges outside the app. ``problem`` is one line for the person: the\nswitch could not be saved, and ``enabled`` is how it still stands.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Problem"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "idle.state",
+          "default": "idle.state",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "enabled"
+      ],
+      "title": "IdleState",
       "type": "object"
     },
     "LabItem": {
@@ -6592,6 +6787,9 @@
         },
         {
           "$ref": "#/$defs/SpendSummary"
+        },
+        {
+          "$ref": "#/$defs/IdleState"
         },
         {
           "$ref": "#/$defs/ChatCompacted"

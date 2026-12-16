@@ -59,7 +59,7 @@ enum Theme {
         .deny: ("#C93C37", "#F0706A"),
         .idle: ("#B5B5BB", "#6A6A70"),
         .stopped: ("#8E8E93", "#8E8E93"),
-        // The context meter's empty track (S1) and its fill below the nudge.
+        // The context meter's empty track (S1) and its fill.
         .meterTrack: ("#E4E4E7", "#3A3A3E"),
         .meterFill: ("#A3A3A8", "#A3A3A9"),
         // Laid over a clickable thing while the pointer is on it / while it is pressed.
@@ -162,7 +162,7 @@ enum Theme {
     static let deny = color(.deny)
     static let idle = color(.idle)
     static let stopped = color(.stopped)
-    /// The context meter's empty track (S1) and its fill below the nudge.
+    /// The context meter's empty track (S1) and its fill.
     static let meterTrack = color(.meterTrack)
     static let meterFill = color(.meterFill)
     /// Laid over a clickable thing while the pointer is on it.
@@ -202,6 +202,9 @@ enum Theme {
     /// S1: the session card's corner and the meter's height.
     static let cardRadius: CGFloat = 8
     static let meterHeight: CGFloat = 4
+    /// v0.35: the mark where summarizing happens: this thin, and this long across either meter.
+    static let meterMarkThickness: CGFloat = 1.5
+    static let meterMarkLength: CGFloat = 12
 
     /// A colour with one value in light appearance and another in dark.
     static func dynamic(_ light: String, _ dark: String) -> Color {

@@ -1,5 +1,46 @@
 # Changelog
 
+## v0.35.0 (2026-12-15)
+
+Long sessions shown as normal: a new meaning for the context
+percentage, the start-fresh offer raised by the day, and summarizing
+while idle.
+
+- **The context percentage changes meaning.** It is now the share of
+  the model's whole context window. Before, it was the share of the
+  room left before the next summary, so it neared 100% every time.
+  With summarizing set to 400,000 tokens on a one-million-token
+  model, what used to read 90% just before a summary now reads about
+  33% to 36%. Nothing about the conversation itself is different.
+  Both meters have a mark where summarizing happens, placed from the
+  engine's own setting, and both numbers in their tooltip. They keep
+  one colour at every level. A session opened from before this
+  version shows no figure until its next reply, and nor does one
+  whose model's window the engine does not give, or one on a gateway
+  from before this version (PORT-133).
+- **"Log and start new" is offered by the day, not by the meter.** It
+  shows when you come back to the app and the session has work from
+  an earlier day that is not logged, and it names the day. It no
+  longer shows at 80% or after two summaries. "Log session" sits
+  beside it; "Not now" keeps it away until tomorrow (PORT-134).
+- **Long conversations are summarized while idle**, as Claude Code
+  does in a terminal: at least 200,000 tokens, about an hour with no
+  reply, and only where the conversation is kept in the one-hour
+  prompt cache. The conversation shows "Summarized while idle." A
+  message sent while it runs waits for it. Settings › General has the
+  switch, on by default. It is Claude Code's own `idleCompaction`
+  setting, so the terminal follows it: it is written to the file
+  `claude_settings` names, or to your own Claude settings when there
+  is none (PORT-132).
+- After a gateway restart, a summarized conversation opens with the
+  quiet summary line. The engine's summary text used to show there
+  as a message you had typed. What came before the summary is still
+  not shown after a restart.
+- For a gateway or app of one's own: `idle.v1`, `idle.settings`,
+  `idle.state`; `context.usage` has `compact_percent` and its
+  `percent` may be absent; `chat.compacted` may say `idle`;
+  `chat.list` and `chat.state` have `work_since`.
+
 ## v0.34.4 (2026-12-14)
 
 Five fixes to comments in the viewer, from a field report. App only:

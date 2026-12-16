@@ -13,11 +13,6 @@ extension AppModel {
     /// What the composer treats as "log the session without ending it" (v0.4).
     static let logCommand = "/log"
 
-    /// The nudge (S2) shows at this context percent…
-    static let nudgePercent: Double = 80
-    /// …or after this many compactions.
-    static let nudgeCompactions = 2
-
     /// The gateway presents one live session at a time.
     var isSinglePresentation: Bool { hello?.isSingle == true }
 
@@ -301,9 +296,18 @@ extension AppModel {
     // MARK: context and compaction
 
     /// The context window's fullness: the latest `context.usage`, else
-    /// the record's last value; `nil` when neither is known.
+    /// the record's last value; `nil` when it is not known.
     func contextPercent(for chat: Int) -> Double? {
-        contextUsage[chat]?.percent ?? summary(of: chat)?.contextPercent
+        // A gateway from before v0.35 sends the room used before the next summary: another scale, so no figure.
+        if let hello, !hello.capabilities.contains(IdleState.capability) { return nil }
+        if let usage = contextUsage[chat] { return usage.percent }
+        return summary(of: chat)?.contextPercent
+    }
+
+    /// v0.35: where summarizing happens, on the same scale: the meters' mark.
+    func contextCompactPercent(for chat: Int) -> Double? {
+        if let usage = contextUsage[chat] { return usage.compactPercent }
+        return summary(of: chat)?.contextCompactPercent
     }
 
     /// The model's name from the latest `context.usage`, for the strip:
@@ -321,17 +325,97 @@ extension AppModel {
         return max(summary(of: chat)?.compactions ?? 0, drawn)
     }
 
-    /// The nudge (S2): a long session (≥80 % or summarized twice), not
-    /// put off with "Not now", not already renewing, and live.
-    func shouldNudge(chat: Int) -> Bool {
-        guard canRenew(chat: chat), !nudgeDismissed.contains(chat), !isRenewing(chat: chat) else { return false }
-        return (contextPercent(for: chat) ?? 0) >= Self.nudgePercent || compactions(for: chat) >= Self.nudgeCompactions
+    // MARK: the nudge (S2; v0.35: by the day)
+
+    /// The app was opened or brought forward: the one moment a nudge may appear.
+    func noteCameBack(now: Date = Date(), calendar: Calendar = .current) {
+        cameBack = true
+        considerNudge(now: now, calendar: calendar)
     }
 
-    /// "Not now": the nudge stays away for this session.
-    func dismissNudge(chat: Int) {
-        nudgeDismissed.insert(chat)
+    /// Raise or drop Main's nudge, once per return and once the sessions are
+    /// known. A turn under way keeps it away until the next return.
+    func considerNudge(now: Date = Date(), calendar: Calendar = .current) {
+        guard cameBack, chatsListed else { return }
+        cameBack = false
+        guard let main = ChatSummary.main(in: chats), main.state == .idle, canRenew(chat: main.chat),
+            NudgePresentation.isDue(workSince: main.workSince, now: now, calendar: calendar),
+            settings.nudgePutOff[String(main.chat)] != NudgePresentation.dayKey(now, calendar: calendar)
+        else {
+            nudgeRaised = nil
+            return
+        }
+        nudgeRaised = main.chat
     }
+
+    /// The nudge shows: raised, and what raised it still stands (a log since then ends it).
+    func shouldNudge(chat: Int) -> Bool {
+        nudgeRaised == chat && canRenew(chat: chat) && !isRenewing(chat: chat) && summary(of: chat)?.workSince != nil
+    }
+
+    /// "Not now": the nudge stays away for the rest of the day, through a relaunch too.
+    func dismissNudge(chat: Int, now: Date = Date(), calendar: Calendar = .current) {
+        nudgeRaised = nil
+        let today = NudgePresentation.dayKey(now, calendar: calendar)
+        settings.nudgePutOff = settings.nudgePutOff.filter { $0.value == today }.merging([String(chat): today]) { $1 }
+    }
+}
+
+/// What the nudge says and when it is due (v0.35, CF2): work not logged
+/// from a local calendar day before today. Never the context's level.
+enum NudgePresentation {
+    static func isDue(workSince: String?, now: Date, calendar: Calendar = .current) -> Bool {
+        guard let since = SessionTime.parse(workSince) else { return false }
+        return calendar.startOfDay(for: since) < calendar.startOfDay(for: now)
+    }
+
+    static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// "yesterday"; "Friday" within the last week; before that the date, "Dec 3".
+    static func day(_ date: Date, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        if days <= 1 { return "yesterday" }
+        if days < 7 {
+            return Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).weekday(.wide).format(date)
+        }
+        return SessionTime.day(
+            date, withYear: !calendar.isDate(date, equalTo: now, toGranularity: .year), calendar: calendar, locale: locale)
+    }
+
+    static func sentence(
+        workSince: String?, canLog: Bool, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current
+    ) -> String {
+        let day = SessionTime.parse(workSince).map { self.day($0, now: now, calendar: calendar, locale: locale) } ?? "yesterday"
+        return canLog
+            ? "This session has work from \(day) that isn't logged. Log it and start fresh for the next goal."
+            : "This session started \(day == "yesterday" ? day : "on \(day)"). Start fresh for the next goal."
+    }
+}
+
+/// What both context meters show (v0.35, CF1 row B): the share of the
+/// model's whole window, and a mark where summarizing happens.
+enum ContextMeterPresentation {
+    static func figure(_ percent: Double) -> String { "\(Int(percent.rounded()))%" }
+
+    /// "35% of the context window · summarizes at about 37%".
+    static func tip(percent: Double, compactPercent: Double?) -> String {
+        "\(figure(percent)) of the context window" + (compactPercent.map { " · summarizes at about \(figure($0))" } ?? "")
+    }
+
+    /// The fill along `length`: in proportion, never under `minimum`.
+    static func fill(percent: Double, length: CGFloat, minimum: CGFloat) -> CGFloat {
+        min(length, max(minimum, length * share(percent)))
+    }
+
+    /// The mark's centre along `length`, whole inside it; `nil` with no summary point.
+    static func mark(compactPercent: Double?, length: CGFloat, thickness: CGFloat = Theme.meterMarkThickness) -> CGFloat? {
+        compactPercent.map { min(max(length * share($0), thickness / 2), max(length - thickness / 2, thickness / 2)) }
+    }
+
+    private static func share(_ percent: Double) -> CGFloat { CGFloat(min(max(percent, 0), 100) / 100) }
 }
 
 extension ChatSummary {

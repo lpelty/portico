@@ -36,7 +36,7 @@ final class SidebarBarTests: XCTestCase {
 
     private func model(
         chats: [ChatSummary], agentName: String = "Bill", presentation: String = "single",
-        capabilities: [String] = ["sessions", "files", "threads.v1", "threads.new.v1"], settings: Portico.Settings? = nil
+        capabilities: [String] = ["sessions", "files", "threads.v1", "threads.new.v1", "idle.v1"], settings: Portico.Settings? = nil
     ) -> AppModel {
         let model = settings.map { AppModel(settings: $0) } ?? AppModel()
         model.outbound = { _ in }

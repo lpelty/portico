@@ -36,7 +36,7 @@ import warnings
 from collections.abc import AsyncIterator, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
 
 from claude_agent_sdk import (
     AssistantMessage,
@@ -69,6 +69,7 @@ from .threads import EMPTY_BRIEF, PEER_NOTICE, REFUSAL_PREFIX, SHARE_REFUSAL_PRE
 from .comment_tools import COMMENT_TOOL_NAMES, build_comment_tools
 from .viewer import QUEUE_NOTE, STOPPED, VIEWER_TOOL_NAMES, build_viewer_tools
 from .messages import (
+    ChatCompacted,
     ChatNotice,
     AgentCommand,
     ModelChoice,
@@ -199,6 +200,20 @@ class QuestionDeclined(Exception):
         self.declined = declined
 
 
+class ContextReading(NamedTuple):
+    """``Engine.context_usage``: v0.35, on the scale of the model's whole context window.
+
+    ``percent`` is ``None`` when that window is not known; ``compact_percent`` is
+    where summarizing happens, ``None`` when it is off or not known.
+    """
+
+    percent: float | None
+    model: str | None
+    compact_percent: float | None = None
+    tokens: int | None = None
+    auto_compact: bool = False
+
+
 @runtime_checkable
 class EngineCallbacks(Protocol):
     async def on_event(self, event: ServerMessage) -> None: ...
@@ -310,9 +325,12 @@ class Engine(Protocol):
 
     async def close(self) -> None: ...
 
-    async def context_usage(self) -> tuple[float, str | None] | None:
-        """How full the context window is, as ``(percent 0-100, model)``; ``None`` when unavailable."""
+    async def context_usage(self) -> ContextReading | None:
+        """How full the model's whole context window is; ``None`` when unavailable."""
         ...
+
+    # v0.35: whether the last turn that wrote to the prompt cache wrote it for an hour.
+    one_hour_cache: bool
 
     # v0.18 (ruling 29): the MCP seam. Each raises before ``start``.
 
@@ -1362,6 +1380,61 @@ def build_options(
     )
 
 
+# --- v0.35: the context window ---------------------------------------------------
+
+
+def _count(value: Any) -> int | None:
+    """A positive whole number, else ``None``."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def whole_windows(model_usage: Any) -> dict[str, int]:
+    """Each model's whole context window, from a result's ``model_usage``.
+
+    The engine's own context reading does not give it: with ``autoCompactWindow``
+    set, that setting stands in its place (measured on Claude Code 2.1.310).
+    Kept by the exact name: ``X`` and ``X[1m]`` are one ``canonicalModel``
+    with two windows.
+    """
+    out: dict[str, int] = {}
+    for name, entry in model_usage.items() if isinstance(model_usage, Mapping) else ():
+        window = _count(entry.get("contextWindow")) if isinstance(entry, Mapping) else None
+        if window is not None:
+            out[name] = window
+    return out
+
+
+def one_hour_cache(usage: Any) -> bool | None:
+    """Whether a turn wrote to the one-hour prompt cache; ``None`` when it wrote to none."""
+    written = usage.get("cache_creation") if isinstance(usage, Mapping) else None
+    if not isinstance(written, Mapping):
+        return None
+    if _count(written.get("ephemeral_1h_input_tokens")):
+        return True
+    return False if _count(written.get("ephemeral_5m_input_tokens")) else None
+
+
+def context_reading(usage: Mapping[str, Any], windows: Mapping[str, int]) -> ContextReading:
+    """``get_context_usage``'s answer on the scale of the model's whole window.
+
+    A model no result has named has no known window: no percent and no mark,
+    never the engine's own percentage, which is of another scale.
+    """
+    named = usage.get("model")
+    model = named if isinstance(named, str) and named else None
+    raw = usage.get("totalTokens")
+    tokens = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0 else None
+    auto = usage.get("isAutoCompactEnabled") is True
+    window = windows.get(model) if model else None
+    if window is None or tokens is None:
+        return ContextReading(None, model, None, tokens, auto)
+    point = _count(usage.get("autoCompactThreshold")) if auto else None
+    return ContextReading(
+        round(min(100.0, tokens * 100 / window), 1), model,
+        round(point * 100 / window, 1) if point is not None and point <= window else None, tokens, auto,
+    )
+
+
 # --- the model's display name ---------------------------------------------------
 
 MODEL_FAMILIES = ("OPUS", "SONNET", "HAIKU")
@@ -1591,6 +1664,9 @@ class SDKEngine:
         # v0.18: the owner sets it from ``[apps] enabled`` before ``start``.
         self.apps_host = False
         self.claude_settings: str | None = None
+        # v0.35: each model's whole window and the cache's lifetime, from the turns' results.
+        self._windows: dict[str, int] = {}
+        self.one_hour_cache = False
 
     async def start(
         self,
@@ -1666,6 +1742,8 @@ class SDKEngine:
                         peer_notice(peer, self.chat, _now(), getattr(self._callbacks, "peer_label", None))
                     )
                 self._errors.note(msg)
+                if isinstance(msg, ResultMessage):
+                    self._note_result(msg)
                 for event in translate(msg, self.chat, self.turn, self.agents):
                     if isinstance(event, TurnFinished):
                         self._finished_turn = event.turn
@@ -1685,6 +1763,16 @@ class SDKEngine:
         self._init_seen.set()
         await self._report_lost_work()
         await self._report_lost_turn()
+
+    def _note_result(self, msg: ResultMessage) -> None:
+        """v0.35: what only a turn's result says: each model's whole window, and the cache's lifetime.
+
+        A turn that only read the cache wrote to neither and leaves the lifetime as it was.
+        """
+        self._windows.update(whole_windows(getattr(msg, "model_usage", None)))
+        kept = one_hour_cache(msg.usage)
+        if kept is not None:
+            self.one_hour_cache = kept
 
     def _between_turns(self) -> bool:
         """A turn has run and none is in flight (the last one's result has come)."""
@@ -1812,17 +1900,13 @@ class SDKEngine:
             await self._client.set_permission_mode(mode)
         self.permission_mode = mode
 
-    async def context_usage(self) -> tuple[float, str | None] | None:
-        """The SDK's ``get_context_usage``: ``percentage`` and ``model``; ``None`` before ``start``."""
+    async def context_usage(self) -> ContextReading | None:
+        """The SDK's ``get_context_usage`` on the model's whole window; ``None`` before ``start``."""
         client = self._client
         if client is None:
             return None
         usage = await asyncio.wait_for(client.get_context_usage(), CONTEXT_USAGE_TIMEOUT)
-        percent = usage.get("percentage")
-        if not isinstance(percent, (int, float)) or isinstance(percent, bool):
-            return None
-        model = usage.get("model")
-        return float(percent), model if isinstance(model, str) and model else None
+        return context_reading(usage, self._windows)
 
     # --- v0.18: the MCP seam (ruling 29) -------------------------------------------
     # Status, toggle and reconnect use the SDK's public calls. Reading an app's
@@ -1916,7 +2000,35 @@ def read_history(session_id: str | None, folder: Path) -> list[dict[str, Any]]:
     except Exception:
         log.exception("could not read the transcript for session %s in %s", session_id, folder)
         return []
-    return [dataclasses.asdict(m) for m in messages]
+    summaries = _summary_ids(session_id, folder)
+    return [{**dataclasses.asdict(m), "summary": m.uuid in summaries} for m in messages]
+
+
+def _summary_ids(session_id: str, folder: Path) -> set[str]:
+    """v0.35: the ``uuid`` of each message the engine marked ``isCompactSummary``, its summary of what came before.
+
+    The SDK leaves the mark out of what it returns, so the file is read for
+    it; the words alone would also match a summary the person pasted. Empty
+    on any failure: the summary's text then shows, as before v0.35.
+    """
+    found: set[str] = set()
+    try:
+        path = _session_file(session_id, folder)
+        if path is None:
+            return found
+        with open(path, "rb") as f:
+            for raw in f:
+                if b'"isCompactSummary"' not in raw:
+                    continue
+                try:
+                    entry = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and entry.get("isCompactSummary") is True and isinstance(entry.get("uuid"), str):
+                    found.add(entry["uuid"])
+    except Exception:
+        log.warning("could not look for summaries in the transcript of session %s", session_id)
+    return found
 
 
 # v0.26 (review L7): transcript lines longer than this (image blocks) are not
@@ -2144,6 +2256,11 @@ def history_events(
             continue
         role = m.get("type") or message.get("role")
         blocks = _blocks(message.get("content"))
+        if role == "user" and m.get("summary") is True:
+            # v0.35: never the person's words. The transcript does not say whether it was idle; the record keeps the count.
+            end()
+            out.append(ChatCompacted(ts=ts, chat=chat, trigger="auto"))
+            continue
         if role == "user":
             peer = peer_message(blocks)
             if peer is not None:

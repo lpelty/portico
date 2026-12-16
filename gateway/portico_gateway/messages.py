@@ -52,6 +52,8 @@ AGENTS_CAPABILITY = "agents.v1"
 TASKS_CAPABILITY = "tasks.v1"
 # v0.30: the capability, on both sides, for the month's spend (``spend.summary``; v0.30.1: ``spend.settings``).
 SPEND_CAPABILITY = "spend.v1"
+# v0.35: the capability, on both sides, for summarizing while idle (``idle.settings``, ``idle.state``).
+IDLE_CAPABILITY = "idle.v1"
 
 # v0.22: the capability an app lists when it can dock a message from the
 # deployment (``deployment.message``) above the message box. Only such an app
@@ -200,7 +202,11 @@ class ChatSummary(Strict):
     logged: bool | None = None
     parent: int | None = None
     compactions: int = 0
+    # v0.35: a share of the model's whole context window (before, of the room left
+    # before the next summary); ``context_compact_percent`` is where summarizing
+    # happens on the same scale, absent when it is off or not known.
     context_percent: float | None = None
+    context_compact_percent: float | None = None
     mode: PermissionMode | None = None
     # v0.4: when the session was last logged (``session.log`` or a renewal's
     # log step that finished cleanly), and whether it has work since that
@@ -208,6 +214,9 @@ class ChatSummary(Strict):
     # deployment has no log step).
     logged_at: str | None = None
     unlogged: bool = False
+    # v0.35: when the earliest work since the last log (or ever) happened, whether
+    # or not the deployment can log; absent with no work since.
+    work_since: str | None = None
     # v0.6: when a turn last finished in the session (any outcome), so the
     # app can say how long ago the agent last answered.
     last_reply: str | None = None
@@ -672,6 +681,13 @@ class SpendSettings(Envelope):
     enabled: bool
 
 
+class IdleSettings(Envelope):
+    """v0.35: the person's switch for summarizing long conversations while idle. Answered by ``idle.state``."""
+
+    type: Literal["idle.settings"] = "idle.settings"
+    enabled: bool
+
+
 class SpaceRefresh(Envelope):
     """v0.12: run the deployment's refresh for a space; ``id`` is the space's id. Answered by ``spaces.list`` or ``error``."""
 
@@ -976,6 +992,8 @@ class ChatState(Envelope):
     # when a turn finishes (``chat.state idle``) without waiting for a
     # ``chat.list``. Absent from a gateway before v0.4.
     unlogged: bool | None = None
+    # v0.35: ``ChatSummary.work_since`` as of this state, beside ``unlogged``.
+    work_since: str | None = None
 
 
 class ChatLive(Envelope):
@@ -1180,11 +1198,17 @@ class StatusSet(Envelope):
 
 
 class ContextUsage(Envelope):
-    """How full the session's context window is, after each turn."""
+    """How full the model's whole context window is, after each turn.
+
+    v0.35: ``percent`` is of the whole window (absent when the window is not
+    known); ``compact_percent`` is where summarizing happens on that scale
+    (absent when it is off or not known).
+    """
 
     type: Literal["context.usage"] = "context.usage"
     chat: int
-    percent: float
+    percent: float | None = None
+    compact_percent: float | None = None
     model: str | None = None
     model_name: str | None = None
 
@@ -1272,12 +1296,26 @@ class SpendSummary(Envelope):
     as_of: str | None = None
 
 
+class IdleState(Envelope):
+    """v0.35 (``idle.v1``): whether long conversations are summarized while idle.
+
+    Sent after ``hello``, after each ``idle.settings`` and when the setting
+    changes outside the app. ``problem`` is one line for the person: the
+    switch could not be saved, and ``enabled`` is how it still stands.
+    """
+
+    type: Literal["idle.state"] = "idle.state"
+    enabled: bool
+    problem: str | None = None
+
+
 class ChatCompacted(Envelope):
-    """The engine summarized earlier conversation to make room."""
+    """The engine summarized earlier conversation: to make room (``auto``), because the person
+    asked (``manual``), or, v0.35, while the conversation was idle (``idle``)."""
 
     type: Literal["chat.compacted"] = "chat.compacted"
     chat: int
-    trigger: Literal["auto", "manual"]
+    trigger: Literal["auto", "manual", "idle"]
 
 
 class SessionRenewed(Envelope):
@@ -2121,6 +2159,7 @@ CLIENT_TYPES: tuple[type[Envelope], ...] = (
     ChatUnqueue,
     ViewerSettings,
     SpendSettings,
+    IdleSettings,
     ViewerResult,
     SpaceRefresh,
     SpaceAct,
@@ -2191,6 +2230,7 @@ SERVER_TYPES: tuple[type[Envelope], ...] = (
     StatusSet,
     ContextUsage,
     SpendSummary,
+    IdleState,
     ChatCompacted,
     SessionRenewed,
     FilesResults,
@@ -2319,7 +2359,7 @@ def example_messages() -> dict[str, BaseModel]:
     """One hand-filled example per message type, keyed ``<direction>.<type>``."""
     examples: list[BaseModel] = [
         # app -> gateway
-        HelloClient(ts=_TS, app_version="0.23.0", capabilities=["agents.v1", "queue.v1", "viewer.v1", "spaces.v1", "viewer.marks.v1", "models.v1", "threads.v1", "viewer.show.v1", SERVICES_STUCK_CAPABILITY, "apps.v1", "messages.attachments.v1", "files.extra.v1", "files.edited.v1", TASKS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, COMMENTS_CAPABILITY, SIGNIN_CAPABILITY, TEAM_CAPABILITY, SPEND_CAPABILITY]),
+        HelloClient(ts=_TS, app_version="0.23.0", capabilities=["agents.v1", "queue.v1", "viewer.v1", "spaces.v1", "viewer.marks.v1", "models.v1", "threads.v1", "viewer.show.v1", SERVICES_STUCK_CAPABILITY, "apps.v1", "messages.attachments.v1", "files.extra.v1", "files.edited.v1", TASKS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, COMMENTS_CAPABILITY, SIGNIN_CAPABILITY, TEAM_CAPABILITY, SPEND_CAPABILITY, IDLE_CAPABILITY]),
         ChatNew(ts=_TS, id="req-1", folder=_FOLDER),
         ChatOpen(ts=_TS, chat=1, since=41),
         ChatStop(ts=_TS, chat=1),
@@ -2402,6 +2442,7 @@ def example_messages() -> dict[str, BaseModel]:
         ChatUnqueue(ts=_TS, chat=1, id="req-10"),
         ViewerSettings(ts=_TS, can_see=True, check_html=True),
         SpendSettings(ts=_TS, enabled=True),
+        IdleSettings(ts=_TS, id="req-idle", enabled=False),
         SpaceRefresh(ts=_TS, id="meeting-prep"),
         SpaceAct(ts=_TS, id="meeting-prep", action="mark-done", item="task-3"),
         SpaceRename(ts=_TS, id="meeting-prep", title="Prep for Priya"),
@@ -2560,7 +2601,8 @@ def example_messages() -> dict[str, BaseModel]:
         ),
         StatusSet(ts=_TS, chat=1, seq=51, text="Preparing the workspace..."),
         ContextUsage(
-            ts=_TS, chat=1, percent=62.4, model="claude-opus-5-5", model_name="Claude Opus 5.5 (work)"
+            ts=_TS, chat=1, percent=35.2, compact_percent=36.7, model="claude-opus-5-5",
+            model_name="Claude Opus 5.5 (work)",
         ),
         SpendSummary(
             ts=_TS,
@@ -2576,6 +2618,7 @@ def example_messages() -> dict[str, BaseModel]:
             note="List prices, less ten percent",
             as_of="2026-10-27T11:59:30Z",
         ),
+        IdleState(ts=_TS, id="req-idle", enabled=False),
         ChatCompacted(ts=_TS, chat=1, seq=52, trigger="auto"),
         SessionRenewed(
             ts=_TS,

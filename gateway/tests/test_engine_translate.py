@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +49,7 @@ from portico_gateway.messages import (
     parse_server,
 )
 
-from .conftest import AskPermission, AskQuestion, Block, FakeEngine, RecordingCallbacks
+from .conftest import AskPermission, AskQuestion, Block, FakeEngine, RecordingCallbacks, fake_result
 
 FOLDER = "/Users/someone/projects/demo"
 
@@ -575,15 +576,53 @@ async def test_pre_compact_hook_never_blocks_compaction_when_reporting_fails(tmp
     assert out == {"continue_": True}
 
 
-async def test_sdk_engine_context_usage_reads_percentage_and_model() -> None:
+def a_result(model_usage: dict | None = None, usage: dict | None = None) -> ResultMessage:
+    return dataclasses.replace(fake_result(), model_usage=model_usage, usage=usage)
+
+
+async def test_sdk_engine_context_usage_is_of_the_models_whole_window() -> None:
+    """v0.35: as measured on Claude Code 2.1.310 with ``autoCompactWindow`` 400000: the engine's own
+    percentage and ``maxTokens`` are of that setting; the window is in the turn's result."""
+    answer = {
+        "percentage": 88, "model": "claude-opus-5-5[1m]", "totalTokens": 352_000, "maxTokens": 400_000,
+        "rawMaxTokens": 400_000, "autoCompactThreshold": 367_000, "isAutoCompactEnabled": True,
+    }
+
     class Client:
         async def get_context_usage(self) -> dict:
-            return {"percentage": 62.4, "model": "some-model", "totalTokens": 1}
+            return answer
 
     engine = SDKEngine()
     assert await engine.context_usage() is None, "no client yet: unavailable"
     engine._client = Client()  # type: ignore[assignment]
-    assert await engine.context_usage() == (62.4, "some-model")
+    unknown = await engine.context_usage()
+    assert unknown == (None, "claude-opus-5-5[1m]", None, 352_000, True), "no result yet: the window is not known"
+
+    engine._note_result(a_result({
+        "claude-haiku-5-5": {"contextWindow": 200_000},
+        "claude-opus-5-5[1m]": {"contextWindow": 1_000_000, "canonicalModel": "claude-opus-5-5"},
+        "claude-opus-5-5": {"contextWindow": 200_000, "canonicalModel": "claude-opus-5-5"},
+    }))
+    assert await engine.context_usage() == (35.2, "claude-opus-5-5[1m]", 36.7, 352_000, True)
+    answer.update(isAutoCompactEnabled=False, autoCompactThreshold=None)
+    assert await engine.context_usage() == (35.2, "claude-opus-5-5[1m]", None, 352_000, False), "off: no mark"
+    answer.update(totalTokens=1_200_000)
+    assert (await engine.context_usage()).percent == 100.0  # type: ignore[union-attr]
+    answer.update(model="another-model")
+    assert (await engine.context_usage()).percent is None, "never another model's window"  # type: ignore[union-attr]
+
+
+def test_the_cache_lifetime_is_the_last_one_written() -> None:
+    engine = SDKEngine()
+    assert engine.one_hour_cache is False
+    engine._note_result(a_result(usage={"cache_creation": {"ephemeral_1h_input_tokens": 900, "ephemeral_5m_input_tokens": 0}}))
+    assert engine.one_hour_cache is True
+    engine._note_result(a_result(usage={"cache_creation": {"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0}}))
+    assert engine.one_hour_cache is True, "a turn that wrote nothing says nothing"
+    engine._note_result(a_result(usage=None))
+    assert engine.one_hour_cache is True
+    engine._note_result(a_result(usage={"cache_creation": {"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 5}}))
+    assert engine.one_hour_cache is False
 
 
 def test_a_result_auto_mode_blocked_is_labelled_blocked() -> None:

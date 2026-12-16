@@ -199,8 +199,10 @@ struct ChatSummary: Codable, Equatable, Sendable {
     var parent: Int? = nil
     /// How many times the engine summarized this session to make room.
     var compactions: Int? = nil
-    /// The context window's fullness after the last turn, 0–100.
+    /// The context window's fullness after the last turn, 0–100 (v0.35: of the model's whole window).
     var contextPercent: Double? = nil
+    /// v0.35: where summarizing happens, on the same scale; absent when off or not known.
+    var contextCompactPercent: Double? = nil
     /// The session's permission mode (v0.3); absent from older gateways.
     var mode: PermissionMode? = nil
     /// When the log step last finished cleanly in this session (v0.4:
@@ -213,6 +215,8 @@ struct ChatSummary: Codable, Equatable, Sendable {
     /// When a turn last finished (v0.6): the welcome's "last reply 12 min
     /// ago". Absent before the first turn, and from an older gateway.
     var lastReply: String? = nil
+    /// v0.35: when the earliest work since the last log happened (or ever, never logged).
+    var workSince: String? = nil
     /// What makes this chat a thread (v0.16, `threads.v1`); absent on Main,
     /// on every other chat, and from an older gateway.
     var thread: ThreadInfo? = nil
@@ -222,6 +226,8 @@ struct ChatSummary: Codable, Equatable, Sendable {
         case contextPercent = "context_percent"
         case loggedAt = "logged_at"
         case lastReply = "last_reply"
+        case contextCompactPercent = "context_compact_percent"
+        case workSince = "work_since"
     }
 
     /// `unlogged`, absent read as false.
@@ -367,7 +373,7 @@ struct HelloClient: Codable, Equatable, Sendable {
         Service.stuckCapability, AppOpen.capability, UserText.attachmentsCapability,
         FilesRootsSet.capability, FilesEdited.capability, AgentActivity.tasksCapability,
         DeploymentMessage.capability, commentsCapability, SigninWait.capability, TeamState.capability,
-        SpendSummary.capability,
+        SpendSummary.capability, IdleState.capability,
     ]
 
     /// v0.23: this app shows and writes comments in Markdown files (comment
@@ -1101,9 +1107,16 @@ struct ChatState: Codable, Equatable, Sendable {
     /// `chat.state`): a turn that just finished makes it true without a
     /// `chat.list`. Absent from an older gateway: the record keeps its own.
     var unlogged: Bool? = nil
+    /// v0.35: `ChatSummary.workSince` as of this state, beside `unlogged`.
+    var workSince: String? = nil
     var id: String? = nil
     var seq: Int? = nil
     var ts: String = ProtocolClock.now()
+
+    enum CodingKeys: String, CodingKey {
+        case chat, state, mode, unlogged, id, seq, ts
+        case workSince = "work_since"
+    }
 
     var envelope: Envelope { Envelope(chat: chat, id: id, seq: seq) }
 }
@@ -1491,11 +1504,14 @@ struct FilesList: Codable, Equatable, Sendable {
     var envelope: Envelope { Envelope(chat: chat, id: id, seq: seq) }
 }
 
-/// How full the session's context window is, after each turn.
+/// How full the model's whole context window is, after each turn.
 struct ContextUsage: Codable, Equatable, Sendable {
     static let messageType = "context.usage"
     var chat: Int
-    var percent: Double
+    /// v0.35: of the whole window; absent when the gateway does not know that window.
+    var percent: Double? = nil
+    /// v0.35: where summarizing happens, on the same scale; absent when off or not known.
+    var compactPercent: Double? = nil
     var model: String? = nil
     /// The deployment's display name for `model`, when its env names one (v0.3).
     var modelName: String? = nil
@@ -1506,6 +1522,7 @@ struct ContextUsage: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case chat, percent, model, id, seq, ts
         case modelName = "model_name"
+        case compactPercent = "compact_percent"
     }
 
     var envelope: Envelope { Envelope(chat: chat, id: id, seq: seq) }
@@ -1516,7 +1533,7 @@ struct ContextUsage: Codable, Equatable, Sendable {
 struct ChatCompacted: Codable, Equatable, Sendable {
     static let messageType = "chat.compacted"
     var chat: Int
-    /// `auto` or `manual`.
+    /// `auto`, `manual` or (v0.35) `idle`: the gateway summarized it while nobody was there.
     var trigger: String
     var id: String? = nil
     var seq: Int? = nil
@@ -2499,6 +2516,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
     case chatUnqueue(ChatUnqueue)
     case viewerSettings(ViewerSettings)
     case spendSettings(SpendSettings)
+    case idleSettings(IdleSettings)
     case viewerResult(ViewerResult)
     case spaceRefresh(SpaceRefresh)
     case spaceAct(SpaceAct)
@@ -2573,6 +2591,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .chatUnqueue: ChatUnqueue.messageType
         case .viewerSettings: ViewerSettings.messageType
         case .spendSettings: SpendSettings.messageType
+        case .idleSettings: IdleSettings.messageType
         case .viewerResult: ViewerResult.messageType
         case .spaceRefresh: SpaceRefresh.messageType
         case .spaceAct: SpaceAct.messageType
@@ -2650,6 +2669,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case ChatUnqueue.messageType: self = .chatUnqueue(try ChatUnqueue(from: decoder))
         case ViewerSettings.messageType: self = .viewerSettings(try ViewerSettings(from: decoder))
         case SpendSettings.messageType: self = .spendSettings(try SpendSettings(from: decoder))
+        case IdleSettings.messageType: self = .idleSettings(try IdleSettings(from: decoder))
         case ViewerResult.messageType: self = .viewerResult(try ViewerResult(from: decoder))
         case SpaceRefresh.messageType: self = .spaceRefresh(try SpaceRefresh(from: decoder))
         case SpaceAct.messageType: self = .spaceAct(try SpaceAct(from: decoder))
@@ -2729,6 +2749,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .chatUnqueue(let m): try m.encode(to: encoder)
         case .viewerSettings(let m): try m.encode(to: encoder)
         case .spendSettings(let m): try m.encode(to: encoder)
+        case .idleSettings(let m): try m.encode(to: encoder)
         case .viewerResult(let m): try m.encode(to: encoder)
         case .spaceRefresh(let m): try m.encode(to: encoder)
         case .spaceAct(let m): try m.encode(to: encoder)
@@ -2804,6 +2825,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
     case error(ErrorMessage)
     case contextUsage(ContextUsage)
     case spendSummary(SpendSummary)
+    case idleState(IdleState)
     case chatCompacted(ChatCompacted)
     case sessionRenewed(SessionRenewed)
     case filesResults(FilesResults)
@@ -2863,6 +2885,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .error: ErrorMessage.messageType
         case .contextUsage: ContextUsage.messageType
         case .spendSummary: SpendSummary.messageType
+        case .idleState: IdleState.messageType
         case .chatCompacted: ChatCompacted.messageType
         case .sessionRenewed: SessionRenewed.messageType
         case .filesResults: FilesResults.messageType
@@ -2924,6 +2947,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .error(let m): m.envelope
         case .contextUsage(let m): m.envelope
         case .spendSummary(let m): m.envelope
+        case .idleState(let m): m.envelope
         case .chatCompacted(let m): m.envelope
         case .sessionRenewed(let m): m.envelope
         case .filesResults(let m): m.envelope
@@ -2986,6 +3010,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case ErrorMessage.messageType: self = .error(try ErrorMessage(from: decoder))
         case ContextUsage.messageType: self = .contextUsage(try ContextUsage(from: decoder))
         case SpendSummary.messageType: self = .spendSummary(try SpendSummary(from: decoder))
+        case IdleState.messageType: self = .idleState(try IdleState(from: decoder))
         case ChatCompacted.messageType: self = .chatCompacted(try ChatCompacted(from: decoder))
         case SessionRenewed.messageType: self = .sessionRenewed(try SessionRenewed(from: decoder))
         case FilesResults.messageType: self = .filesResults(try FilesResults(from: decoder))
@@ -3050,6 +3075,7 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .error(let m): try m.encode(to: encoder)
         case .contextUsage(let m): try m.encode(to: encoder)
         case .spendSummary(let m): try m.encode(to: encoder)
+        case .idleState(let m): try m.encode(to: encoder)
         case .chatCompacted(let m): try m.encode(to: encoder)
         case .sessionRenewed(let m): try m.encode(to: encoder)
         case .filesResults(let m): try m.encode(to: encoder)

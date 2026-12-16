@@ -117,7 +117,8 @@ with `task`; see Subagents and workflows); v0.22: `messages.deployment.v1`
 [Signing in again](#signing-in-again-v025)); v0.27: `team.v1` (it draws
 team knowledge; see [Team knowledge](#team-knowledge-v027)); v0.30: `spend.v1`
 (it shows the month's spend from `spend.summary`, and v0.30.1 sends
-`spend.settings`). Absent
+`spend.settings`); v0.35: `idle.v1` (it reads `idle.state` and sends
+`idle.settings`). Absent
 (an older app) is the empty list. A gateway before v0.10 is strict about
 fields and refuses a `hello` carrying `capabilities` with
 `error code=protocol.invalid`; an app that may meet one sends it only to a
@@ -588,7 +589,8 @@ v0.25: `history.times.v1` always, so the app trusts the times of a
 transcript replay, see `chat.history`, and `signin.v1` always, see
 [Signing in again](#signing-in-again-v025); v0.30: `spend.v1` always, so the
 gateway may send `spend.summary` to an app that lists it too and takes
-`spend.settings`).
+`spend.settings`; v0.35: `idle.v1` always, so the gateway sends
+`idle.state` to an app that lists it too and takes `idle.settings`).
 Always followed by `chat.list`, so the app has the
 sidebar before anything else arrives, and then (v0.4) `services.status`,
 (v0.11) any kept `chat.commands` and (v0.15) a kept `models` per live session.
@@ -679,7 +681,8 @@ entry wins. The app matches the URL's host by suffix.
 `chats: [ChatSummary]`, each `{chat, folder, alias?, state, created}`
 plus the session facts (v0.2: `title?`, `ended?`, `logged?`, `parent?`,
 `compactions`, `context_percent?`; v0.3: `mode?`; v0.4: `logged_at?`,
-`unlogged`; v0.6: `last_reply?`). Sent after `hello` and after every
+`unlogged`; v0.6: `last_reply?`; v0.35: `context_compact_percent?`,
+`work_since?`). Sent after `hello` and after every
 change to the set of chats or their aliases (`chat.new`, `chat.alias`, `chat.remove`,
 `session.renew`, `session.log`), and (v0.8) when a session's generated
 title arrives. State changes alone travel as
@@ -706,6 +709,13 @@ first?" before New only when `unlogged` is true. Both are kept on the
 chat record, so they survive a gateway restart; a session recorded before
 v0.4 counts as unlogged when the engine had named it (it has had a turn)
 and it was not logged by a renewal.
+
+`ChatSummary.work_since?` *(v0.35)* is when the earliest turn since the
+last log finished (UTC, ISO 8601), or the earliest of all when the session
+was never logged; absent with no work since. It is there whether or not
+the deployment can log, and kept on the chat record; a record from before
+v0.35 gives its `last_reply`, which is the latest it can be. The app's
+"log it and start fresh" offer shows when it is from an earlier day.
 
 `ChatSummary.last_reply?` *(v0.6)* is when a turn last finished in the
 session (UTC, ISO 8601), however it finished; absent before the first.
@@ -739,6 +749,8 @@ already carries `unlogged: true`. After `session.log` the gateway sends
 one more `chat.state` (the current word) with `unlogged` as the log step
 left it, before `session.logged`: `false` when it finished `done`, `true`
 when it errored or was stopped (the log turn itself counts as work).
+`work_since?` *(v0.35)*: `ChatSummary.work_since` as of this state; absent
+beside a present `unlogged` means no work since the log.
 Stamped and kept in the ring like every chat-scoped event, so a replay
 shows the state transitions in order. The one answering `chat.new` also
 carries the request's `id`.
@@ -1030,13 +1042,24 @@ Not stamped. Sent after `chat.state` for both sessions and before the
 `chat.list` that includes the new one.
 
 ### `context.usage` — `ContextUsage`
-`chat`, `percent` (0–100), `model?`, `model_name?` (v0.3: the
+`chat`, `percent?` (0–100), `compact_percent?` (v0.35), `model?`, `model_name?` (v0.3: the
 deployment's display name for the model from
 `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL_NAME` when the env names one,
 e.g. `Claude Opus 5.5 (work)`; the app shows it instead of the id). After a turn ends, how full the
 session's context window is. Not stamped (a reading, not history); the
-last value is the chat's `context_percent` in `chat.list`. Absent when the
-engine cannot say.
+last values are the chat's `context_percent` and `context_compact_percent`
+in `chat.list`. Absent when the engine cannot say.
+
+**v0.35 changes what `percent` means.** It is the share of the model's
+whole context window. Before, it was the share of the room the engine
+leaves before it summarizes, so it neared 100 before every summary; with
+summarizing set to 400,000 tokens on a one-million-token model, what read
+about 90 now reads about 35. `compact_percent` is where summarizing happens
+on the same scale, from the engine; absent when automatic summarizing is
+off or the point is not known. The whole window comes from the engine's
+turn results; until one has named the session's model, `percent` is absent
+and the frame carries only the model (and goes only to an app with
+`idle.v1`, as an older one requires the number).
 
 ### `spend.summary` — `SpendSummary` *(v0.30.1, `spend.v1`)*
 `reported`, `month?`, `total`, `today`, `models: [{name, tokens,
@@ -1096,9 +1119,39 @@ by an app that lists `spend.v1`; not chat-scoped; answered by nothing. The
 gateway only keeps it for `GET /v1/spend`: `spend.summary` is sent whether
 the switch is on or off, and the app decides what to show.
 
+### `idle.state` — `IdleState` *(v0.35, `idle.v1`)*
+`enabled`, `problem?`, `id?`. Whether long conversations are summarized
+while idle. Sent after `hello`'s `chat.list`, in answer to each
+`idle.settings` (with its `id`), and within a minute of the setting
+changing outside the app. Not chat-scoped, not stamped. `problem` is one
+line for the person: the switch could not be saved, and `enabled` is how
+it still stands.
+
+Claude Code summarizes an idle conversation only in its own terminal
+sessions, so the gateway does it here, on the same conditions: the
+conversation holds at least 200,000 tokens (Claude Code's
+`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` changes that), its last turn ended 54
+to 60 minutes ago, it was written to the one-hour prompt cache, automatic
+summarizing is on, and nothing is running in it. It happens once per idle
+spell and is not a turn: no `turn.*`, `user.text` or `chat.state`, and it
+moves neither `last_reply` nor `work_since`. A message sent meanwhile is
+queued (`queue.v1`) and goes when it ends. Done, it leaves `chat.compacted`
+with `trigger: "idle"`; one that fails leaves nothing.
+
+#### `idle.settings` — `IdleSettings` *(app → gateway, v0.35)*
+`enabled: bool`, `id?`. The person's switch. It is Claude Code's own
+setting, `idleCompaction`, so a terminal follows it: the gateway writes
+that one key into the file the config key `claude_settings` names, or, with
+none, into the person's `settings.json` under `$CLAUDE_CONFIG_DIR` or
+`~/.claude`. The rest of the file is kept; a file that is not a JSON object
+is not touched. It is read back as Claude Code resolves it (that file, then
+the folder's `.claude/settings.local.json` and `settings.json`, then the
+person's), on when none has it.
+
 ### `chat.compacted` — `ChatCompacted`
-`chat`, `trigger: "auto" | "manual"`, `seq`. The engine is summarizing
-earlier conversation to make room. Stamped and replayed with the history;
+`chat`, `trigger: "auto" | "manual" | "idle"` (v0.35: `idle`), `seq`. The
+engine is summarizing earlier conversation to make room; with `idle`, it
+has been summarized while nobody was there (`idle.state`). Stamped and replayed with the history;
 counted in the chat's `compactions`.
 
 ### `chat.notice` — `ChatNotice` *(v0.3)*
@@ -1362,7 +1415,7 @@ list `models.v1`:
 - **Not while a reply runs.** `model.set` during a turn or a log step is
   refused with `error code=chat.busy` and the message "Change the model
   after this reply": switching mid-turn would leave it unclear which model
-  answered. A `value` not in the kept list is `error code=model.unknown`,
+  answered. An idle summary (v0.35) is not a reply and does not refuse it. A `value` not in the kept list is `error code=model.unknown`,
   "That model isn't offered here." (With no list kept yet any value is
   taken and the next start checks it.) An ended session is
   `session.ended`.

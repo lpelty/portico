@@ -318,6 +318,13 @@ After every turn the gateway reports how full the agent's context is
 (`context.usage`); when the agent summarizes earlier conversation to make
 room, the app is told (`chat.compacted`) and the record counts it.
 
+**The context meter** (v0.35) shows the share of the model's whole context
+window, with a mark where summarizing happens. A long conversation left
+idle for about an hour is summarized, as Claude Code does in a terminal;
+Settings › General has the switch, which is Claude Code's own
+`idleCompaction` setting, written to the file `claude_settings` names or
+else to the person's Claude settings.
+
 **Model and text size** (v0.15). The model in the status strip is a menu
 of the same list `/model` shows in a terminal; the choice applies at once
 and carries to new sessions (not while a reply runs). Settings →

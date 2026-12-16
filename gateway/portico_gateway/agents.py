@@ -296,6 +296,10 @@ class AgentTracker:
                 out.extend(self._finish_workflow(wf, wf.pending_outcome, None, chat, ts))
         return out
 
+    def any_open(self) -> bool:
+        """Whether a subagent, workflow or background command is still going (v0.35)."""
+        return any(not a.finished for a in self._agents.values()) or any(not w.finished for w in self._workflows.values())
+
     def close_all(self, chat: int, ts: str, outcome: AgentOutcome = "stopped") -> list[ServerMessage]:
         """End every agent and workflow still open: the engine is going away and its work with it.
 

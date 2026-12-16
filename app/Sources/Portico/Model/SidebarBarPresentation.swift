@@ -135,8 +135,7 @@ enum SidebarBarPresentation {
     /// How tall the meter's fill is, of `meterSize.height`: in proportion,
     /// never under `meterMinimumFill`.
     static func meterFill(percent: Double) -> CGFloat {
-        let share = CGFloat(min(max(percent, 0), 100) / 100)
-        return max(meterMinimumFill, (meterSize.height * share).rounded())
+        ContextMeterPresentation.fill(percent: percent, length: meterSize.height, minimum: meterMinimumFill).rounded()
     }
 }
 

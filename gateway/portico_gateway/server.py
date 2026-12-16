@@ -194,6 +194,7 @@ from .engine import (
     read_history,
     transcript_times,
 )
+from . import idle as idle_mod
 from . import signin as signin_mod
 from .signin import SIGNIN_EXPIRED, SigninCommand, SigninWaitState, kinds_for, match_kind, poll_interval
 from .images import ATTACHMENT_HEADER, NOT_IMAGE_NOTICE_KIND, image_blocks
@@ -224,6 +225,7 @@ from .messages import (
     MESSAGES_ATTACHMENTS_CAPABILITY,
     SERVICES_STUCK_CAPABILITY,
     SPEND_CAPABILITY,
+    IDLE_CAPABILITY,
     THREADS_CAPABILITY,
     AgentCommand,
     Artifact,
@@ -303,6 +305,8 @@ from .messages import (
     ServicesStatus,
     SpendReport,
     SpendSettings,
+    IdleSettings,
+    IdleState,
     SpendSummary,
     TEAM_CAPABILITY,
     TeamCheck,
@@ -668,6 +672,7 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
     ``chat.queue`` and ``chat.queued`` go only to an app with ``queue.v1``.
     ``models`` goes only to an app with ``models.v1`` (v0.15).
     ``spend.summary`` goes only to an app with ``spend.v1`` (v0.30).
+    ``idle.state`` goes only to an app with ``idle.v1`` (v0.35).
     ``thread.proposal`` goes only to an app with ``threads.v1`` (v0.16).
     ``deployment.message`` goes only to an app with ``messages.deployment.v1`` (v0.22).
     ``app.*`` goes only to an app with ``apps.v1`` (v0.18), live or in a ``chat.history``.
@@ -677,6 +682,10 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
     """
     if isinstance(msg, SpendSummary) and SPEND_CAPABILITY not in capabilities:
         return None  # v0.30: an app that did not declare spend.v1 cannot decode spend.summary
+    if isinstance(msg, IdleState) and IDLE_CAPABILITY not in capabilities:
+        return None  # v0.35: an app that did not declare idle.v1 cannot decode idle.state
+    if isinstance(msg, ContextUsage) and msg.percent is None and IDLE_CAPABILITY not in capabilities:
+        return None  # v0.35: an app from before it requires the percent
     if isinstance(msg, ServicesStatus) and SERVICES_STUCK_CAPABILITY not in capabilities:
         if any(s.state == "stuck" for s in msg.services):
             msg = msg.model_copy(
@@ -753,6 +762,11 @@ class TurnRun:
     # v0.26 (review L2): when the turn began, as epoch seconds (``_begin_turn``): a
     # sign-in wait after it fails counts a token written from then on.
     started_epoch: float | None = None
+    # v0.35: the gateway summarizing an idle conversation, not a turn anyone sees: no
+    # ``turn.*`` or ``chat.state`` frame, no work for the log, no reply. ``compacted``
+    # is whether the engine began the summary.
+    idle: bool = False
+    compacted: bool = False
 
 
 class ChatCallbacks:
@@ -1201,6 +1215,8 @@ class GatewayServer:
         # and whether the app last said its Spend switch is on (``spend.settings``).
         self.spend_report: SpendReport | None = None
         self.spend_enabled = False
+        # v0.35: the idle switch as the app was last told it stands.
+        self._idle_told: bool | None = None
         # v0.11: the deployment's ``[sessions] next_number`` command's bound,
         # and the number it gave for the welcome when the gateway started
         # with no live session (``None``: Portico's own counter).
@@ -1299,6 +1315,7 @@ class GatewayServer:
         self.register("space.remove", self.on_space_remove)
         self.register("viewer.settings", self.on_viewer_settings)
         self.register("spend.settings", self.on_spend_settings)
+        self.register("idle.settings", self.on_idle_settings)
         self.register("viewer.result", self.on_viewer_result)
         self.register("artifact.opened", self.on_artifact_opened)
         self.register("card.answer", self.on_card_answer)
@@ -1454,6 +1471,7 @@ class GatewayServer:
             self._spawn(self.spaces_watcher.run(), name="portico-spaces")
         dmsg.messages_dir(self.state.path).mkdir(mode=0o700, exist_ok=True)
         self._spawn(self._watch_messages(), name="portico-deployment-messages")
+        self._spawn(self._watch_idle(), name="portico-idle")
         if callable(getattr(self.engine_factory, "probe_models", None)):
             self._probe_task = self._spawn(self._probe_models(), name="portico-model-probe")
         print(f"{READY_PREFIX} port={self.port}", flush=True)
@@ -1524,7 +1542,10 @@ class GatewayServer:
 
     async def interrupt_all(self, reason: str) -> int:
         """Stop every running turn (``turn.finished outcome=stopped``, ``chat.state idle``) and close every engine."""
-        running = [chat for chat in self.registry.chats() if chat.number in self._runs]
+        running = [
+            chat for chat in self.registry.chats()
+            if chat.number in self._runs and not self._runs[chat.number].idle
+        ]
         if running:
             await self.broadcast(
                 StatusSet(ts=_now(), text=f"Stopping: interrupting {len(running)} running turn{'s' if len(running) != 1 else ''}")
@@ -1534,7 +1555,7 @@ class GatewayServer:
             await self._end_signin(chat)
             await self.cards.cancel_all(chat, reason, self.emit)
             await self._close_engine(chat)
-            if run is not None:
+            if run is not None and not run.idle:
                 if run.sent:
                     chat.note_turn_done()
                 await self._report_artifacts(chat, run)
@@ -1756,6 +1777,10 @@ class GatewayServer:
         if SPEND_CAPABILITY in _capabilities(conn):
             # v0.30.1: the last summary a source handed over, or that none has.
             await self._send(conn, self.spend_summary())
+        if IDLE_CAPABILITY in _capabilities(conn):
+            # v0.35: the idle switch, as the settings files have it now.
+            self._idle_told = self._idle_enabled()
+            await self._send(conn, IdleState(ts=_now(), enabled=self._idle_told))
         # v0.4: every connection hears the services as they stand (an empty
         # list when the deployment lists none: the app has its own Gateway row).
         await self._send(conn, ServicesStatus(ts=_now(), services=self.services.snapshot()))
@@ -2254,7 +2279,7 @@ class GatewayServer:
         chat = self.registry.get(msg.chat)
         if chat.ended is not None:
             raise ProtocolError("session.ended", f"session {chat.number} has ended")
-        if self._busy(chat):
+        if self._busy(chat) and not self._only_idle(chat):
             raise ProtocolError("chat.busy", "Change the model after this reply")
         value = None if msg.value in (None, "default") else msg.value
         choices = self.registry.models
@@ -2417,6 +2442,9 @@ class GatewayServer:
         if run.stop_requested:
             event = event.model_copy(update={"outcome": "stopped"})
         run.outcome = event.outcome
+        if run.idle:
+            await self._finish_idle(chat, run)
+            return
         # v0.25 §4.3: a failure on an expired sign-in says so, and may wait for it.
         kind = self._signin_kind(chat, event)
         if kind is not None:
@@ -2624,6 +2652,7 @@ class GatewayServer:
             del self._runs[chat.number]
         if run.sent:
             chat.note_turn_done()
+            chat.idle_since = time.time()
         self._sync_session(chat)
         await self.set_state(chat, "idle")
         run.finished.set()
@@ -2668,6 +2697,111 @@ class GatewayServer:
         """The app's Spend switch, for ``GET /v1/spend``; nothing to answer."""
         self.spend_enabled = msg.enabled
 
+    # --- v0.35: summarizing while idle (``idle.py``) ----------------------------------
+
+    def _idle_enabled(self, folder: Path | None = None) -> bool:
+        """The switch as the settings files have it now; ``folder`` adds that conversation's project files."""
+        return idle_mod.is_on(idle_mod.setting_files(self.config.claude_settings, os.environ, folder))
+
+    async def on_idle_settings(self, msg: IdleSettings, conn: ServerConnection) -> None:
+        """Write the switch where the terminal reads it; ``idle.state`` says how it stands, and why not if it was not saved."""
+        problem: str | None = None
+        try:
+            idle_mod.write_switch(idle_mod.switch_file(self.config.claude_settings, os.environ), msg.enabled)
+        except idle_mod.NotSaved as e:
+            log.warning("the idle switch was not saved: %s", e)
+            problem = f"Not saved: {e}."
+        self._idle_told = self._idle_enabled()
+        await self._send(conn, IdleState(ts=_now(), id=msg.id, enabled=self._idle_told, problem=problem))
+
+    async def _watch_idle(self) -> None:
+        """Every minute: summarize what is due, and tell the app of a switch changed outside it."""
+        while True:
+            await asyncio.sleep(idle_mod.CHECK_SECONDS)
+            try:
+                await self.idle_check(time.time())
+            except Exception:
+                log.exception("the idle check failed; trying again in a minute")
+
+    async def idle_check(self, now: float) -> None:
+        """One look at every conversation, at ``now`` (epoch seconds)."""
+        enabled = self._idle_enabled()
+        if self._idle_told is not None and enabled != self._idle_told:
+            self._idle_told = enabled
+            await self.broadcast(IdleState(ts=_now(), enabled=enabled))
+        for chat in self.registry.chats():
+            if self._idle_due(chat, now):
+                await self._summarize_idle(chat)
+
+    def _idle_due(self, chat: Chat, now: float) -> bool:
+        """Claude Code's own conditions, and nothing going on in the chat."""
+        engine = chat.engine
+        if engine is None or chat.ended is not None or not idle_mod.is_due(now, chat.idle_since):
+            return False
+        if chat.state != "idle" or self._busy(chat) or self._queues.get(chat.number) or chat.signin is not None:
+            return False
+        tracker = getattr(engine, "agents", None)
+        if isinstance(tracker, AgentTracker) and tracker.any_open():
+            return False  # background work would answer into the summary
+        if not engine.one_hour_cache or not chat.auto_compact:
+            return False  # the cache went long ago, or automatic summarizing is off
+        environ = {**os.environ, **settings_env([], None, self.config.claude_settings)}
+        if (chat.context_tokens or 0) < idle_mod.min_tokens(environ):
+            return False
+        return self._idle_enabled(chat.folder)
+
+    async def _summarize_idle(self, chat: Chat) -> None:
+        """Ask the engine to summarize, once for this idle spell; a message sent meanwhile is queued."""
+        engine = chat.engine
+        assert engine is not None
+        chat.idle_since = None
+        chat.turn += 1
+        run = TurnRun(turn=chat.turn, collector=TurnCollector(chat), sent=True, idle=True)
+        self._runs[chat.number] = run
+        engine.turn = run.turn - 1
+        log.info("chat %d: idle; summarizing before the prompt cache expires", chat.number)
+        try:
+            await engine.send("/compact")
+        except Exception:
+            log.exception("chat %d: the engine refused the idle summary", chat.number)
+            run.outcome = "error"
+            await self._finish_idle(chat, run)
+            return
+        self._spawn(self._bound_idle(chat, run), name=f"portico-idle-{chat.number}")
+
+    async def _bound_idle(self, chat: Chat, run: TurnRun) -> None:
+        """A summary that does not finish is stopped, so the chat is never left busy with nothing on screen."""
+        try:
+            await asyncio.wait_for(run.finished.wait(), idle_mod.RUN_SECONDS)
+            return
+        except TimeoutError:
+            pass
+        engine = chat.engine
+        if self._runs.get(chat.number) is not run or engine is None:
+            return
+        log.warning("chat %d: the idle summary did not finish; stopping it", chat.number)
+        run.stop_requested = True
+        try:
+            await engine.interrupt()
+        except Exception:
+            log.exception("chat %d: could not interrupt the idle summary", chat.number)
+        await self._await_stop(chat, run)
+
+    async def _finish_idle(self, chat: Chat, run: TurnRun) -> None:
+        """The summary ended: its line and the count when it worked, nothing on screen when it did not."""
+        if self._runs.get(chat.number) is run:
+            del self._runs[chat.number]
+        self._sync_session(chat)
+        if run.outcome == "done" and run.compacted:
+            await self._note_compaction(chat, "idle")
+        else:
+            log.warning("chat %d: the idle summary ended %s", chat.number, run.outcome)
+        run.finished.set()
+        if chat.engine is not None:
+            self._spawn(self._report_context(chat, chat.engine), name=f"portico-context-{chat.number}")
+        if self._queues.get(chat.number):
+            self._spawn(self._send_queued(chat), name=f"portico-queued-{chat.number}")
+
     async def _report_context(self, chat: Chat, engine: Engine) -> None:
         """After a turn: how full the context is, as ``context.usage``; kept on the record.
 
@@ -2681,22 +2815,34 @@ class GatewayServer:
             return
         if usage is None or chat.engine is not engine:
             return
-        percent, model = usage
-        chat.context_percent = percent
+        model = usage.model
+        chat.context_percent, chat.context_compact_percent = usage.percent, usage.compact_percent
+        chat.context_tokens, chat.auto_compact = usage.tokens, usage.auto_compact
         self.registry.persist()
         # v0.30.2: the deployment's Claude settings file names models too; its env wins, as in the engine.
         environ = {**os.environ, **settings_env([], None, self.config.claude_settings)}
         await self.broadcast(
             ContextUsage(
-                ts=_now(), chat=chat.number, percent=percent, model=model, model_name=friendly_model_name(model, environ)
+                ts=_now(), chat=chat.number, percent=usage.percent, compact_percent=usage.compact_percent,
+                model=model, model_name=friendly_model_name(model, environ),
             )
         )
 
     async def compacted(self, chat: Chat, trigger: str) -> None:
-        """The engine is summarizing earlier conversation: ``chat.compacted`` (stamped), counted on the record."""
+        """The engine is summarizing earlier conversation: ``chat.compacted`` (stamped), counted on the record.
+
+        v0.35: one the gateway asked for while idle is said when it has finished (``_finish_idle``).
+        """
+        run = self._runs.get(chat.number)
+        if run is not None and run.idle:
+            run.compacted = True
+            return
+        await self._note_compaction(chat, trigger)
+
+    async def _note_compaction(self, chat: Chat, trigger: str) -> None:
         chat.compactions += 1
         self.registry.persist()
-        word = trigger if trigger in ("auto", "manual") else "auto"
+        word = trigger if trigger in ("auto", "manual", "idle") else "auto"
         await self.emit(chat, ChatCompacted(ts=_now(), chat=chat.number, trigger=word))  # type: ignore[arg-type]
 
     # --- titles (v0.8) ------------------------------------------------------------
@@ -2779,6 +2925,9 @@ class GatewayServer:
         # turn). The next send resumes the session on a fresh engine.
         await self._close_engine(chat)
         run.outcome = "stopped"
+        if run.idle:
+            await self._finish_idle(chat, run)
+            return
         await self._report_artifacts(chat, run)
         await self.emit(chat, TurnFinished(ts=_now(), chat=chat.number, turn=run.turn, outcome="stopped"))
         await self._finish_run(chat, run)
@@ -3553,7 +3702,7 @@ class GatewayServer:
             await self.broadcast(self._queue_frame(chat))
         await self.cards.cancel_all(chat, "chat stopped", self.emit)
         await self._close_engine(chat)
-        if run is not None:
+        if run is not None and not run.idle:
             if run.sent:
                 chat.note_turn_done()
             await self._report_artifacts(chat, run)
@@ -3676,7 +3825,7 @@ class GatewayServer:
             raise ProtocolError("thread.renew", RENEW_MESSAGE)
         if chat.ended is not None:
             raise ProtocolError("session.ended", f"session {chat.number} has already ended")
-        self._check_can_send(chat)
+        self._check_can_send(chat, waits_for_idle=True)
         self._renewing.add(chat.number)
         self._spawn(self._renew_task(chat, msg, conn), name=f"portico-renew-{chat.number}")
 
@@ -3721,7 +3870,7 @@ class GatewayServer:
         # A turn the engine began on its own after the log step ends with the session.
         run = self._runs.get(chat.number)
         await self._close_engine(chat)
-        if run is not None:
+        if run is not None and not run.idle:
             await self._report_artifacts(chat, run)
             await self.emit(chat, TurnFinished(ts=_now(), chat=chat.number, turn=run.turn, outcome="stopped"))
         chat.ended = _now()
@@ -3764,6 +3913,9 @@ class GatewayServer:
 
         async def send(text: str) -> Outcome:
             # Turns are this method's own: the renew holds the chat.
+            idle = self._runs.get(chat.number)
+            if idle is not None and idle.idle:
+                await idle.finished.wait()  # v0.35: the log step goes after the summary
             if chat.number in self._runs:
                 raise ProtocolError("chat.busy", f"a turn is already running in chat {chat.number}")
             try:
@@ -3812,7 +3964,7 @@ class GatewayServer:
             raise ProtocolError("session.ended", f"session {chat.number} has ended; log the session that followed it")
         if not self.has_log_step():
             raise ProtocolError("session.cannot_log", "this deployment has no log step (no log_prompt, no plug-in on_renew)")
-        self._check_can_send(chat)
+        self._check_can_send(chat, waits_for_idle=True)
         self._logging.add(chat.number)
         self._spawn(self._log_task(chat, msg, conn), name=f"portico-log-{chat.number}")
 
@@ -4101,7 +4253,7 @@ class GatewayServer:
         # A turn the engine began on its own after the log step ends with the thread.
         run = self._runs.get(chat.number)
         await self._close_engine(chat)
-        if run is not None:
+        if run is not None and not run.idle:
             await self._report_artifacts(chat, run)
             await self.emit(chat, TurnFinished(ts=_now(), chat=chat.number, turn=run.turn, outcome="stopped"))
         await self._return_queued(chat)
@@ -4512,6 +4664,13 @@ class GatewayServer:
             or chat.number in self._closing
         )
 
+    def _only_idle(self, chat: Chat) -> bool:
+        """Nothing but an idle summary (v0.35) is running: the app shows the chat idle."""
+        run = self._runs.get(chat.number)
+        return run is not None and run.idle and not (
+            chat.number in self._renewing or chat.number in self._logging or chat.number in self._closing
+        )
+
     def queued(self, chat: int) -> list[QueuedMessage]:
         """The messages ``chat`` holds for the agent, oldest first."""
         return list(self._queues.get(chat, []))
@@ -4712,10 +4871,11 @@ class GatewayServer:
             log.exception("chat %d: engine failed to start", chat.number)
             raise ProtocolError("engine.start_failed", f"the engine could not start in {chat.folder}: {e}") from e
 
-    def _check_can_send(self, chat: Chat) -> None:
+    def _check_can_send(self, chat: Chat, waits_for_idle: bool = False) -> None:
+        """Refuse what cannot go now; ``waits_for_idle`` (a log step, New) is not refused for an idle summary (v0.35)."""
         if chat.ended is not None:
             raise ProtocolError("session.ended", f"session {chat.number} has ended; send to the session that followed it")
-        if self._busy(chat):
+        if self._busy(chat) and not (waits_for_idle and self._only_idle(chat)):
             raise ProtocolError("chat.busy", f"a turn is already running in chat {chat.number}")
 
     async def start_turn(self, chat: Chat, text: str) -> TurnRun:

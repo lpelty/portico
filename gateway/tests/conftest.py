@@ -23,6 +23,7 @@ from portico_gateway.agents import AgentTracker
 from portico_gateway.config import Config
 from portico_gateway import server as server_mod
 from portico_gateway.engine import (
+    ContextReading,
     EngineCallbacks,
     PermissionDecision,
     QuestionDeclined,
@@ -197,9 +198,11 @@ class FakeEngine:
         self._task: asyncio.Task[None] | None = None
         self._interrupted = asyncio.Event()
         self._blocked = asyncio.Event()
-        # What ``context_usage`` answers: ``(percent, model)``, ``None`` for
-        # unavailable; ``context_error`` makes it raise instead.
-        self.context: tuple[float, str | None] | None = None
+        # What ``context_usage`` answers: ``(percent, model)`` and, v0.35, the rest of a
+        # ``ContextReading``; ``None`` for unavailable; ``context_error`` makes it raise instead.
+        self.context: tuple[Any, ...] | None = None
+        # v0.35: whether the last turn wrote the one-hour prompt cache.
+        self.one_hour_cache = False
         self.context_error: Exception | None = None
         self.context_reads = 0
         # v0.10: subagents and workflows, as the real engine follows them.
@@ -342,11 +345,11 @@ class FakeEngine:
         if self.callbacks is None:
             raise RuntimeError("FakeEngine.inject before start")
 
-    async def context_usage(self) -> tuple[float, str | None] | None:
+    async def context_usage(self) -> ContextReading | None:
         self.context_reads += 1  # not in ``calls``: tests read ``calls[-1]`` as the last send
         if self.context_error is not None:
             raise self.context_error
-        return self.context
+        return ContextReading(*self.context) if self.context is not None else None
 
     def _require_started(self) -> None:
         if not self.started or self.closed:

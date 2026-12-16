@@ -51,7 +51,7 @@ final class ThreadFitTests: XCTestCase {
         model.apply(.hello(HelloServer(
             protocol: protocolVersion, gatewayVersion: "0.16.0", epoch: "e",
             brand: Brand(name: "Portico", agentName: "Acme"), actions: [], roots: [], commands: ["log"],
-            capabilities: ["sessions", "files", "threads.v1"], presentation: "single", canLog: true)))
+            capabilities: ["sessions", "files", "threads.v1", "idle.v1"], presentation: "single", canLog: true)))
         model.apply(.chatList(ChatList(chats: [Self.main(), Self.thread(5, slot: 1), Self.thread(6, slot: 2)])))
         return model
     }

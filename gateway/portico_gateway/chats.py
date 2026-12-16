@@ -128,12 +128,14 @@ class Chat:
         parent: int | None = None,
         compactions: int = 0,
         context_percent: float | None = None,
+        context_compact_percent: float | None = None,
         mode: PermissionMode | None = None,
         allows: list[str] | None = None,
         permissions: dict[str, ToolPermission] | None = None,
         answers: dict[str, QuestionOutcome] | None = None,
         logged_at: str | None = None,
         work_since_log: bool = False,
+        work_since: str | None = None,
         last_reply: str | None = None,
         thread: ThreadInfo | None = None,
         prompt: PromptRecord | None = None,
@@ -166,7 +168,15 @@ class Chat:
         self.logged = logged
         self.parent = parent
         self.compactions = compactions
+        # v0.35: both on the scale of the model's whole window.
         self.context_percent = context_percent
+        self.context_compact_percent = context_compact_percent
+        # v0.35: the conversation's size at the last reading, and when its last turn ended
+        # (epoch seconds), for summarizing while idle. Not stored: a new engine has no
+        # conversation in the cache that this launch knows of.
+        self.context_tokens: int | None = None
+        self.auto_compact = False
+        self.idle_since: float | None = None
         # The session's permission mode (v0.3); the registry fills in the
         # deployment's default for a chat that has none.
         self.mode: PermissionMode | None = mode
@@ -191,6 +201,8 @@ class Chat:
         # at all). ``can_log`` is the deployment's: the registry sets it.
         self.logged_at = logged_at
         self.work_since_log = work_since_log
+        # v0.35: when the earliest of that work happened.
+        self.work_since = work_since if work_since_log else None
         # v0.6: when a turn last finished. The app's welcome says "last
         # reply 12 min ago" from it; a transcript replay cannot (its events
         # carry the time of the replay), so the record keeps it.
@@ -269,7 +281,10 @@ class Chat:
         """
         self.state = _checked_state(word)
         return self.stamp(  # type: ignore[return-value]
-            ChatState(chat=self.number, state=self.state, mode=self.mode, unlogged=self.unlogged, ts=_now())
+            ChatState(
+                chat=self.number, state=self.state, mode=self.mode, unlogged=self.unlogged,
+                work_since=self.work_since, ts=_now(),
+            )
         )
 
     # --- permission outcomes ----------------------------------------------------
@@ -298,11 +313,13 @@ class Chat:
         """A turn finished (however it ended): the session has work its log has not seen, and a last reply now."""
         self.work_since_log = True
         self.last_reply = _now()
+        self.work_since = self.work_since or self.last_reply
 
     def note_logged(self, when: str) -> None:
         """The log step finished cleanly at ``when``: nothing is unlogged now."""
         self.logged_at = when
         self.work_since_log = False
+        self.work_since = None
 
     @property
     def unlogged(self) -> bool:
@@ -319,6 +336,8 @@ class Chat:
             "parent": self.parent,
             "compactions": self.compactions,
             "context_percent": self.context_percent,
+            "context_compact_percent": self.context_compact_percent,
+            "work_since": self.work_since,
             "mode": self.mode,
             "logged_at": self.logged_at,
             "last_reply": self.last_reply,
@@ -349,6 +368,7 @@ class Chat:
             permissions=dict(self.permissions),
             answers=dict(self.answers),
             work_since_log=self.work_since_log,
+            context_whole=self.context_percent is not None,
             prompt=self.prompt,
             **self._session_facts(),  # type: ignore[arg-type]
         )
@@ -356,6 +376,13 @@ class Chat:
     @classmethod
     def from_record(cls, record: ChatRecord, history_buffer: int) -> Chat:
         state = "idle" if record.state in _TRANSIENT_STATES else record.state
+        # An index from before v0.4 does not say: a session the engine
+        # named has had a turn, and nothing in v0.4 has logged it.
+        work_since_log = (
+            record.work_since_log
+            if record.work_since_log is not None
+            else record.session_id is not None and record.logged_at is None and not record.logged
+        )
         chat = cls(
             record.chat,
             Path(record.folder),
@@ -370,7 +397,9 @@ class Chat:
             logged=record.logged,
             parent=record.parent,
             compactions=record.compactions,
-            context_percent=record.context_percent,
+            # v0.35: an older index's percent was of another scale; the next turn reads a new one.
+            context_percent=record.context_percent if record.context_whole else None,
+            context_compact_percent=record.context_compact_percent if record.context_whole else None,
             mode=record.mode,
             allows=record.allows,
             permissions=record.permissions,
@@ -379,13 +408,8 @@ class Chat:
             last_reply=record.last_reply,
             thread=record.thread,
             prompt=record.prompt,
-            # An index from before v0.4 does not say: a session the engine
-            # named has had a turn, and nothing in v0.4 has logged it.
-            work_since_log=(
-                record.work_since_log
-                if record.work_since_log is not None
-                else record.session_id is not None and record.logged_at is None and not record.logged
-            ),
+            work_since_log=work_since_log,
+            work_since=record.work_since or record.last_reply or record.created,
         )
         chat.restored = record.session_id is not None
         return chat

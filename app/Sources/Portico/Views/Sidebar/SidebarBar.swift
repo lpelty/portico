@@ -44,6 +44,7 @@ struct SidebarBar: View {
 
     private func column(marks: [SidebarBarMark], meter: Bool) -> some View {
         let percent = meter ? model.sidebarBarContextChat.flatMap { model.contextPercent(for: $0) } : nil
+        let compactPercent = model.sidebarBarContextChat.flatMap { model.contextCompactPercent(for: $0) }
         let hasTop = !marks.isEmpty || model.sidebarBarShowsNewThread
         return VStack(spacing: 0) {
             VStack(spacing: SidebarBarPresentation.markGap) {
@@ -69,7 +70,7 @@ struct SidebarBar: View {
                 rule.padding(.top, 7)
             }
             if let percent {
-                BarContextMeter(percent: percent)
+                BarContextMeter(percent: percent, compactPercent: compactPercent)
                     .padding(.top, 13)
                 rule.padding(.top, 10)
             }
@@ -226,9 +227,11 @@ private struct BarIconButton: View {
 }
 
 /// The bar's upright context meter (CD3): 6 by 56, filling from the
-/// bottom, the figure under it. A low value keeps a visible fill.
+/// bottom, the figure under it. A low value keeps a visible fill. v0.35:
+/// a mark where summarizing happens, and both numbers in its tooltip.
 struct BarContextMeter: View {
     let percent: Double
+    var compactPercent: Double? = nil
 
     var body: some View {
         let size = SidebarBarPresentation.meterSize
@@ -239,14 +242,23 @@ struct BarContextMeter: View {
                     .frame(height: SidebarBarPresentation.meterFill(percent: percent))
             }
             .frame(width: size.width, height: size.height)
-            Text("\(Int(percent.rounded()))%")
+            .overlay(alignment: .bottom) {
+                if let mark = ContextMeterPresentation.mark(compactPercent: compactPercent, length: size.height) {
+                    Rectangle().fill(Theme.text3)
+                        .frame(width: Theme.meterMarkLength, height: Theme.meterMarkThickness)
+                        .offset(y: Theme.meterMarkThickness / 2 - mark)
+                }
+            }
+            Text(ContextMeterPresentation.figure(percent))
                 .scaledFont(11, monospacedDigit: true)
                 .foregroundStyle(Theme.text3)
                 .lineLimit(1)
                 .fixedSize()
         }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Context \(Int(percent.rounded())) percent")
+        .tip(ContextMeterPresentation.tip(percent: percent, compactPercent: compactPercent), beside: SidebarBarPresentation.tipGap)
     }
 }
 
