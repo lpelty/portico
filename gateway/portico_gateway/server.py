@@ -4357,8 +4357,8 @@ class GatewayServer:
 
     async def on_update_check(self, msg: UpdateCheck, conn: ServerConnection) -> None:
         """Check for an update now (v0.35.2). Runs as a task: a check may take as long as any deployment command."""
-        if not self.config.update.check:
-            raise ProtocolError("update.not_configured", "this deployment has no update check")
+        if not (self.config.update.check and self.config.update.run):
+            raise ProtocolError("update.not_configured", "this deployment has no update check, or no update command")
         self._spawn(self._update_check_task(msg, conn), name="portico-update-check-now")
 
     async def _update_check_task(self, msg: UpdateCheck, conn: ServerConnection) -> None:

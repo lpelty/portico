@@ -7,6 +7,7 @@ engine behind every chat is the scripted ``FakeEngine`` from ``conftest``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 from collections.abc import AsyncIterator
@@ -399,6 +400,18 @@ async def test_the_person_can_check_for_an_update_now(state_dir: StateDir, tmp_p
         [again] = await ask("u-3")  # the same version is answered again, though not announced again
         assert isinstance(again, UpdateChecked) and again.version == "0.3.1"
 
+        async def attach_again() -> list:
+            nonlocal conn
+            await conn.close()
+            conn = await connect(ws_url(srv, srv.token))
+            await conn.send(dump(HelloClient(ts=TS, app_version="0.35.2")))
+            got = [parse_server(await conn.recv()) for _ in range(3)]  # hello, chat.list, services.status
+            with contextlib.suppress(TimeoutError):
+                got.append(parse_server(await asyncio.wait_for(conn.recv(), 0.5)))
+            return got
+
+        assert isinstance((await attach_again())[-1], UpdateAvailable)
+
         script.write_text("echo 'could not reach the server' >&2; exit 7")
         [failed] = await ask("u-4")
         assert isinstance(failed, Error) and failed.code == "update.check_failed"
@@ -408,6 +421,7 @@ async def test_the_person_can_check_for_an_update_now(state_dir: StateDir, tmp_p
         script.write_text("exit 1")
         [gone] = await ask("u-5")
         assert isinstance(gone, UpdateChecked) and gone.version is None and srv.update_version is None
+        assert not any(isinstance(m, UpdateAvailable) for m in await attach_again())
         await conn.close()
     finally:
         await srv.shutdown()
@@ -431,7 +445,7 @@ async def test_no_update_check_is_offered_without_both_commands(state_dir: State
     for update in ({}, {"check": "true"}, {"run": "true"}):
         hello = hello_for(make_config(update=update), gateway_version="x", epoch="e")
         assert "update.check" not in hello.capabilities, update
-    srv = make_server(state_dir, make_config())
+    srv = make_server(state_dir, make_config(update={"check": "exit 1"}))
     await srv.serve(0)
     try:
         conn = await connect(ws_url(srv, srv.token))

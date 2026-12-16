@@ -109,6 +109,20 @@ final class UpdateCheckTests: XCTestCase {
         XCTAssertEqual(model.updateAlert, .failed(UpdateCheckPresentation.gatewayStopped))
     }
 
+    func testAServicesCheckCutOffByARestartStillSaysWhyOnceReconnected() {
+        let (model, sent) = connected()
+        model.checkForUpdate(from: .services)
+        model.servicesMenuClosed()
+        model.setConnection(.disconnected)
+        model.setConnection(.connecting)
+        model.setConnection(.connected)
+        model.apply(.hello(hello(offers: true)))
+        XCTAssertEqual(model.updateCheck, .failed(UpdateCheckPresentation.gatewayStopped), "read when the menu opens")
+        model.checkForUpdate(from: .services)
+        XCTAssertEqual(sent.checks.count, 2, "and the check can be asked again")
+        XCTAssertTrue(model.checkingForUpdate)
+    }
+
     func testTheFramesReadAsTheGatewayWritesThem() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

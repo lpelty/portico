@@ -857,12 +857,15 @@ extension View {
             case .upToDate: EmptyView()
             }
         }
-        // Asked from the menu bar with Settings in front: the answer is in this window.
+        // Asked from the menu bar with Settings in front, or this window in the Dock: the answer is here.
         .onChange(of: model.updateAlert) { _, shown in
             guard shown != nil else { return }
-            NSApp.windows.first {
-                $0.canBecomeMain && $0.isVisible && $0.identifier?.rawValue.contains("Settings") != true
-            }?.makeKeyAndOrderFront(nil)
+            let window = NSApp.windows.first {
+                $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized)
+                    && $0.identifier?.rawValue.contains("Settings") != true
+            }
+            if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+            window?.makeKeyAndOrderFront(nil)
         }
     }
 }

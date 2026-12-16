@@ -1259,7 +1259,8 @@ final class AppModel: ObservableObject {
             restartingAll = nil
             lastRestartAllId = nil
             restartAllError = nil
-            updateCheck = nil
+            // A check this gateway was not asked for; why one was cut off stays for the menu to say.
+            endUpdateCheck()
             // Settings' MCP servers are asked for afresh (v0.18).
             resetMcpServers()
             resetPlugins()
