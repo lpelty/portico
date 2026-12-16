@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.35.3 (2026-12-16)
+
+The updater's window after a failed update (PORT-142).
+
+- **What failed is at the top.** Each line of the output that starts
+  with ✗, with the `fix:` line after it, shows above the log. Before,
+  it could be scrolled out of view above the update's closing lines.
+- **Retry update** runs the update again in the same window, and is
+  now the main button. Opening the app as it is comes second.
+- **Copy output** copies the whole log. The log can also be selected
+  across lines, which it could not be before.
+
 ## v0.35.2 (2026-12-16)
 
 - **Check for updates when you want to**, not only at the six-hourly

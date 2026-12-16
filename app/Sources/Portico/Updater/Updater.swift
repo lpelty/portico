@@ -6,8 +6,8 @@ import Foundation
 /// that runs `<gateway command> update` — which stops a running gateway,
 /// runs the deployment's `update.run` and exits with its code — showing its
 /// output as it comes. On success it reopens the app (without `--update`)
-/// and quits; on failure it keeps the window with the log and an Open
-/// button. Portico owns the window and the relaunch; the deployment owns
+/// and quits; on failure it keeps the window with the log, what failed
+/// above it, and Retry, Copy output and Open (v0.35.3). Portico owns the window and the relaunch; the deployment owns
 /// the commands.
 enum Updater {
     static let flag = "--update"
@@ -169,6 +169,44 @@ enum Updater {
     }
 }
 
+/// What a failed update's window says (v0.35.3). Pure, so it is tested without a window.
+enum UpdateFailure {
+    /// The most problems shown above the log; the log has them all.
+    static let shown = 4
+
+    /// What the command itself marked as failed: each line that starts with ✗, with the
+    /// `fix:` line right after it when there is one. A line said twice counts once, with the
+    /// first `fix:` line either of them had.
+    static func problems(in lines: [String]) -> [String] {
+        var found: [(line: String, fix: String?)] = []
+        for (index, line) in lines.enumerated() {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            guard text.hasPrefix("✗") else { continue }
+            var fix: String?
+            if index + 1 < lines.count {
+                let next = lines[index + 1].trimmingCharacters(in: .whitespaces)
+                if next.hasPrefix("fix:") { fix = next }
+            }
+            if let seen = found.firstIndex(where: { $0.line == text }) {
+                found[seen].fix = found[seen].fix ?? fix
+            } else {
+                found.append((text, fix))
+            }
+        }
+        return found.map { problem in problem.fix.map { "\(problem.line)\n\($0)" } ?? problem.line }
+    }
+
+    static func more(_ count: Int) -> String? {
+        count > shown ? "\(count - shown) more in the output below" : nil
+    }
+
+    static let footer = "Retry the update, or copy the output if you need help with it."
+
+    static let retry = "Retry update"
+    static let copy = "Copy output"
+    static let copied = "Copied"
+}
+
 /// Runs the update command and collects its output, line by line, for the
 /// updater window.
 @MainActor
@@ -183,6 +221,9 @@ final class UpdateRunner: ObservableObject {
 
     @Published private(set) var lines: [String] = []
     @Published private(set) var state: State = .idle
+
+    /// The whole output as one text: what the window shows and Copy output copies.
+    var output: String { lines.joined(separator: "\n") }
 
     private let resolve: () throws -> URL
     private let arguments: [String]
@@ -218,7 +259,8 @@ final class UpdateRunner: ObservableObject {
     }
 
     /// Run the command to its end; stdout and stderr arrive in `lines` as
-    /// they are written. Returns the final state.
+    /// they are written. Returns the final state. Run again (Retry update),
+    /// it starts over with an empty log.
     @discardableResult
     func run() async -> State {
         guard state != .running else { return state }

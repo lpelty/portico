@@ -149,6 +149,48 @@ final class UpdateAndStaleConfigTests: XCTestCase {
         XCTAssertEqual(runner.lines.last, "The update exited with code 3.")
     }
 
+    // MARK: - after a failed update (v0.35.3)
+
+    /// Shaped like a failed update a person reported (2026-12-16): the line that mattered was above all the rest.
+    func testWhatFailedIsFoundAboveTheClosingLines() {
+        let lines = [
+            "$ /x/portico-gateway update", "✓ code pulled",
+            "  ✗ memory-search models — still not complete after the download", "    fix: run the download again",
+            "Next: restart", "✗ services — one is down", "Next: restart",
+            "✗ services — one is down", "The update exited with code 1.",
+        ]
+        XCTAssertEqual(UpdateFailure.problems(in: lines), [
+            "✗ memory-search models — still not complete after the download\nfix: run the download again",
+            "✗ services — one is down",
+        ])
+        XCTAssertEqual(UpdateFailure.problems(in: ["something broke", "fix: nothing to go with", "a ✗ inside a line"]), [])
+        XCTAssertEqual(UpdateFailure.problems(in: ["✗ last line"]), ["✗ last line"])
+        XCTAssertEqual(UpdateFailure.problems(in: ["✗ a", "fix: b", "Next", "✗ a"]), ["✗ a\nfix: b"], "said again at the end")
+        XCTAssertEqual(UpdateFailure.problems(in: ["✗ a", "✗ c", "✗ a", "fix: b"]), ["✗ a\nfix: b", "✗ c"])
+        XCTAssertNil(UpdateFailure.more(UpdateFailure.shown))
+        XCTAssertEqual(UpdateFailure.more(UpdateFailure.shown + 2), "2 more in the output below")
+    }
+
+    /// What Retry update relies on; the button itself was pressed in a running window.
+    func testTheRunnerRunsAgainWithAFreshLog() async throws {
+        let mark = FileManager.default.temporaryDirectory.appendingPathComponent("portico-retry-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: mark) }
+        let script = try script("""
+            if [ -f '\(mark.path)' ]; then echo second try; exit 0; fi
+            touch '\(mark.path)'; echo '✗ first try'; printf 'cut off'; exit 1
+
+            """)
+        let runner = UpdateRunner(resolve: { script }, environment: ["PATH": "/usr/bin:/bin"], waitFor: nil)
+        let first = await runner.run()
+        XCTAssertEqual(first, .failed(1))
+        XCTAssertEqual(UpdateFailure.problems(in: runner.lines), ["✗ first try"])
+        XCTAssertTrue(runner.output.hasSuffix("✗ first try\ncut off\nThe update exited with code 1."), runner.output)
+        let second = await runner.run()
+        XCTAssertEqual(second, .succeeded)
+        XCTAssertEqual(Array(runner.lines.dropFirst()), ["second try"], "nothing of the first try is left")
+        XCTAssertEqual(UpdateFailure.problems(in: runner.lines), [])
+    }
+
     func testRunnerWithNoCommandSaysSo() async {
         let runner = UpdateRunner(resolve: { throw GatewaySupervisor.SupervisorError.commandNotFound(["/nowhere/portico-gateway"]) })
         let state = await runner.run()

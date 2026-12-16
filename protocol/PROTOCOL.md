@@ -2840,7 +2840,10 @@ for the reference gateway, not protocol messages.
 - `update` — stops a running gateway (as `stop`), then runs config
   `update.run` with `/bin/sh -c`, its output (stdout and stderr) streamed
   to stdout; exits with its exit code, 2 when no update command is
-  configured. It does not start the gateway again: the app does.
+  configured. It does not start the gateway again: the app does. When it
+  fails, the app's updater window shows above the log the output lines that
+  start with `✗` (leading spaces allowed), each with a `fix:` line right
+  after it: each line once, the first four (v0.35.3).
 - `config-value <dotted.key>` — prints one config value (`brand.name`,
   `brand.app_icon`, `update.run`...) or nothing when it is unset or not a
   key; exit 0. A config file that does not load: its reason on stderr,
