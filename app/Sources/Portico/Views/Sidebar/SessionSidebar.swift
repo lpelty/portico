@@ -366,26 +366,25 @@ struct SessionCard: View {
         NudgePresentation.sentence(workSince: summary.workSince, canLog: canLog)
     }
 
-    @ViewBuilder
+    /// Always there (v0.35.4): with no reading, an empty track and a dash.
     private var contextRow: some View {
-        if let percent = model.contextPercent(for: chat) {
-            let compactions = model.compactions(for: chat)
-            let mark = model.contextCompactPercent(for: chat)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(compactions > 0 ? "Context · summarized \(compactions)×" : "Context")
-                        .scaledFont(12)
-                        .foregroundStyle(Theme.text3)
-                    Spacer(minLength: 0)
-                    Text(ContextMeterPresentation.figure(percent))
-                        .scaledFont(12, monospacedDigit: true)
-                        .foregroundStyle(Theme.text2)
-                }
-                ContextMeter(percent: percent, compactPercent: mark)
+        let percent = model.contextPercent(for: chat)
+        let compactions = model.compactions(for: chat)
+        let mark = percent == nil ? nil : model.contextCompactPercent(for: chat)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(compactions > 0 ? "Context · summarized \(compactions)×" : "Context")
+                    .scaledFont(12)
+                    .foregroundStyle(Theme.text3)
+                Spacer(minLength: 0)
+                Text(ContextMeterPresentation.figure(percent))
+                    .scaledFont(12, monospacedDigit: true)
+                    .foregroundStyle(Theme.text2)
             }
-            .contentShape(Rectangle())
-            .tip(ContextMeterPresentation.tip(percent: percent, compactPercent: mark))
+            ContextMeter(percent: percent, compactPercent: mark)
         }
+        .contentShape(Rectangle())
+        .tip(ContextMeterPresentation.tip(percent: percent, compactPercent: mark))
     }
 
     @ViewBuilder
@@ -588,7 +587,7 @@ struct SessionCard: View {
 /// The card's thin context meter: a track, a fill to `percent` and, v0.35,
 /// a mark where summarizing happens. One colour at every level.
 struct ContextMeter: View {
-    let percent: Double
+    let percent: Double?
     var compactPercent: Double? = nil
 
     var body: some View {
@@ -606,7 +605,7 @@ struct ContextMeter: View {
             }
         }
         .frame(height: Theme.meterHeight)
-        .accessibilityLabel("Context \(Int(percent.rounded())) percent")
+        .accessibilityLabel(ContextMeterPresentation.spoken(percent))
     }
 }
 

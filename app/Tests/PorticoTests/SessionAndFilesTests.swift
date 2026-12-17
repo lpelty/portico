@@ -333,6 +333,12 @@ final class SessionAndFilesTests: XCTestCase {
         XCTAssertEqual(ContextMeterPresentation.mark(compactPercent: 40, length: 200, thickness: 2), 80)
         XCTAssertEqual(ContextMeterPresentation.mark(compactPercent: 100, length: 200, thickness: 2), 199)
         XCTAssertNil(ContextMeterPresentation.mark(compactPercent: nil, length: 200))
+        // v0.35.4: with no reading the meter still shows, empty.
+        XCTAssertEqual(ContextMeterPresentation.figure(nil), "–")
+        XCTAssertEqual(ContextMeterPresentation.fill(percent: nil, length: 200, minimum: 4), 0)
+        XCTAssertEqual(ContextMeterPresentation.tip(percent: nil, compactPercent: 36.7), "No context reading yet")
+        XCTAssertEqual(ContextMeterPresentation.spoken(nil), "Context, no reading yet")
+        XCTAssertEqual(ContextMeterPresentation.spoken(35.2), "Context 35 percent")
     }
 
     func testAnIdleSummaryHasItsOwnWordsAndCounts() throws {

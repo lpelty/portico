@@ -1209,7 +1209,7 @@ class StatusSet(Envelope):
 
 
 class ContextUsage(Envelope):
-    """How full the model's whole context window is, after each turn.
+    """How full the model's whole context window is, after each turn and (v0.35.4) when restored at start.
 
     v0.35: ``percent`` is of the whole window (absent when the window is not
     known); ``compact_percent`` is where summarizing happens on that scale

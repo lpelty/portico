@@ -596,7 +596,7 @@ async def test_sdk_engine_context_usage_is_of_the_models_whole_window() -> None:
     assert await engine.context_usage() is None, "no client yet: unavailable"
     engine._client = Client()  # type: ignore[assignment]
     unknown = await engine.context_usage()
-    assert unknown == (None, "claude-opus-5-5[1m]", None, 352_000, True), "no result yet: the window is not known"
+    assert unknown == (88.0, "claude-opus-5-5[1m]", 91.8, 352_000, True), "no result yet: the engine's own window"
 
     engine._note_result(a_result({
         "claude-haiku-5-5": {"contextWindow": 200_000},
@@ -609,7 +609,8 @@ async def test_sdk_engine_context_usage_is_of_the_models_whole_window() -> None:
     answer.update(totalTokens=1_200_000)
     assert (await engine.context_usage()).percent == 100.0  # type: ignore[union-attr]
     answer.update(model="another-model")
-    assert (await engine.context_usage()).percent is None, "never another model's window"  # type: ignore[union-attr]
+    answer.update(totalTokens=100_000)
+    assert (await engine.context_usage()).percent == 25.0, "never another model's window"  # type: ignore[union-attr]
 
 
 def test_the_cache_lifetime_is_the_last_one_written() -> None:

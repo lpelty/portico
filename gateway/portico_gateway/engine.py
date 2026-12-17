@@ -214,6 +214,14 @@ class ContextReading(NamedTuple):
     auto_compact: bool = False
 
 
+class ContextWindow(NamedTuple):
+    """v0.35.4: what a session resumed now is measured on: its model, that model's whole window, the summary point."""
+
+    model: str | None
+    window: int
+    compact_at: int | None = None
+
+
 @runtime_checkable
 class EngineCallbacks(Protocol):
     async def on_event(self, event: ServerMessage) -> None: ...
@@ -1417,15 +1425,17 @@ def one_hour_cache(usage: Any) -> bool | None:
 def context_reading(usage: Mapping[str, Any], windows: Mapping[str, int]) -> ContextReading:
     """``get_context_usage``'s answer on the scale of the model's whole window.
 
-    A model no result has named has no known window: no percent and no mark,
-    never the engine's own percentage, which is of another scale.
+    A model no result has named is measured on the window the engine itself
+    reports (v0.35.4: the meter never goes away because a result did not say);
+    with ``autoCompactWindow`` set that is the setting, so it reads higher.
+    Never another model's window.
     """
     named = usage.get("model")
     model = named if isinstance(named, str) and named else None
     raw = usage.get("totalTokens")
     tokens = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0 else None
     auto = usage.get("isAutoCompactEnabled") is True
-    window = windows.get(model) if model else None
+    window = (windows.get(model) if model else None) or _count(usage.get("rawMaxTokens"))
     if window is None or tokens is None:
         return ContextReading(None, model, None, tokens, auto)
     point = _count(usage.get("autoCompactThreshold")) if auto else None
@@ -1556,8 +1566,8 @@ def agent_commands(raw: Any) -> list[AgentCommand]:
 # --- the SDK adapter -------------------------------------------------------------
 
 
-def with_hooks_disabled(settings: str | None) -> str:
-    """``settings`` (the SDK's JSON string, or none) with ``disableAllHooks`` on, for the model probe only.
+def with_hooks_disabled(settings: str | None, **more: Any) -> str:
+    """``settings`` (the SDK's JSON string, or none) with ``disableAllHooks`` (and ``more``) on, for a probe only.
 
     The SDK's ``settings`` is a JSON string or a settings file path; either
     is read and merged, so the setting is added rather than replacing them.
@@ -1573,7 +1583,7 @@ def with_hooks_disabled(settings: str | None) -> str:
                 loaded = {}
         if isinstance(loaded, dict):
             merged.update(loaded)
-    merged["disableAllHooks"] = True
+    merged.update(more, disableAllHooks=True)
     return json.dumps(merged)
 
 
@@ -1848,6 +1858,43 @@ class SDKEngine:
                 log.debug("model probe: disconnect failed: %s", e)
         return model_choices(info.get("models") if isinstance(info, Mapping) else None)
 
+    @staticmethod
+    async def probe_context(
+        folder: Path, setting_sources: list[str], model: str | None = None, claude_settings: str | None = None
+    ) -> ContextWindow | None:
+        """v0.35.4: the window a session resumed in ``folder`` would have, with no session and no message.
+
+        Connects as ``probe_models`` does, hooks off. With auto-compact on, the window
+        the engine reports may be a summarizing limit (``autoCompactWindow``, or a
+        default of the model's); asked again with it off it reports the model's own
+        (measured on Claude Code 2.1.310).
+        """
+
+        async def read(**more: Any) -> Mapping[str, Any]:
+            options = build_options(
+                folder, None, setting_sources, _ProbeCallbacks(), model=model, claude_settings=claude_settings
+            )
+            options.settings = with_hooks_disabled(options.settings, **more)
+            client = ClaudeSDKClient(options)
+            try:
+                await client.connect()
+                return await client.get_context_usage()
+            finally:
+                try:
+                    await client.disconnect()
+                except Exception as e:
+                    log.debug("context probe: disconnect failed: %s", e)
+
+        usage = await read()
+        window = _count(usage.get("rawMaxTokens"))
+        if usage.get("isAutoCompactEnabled") is True:
+            window = _count((await read(autoCompactEnabled=False)).get("rawMaxTokens")) or window
+        if window is None:
+            return None
+        named = usage.get("model")
+        point = _count(usage.get("autoCompactThreshold")) if usage.get("isAutoCompactEnabled") is True else None
+        return ContextWindow(named if isinstance(named, str) and named else None, window, point)
+
     async def set_model(self, value: str | None) -> None:
         """The SDK's ``set_model`` while connected; remembered for a later ``start`` either way."""
         if self._client is not None:
@@ -2077,6 +2124,50 @@ def _line_time(raw: bytes) -> tuple[str, str] | None:
 
     uid, stamp = field(_UUID_FIELD), field(_TIMESTAMP_FIELD)
     return (uid, stamp) if uid is not None and stamp is not None else None
+
+
+def transcript_tokens(session_id: str | None, folder: Path) -> int | None:
+    """v0.35.4: how many tokens the session's context held when its transcript ended; ``None`` when it does not say.
+
+    The last reply's usage on the main thread, or what a later summary left
+    (``postTokens``). A failure is ``None``: the next turn reads it anyway.
+    """
+    if not session_id:
+        return None
+    tokens: int | None = None
+    try:
+        path = _session_file(session_id, folder)
+        if path is None:
+            return None
+        with open(path, "rb") as f:
+            for raw in f:
+                if b'"usage"' not in raw and b'"compact_boundary"' not in raw:
+                    continue
+                try:
+                    entry = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict):
+                    # A summary that does not say what it left makes the earlier size wrong, not current.
+                    kept = None if entry.get("subtype") == "compact_boundary" else tokens
+                    tokens = _entry_tokens(entry) or kept
+    except Exception:
+        log.warning("could not read the context size from the transcript of session %s", session_id)
+        return None
+    return tokens
+
+
+def _entry_tokens(entry: Mapping[str, Any]) -> int | None:
+    """The context's size after one transcript entry, when the entry says."""
+    if entry.get("subtype") == "compact_boundary":
+        meta = entry.get("compactMetadata")
+        return _count(meta.get("postTokens")) if isinstance(meta, Mapping) else None
+    message = entry.get("message")
+    usage = message.get("usage") if isinstance(message, Mapping) else None
+    if entry.get("type") != "assistant" or entry.get("isSidechain") is True or not isinstance(usage, Mapping):
+        return None
+    parts = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+    return sum(_count(usage.get(k)) or 0 for k in parts) or None
 
 
 def transcript_times(session_id: str | None, folder: Path) -> dict[str, str]:

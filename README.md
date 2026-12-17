@@ -314,8 +314,8 @@ If it fails, times out, prints anything else, or prints a number Portico
 has already passed, Portico uses its own counter and logs one line saying
 why. After a deployment's number, Portico's counter carries on from it.
 
-After every turn the gateway reports how full the agent's context is
-(`context.usage`); when the agent summarizes earlier conversation to make
+After every turn, and at start for a session that has no reading, the
+gateway reports how full the agent's context is (`context.usage`); when the agent summarizes earlier conversation to make
 room, the app is told (`chat.compacted`) and the record counts it.
 
 **The context meter** (v0.35) shows the share of the model's whole context
