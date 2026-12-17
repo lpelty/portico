@@ -138,8 +138,6 @@ SPACES_PROMPT = (
 )
 # The longest the adapter waits for the engine's context reading.
 CONTEXT_USAGE_TIMEOUT = 10.0
-# v0.35.4: ``autocompactSource`` when the window in the engine's context reading is the model's own.
-MODEL_WINDOW_SOURCES = frozenset({"auto", "model-default"})
 DEFAULT_DENY_MESSAGE = "denied by the user"
 SUMMARY_LIMIT = 80
 # v0.11 (item 66): the longest one-line description a command carries to the
@@ -1866,9 +1864,9 @@ class SDKEngine:
     ) -> ContextWindow | None:
         """v0.35.4: the window a session resumed in ``folder`` would have, with no session and no message.
 
-        Connects as ``probe_models`` does, hooks off. When something other than the
-        model set the window (``autoCompactWindow``), the engine reports that in its
-        place; asked again with auto-compact off it reports the model's own
+        Connects as ``probe_models`` does, hooks off. With auto-compact on, the window
+        the engine reports may be a summarizing limit (``autoCompactWindow``, or a
+        default of the model's); asked again with it off it reports the model's own
         (measured on Claude Code 2.1.310).
         """
 
@@ -1889,7 +1887,7 @@ class SDKEngine:
 
         usage = await read()
         window = _count(usage.get("rawMaxTokens"))
-        if usage.get("autocompactSource") not in MODEL_WINDOW_SOURCES:
+        if usage.get("isAutoCompactEnabled") is True:
             window = _count((await read(autoCompactEnabled=False)).get("rawMaxTokens")) or window
         if window is None:
             return None
@@ -2150,7 +2148,9 @@ def transcript_tokens(session_id: str | None, folder: Path) -> int | None:
                 except ValueError:
                     continue
                 if isinstance(entry, dict):
-                    tokens = _entry_tokens(entry) or tokens
+                    # A summary that does not say what it left makes the earlier size wrong, not current.
+                    kept = None if entry.get("subtype") == "compact_boundary" else tokens
+                    tokens = _entry_tokens(entry) or kept
     except Exception:
         log.warning("could not read the context size from the transcript of session %s", session_id)
         return None

@@ -39,6 +39,7 @@ def transcript(path: Path, *entries: dict[str, Any]) -> Path:
         ([said(285_000), {"type": "assistant", "message": {"model": "<synthetic>", "usage": {"input_tokens": 0}}}], 285_000),
         ([said(968_000), summarized(32_499)], 32_499),
         ([said(968_000), summarized(32_499), said(40_000)], 40_000),
+        ([said(968_000), {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "auto"}}], None),
         ([{"type": "user", "message": {"content": "hi"}}], None),
     ],
 )
@@ -96,14 +97,9 @@ def fake_client(monkeypatch: pytest.MonkeyPatch, source: str, window: int) -> li
     return seen
 
 
-async def test_the_models_own_window_is_read_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    seen = fake_client(monkeypatch, "model-default", 1_000_000)
-    assert await SDKEngine.probe_context(tmp_path, [], model="opus") == ContextWindow("m", 1_000_000, 967_000)
-    assert seen == ["connect", "disconnect"]
-
-
-async def test_a_set_window_is_seen_past(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    seen = fake_client(monkeypatch, "settings", 400_000)
+@pytest.mark.parametrize("source", ["settings", "model-default"])
+async def test_a_summarizing_limit_is_seen_past(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str) -> None:
+    seen = fake_client(monkeypatch, source, 400_000)
     assert await SDKEngine.probe_context(tmp_path, [], model="opus") == ContextWindow("m", 1_000_000, 367_000)
     assert seen == ["connect", "disconnect", "connect", "off", "disconnect"]
 
@@ -160,35 +156,56 @@ async def test_a_session_without_a_reading_gets_one_at_start(
         await srv.shutdown()
 
 
-async def test_a_failure_leaves_the_session_as_it_was(state_dir: StateDir, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("portico_gateway.server.transcript_tokens", lambda *_: 285_000)
+@pytest.mark.parametrize(("error", "said_why"), [(RuntimeError("broken"), "broken"), (TimeoutError(), "TimeoutError")])
+async def test_a_failure_leaves_the_session_as_it_was(
+    state_dir: StateDir, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    error: Exception, said_why: str,
+) -> None:
+    monkeypatch.setattr("portico_gateway.server.transcript_tokens", lambda sid, _: 285_000 if sid else None)
     index(state_dir, tmp_path)
-    srv = await start_server(state_dir, RestoringFactory(error=RuntimeError("broken")))
+    factory = RestoringFactory(error=error)
+    srv = await start_server(state_dir, factory)
     try:
         await settled(srv)
-        assert srv.registry.get(1).context_percent is None
+        assert factory.asked and srv.registry.get(1).context_percent is None
+        assert any("context window" in r.message and r.message.endswith(said_why) for r in caplog.records)
     finally:
         await srv.shutdown()
 
 
-async def test_a_turns_reading_made_meanwhile_is_kept(state_dir: StateDir, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("portico_gateway.server.transcript_tokens", lambda *_: 285_000)
+@pytest.mark.parametrize("model_changed", [False, True])
+async def test_what_changed_meanwhile_wins(
+    state_dir: StateDir, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_changed: bool
+) -> None:
+    monkeypatch.setattr("portico_gateway.server.transcript_tokens", lambda sid, _: 285_000 if sid else None)
     index(state_dir, tmp_path)
     factory = RestoringFactory()
-    gate = asyncio.Event()
+    started, gate = asyncio.Event(), asyncio.Event()
     answer = factory.probe_context
 
     async def held(*args: Any, **kwargs: Any) -> ContextWindow | None:
+        started.set()
         await gate.wait()
         return await answer(*args, **kwargs)
 
     factory.probe_context = held  # type: ignore[method-assign]
     srv = await start_server(state_dir, factory)
     try:
+        await asyncio.wait_for(started.wait(), 5)
+        sent: list[Any] = []
+
+        async def broadcast(frame: Any) -> None:
+            sent.append(frame)
+
+        monkeypatch.setattr(srv, "broadcast", broadcast)
         srv.registry.get(1).context_percent = 30.0
+        if model_changed:
+            srv.registry.record_model("other")
         gate.set()
         await settled(srv)
-        assert srv.registry.get(1).context_percent == 30.0
+        assert factory.asked and srv.registry.get(1).context_percent == 30.0
+        assert srv.registry.get(5).context_percent == (None if model_changed else 28.5)
+        assert [(f.type, f.chat) for f in sent if f.type == "context.usage"] == ([] if model_changed else [("context.usage", 5)])
     finally:
         await srv.shutdown()
 

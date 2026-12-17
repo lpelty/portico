@@ -2877,22 +2877,23 @@ class GatewayServer:
                 if tokens is not None:
                     waiting.setdefault(chat.folder, []).append((chat, tokens))
         for folder, chats in waiting.items():
+            model = self.registry.model
             try:
                 found = await asyncio.wait_for(
                     self.engine_factory.probe_context(  # type: ignore[attr-defined]
                         folder, list(self.config.setting_sources),
-                        model=self.registry.model, claude_settings=self.config.claude_settings,
+                        model=model, claude_settings=self.config.claude_settings,
                     ),
                     self.model_probe_timeout,
                 )
             except Exception as e:
-                log.warning("could not read the context window for %s at start: %s", folder, e or type(e).__name__)
+                log.warning("could not read the context window for %s at start: %s", folder, str(e) or type(e).__name__)
                 continue
-            if found is None:
-                continue
+            if found is None or self.registry.model != model:
+                continue  # the person changed the model meanwhile: the next turn reads it
             for chat, tokens in chats:
-                if chat.context_percent is not None:
-                    continue  # a turn ended meanwhile and read its own
+                if chat.context_percent is not None or chat.ended is not None:
+                    continue  # a turn ended meanwhile and read its own, or the session did
                 await self._keep_reading(chat, context_reading(
                     {
                         "model": found.model, "totalTokens": tokens, "rawMaxTokens": found.window,
