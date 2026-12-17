@@ -185,6 +185,7 @@ from .config import MODELS_CAPABILITY, SPACES_CAPABILITY, Config, ConfigError, C
 from .engine import (
     READ_ONLY_TOOLS,
     STILL_LOADING_TEXT,
+    ContextReading,
     Engine,
     PermissionDecision,
     QuestionDeclined,
@@ -201,7 +202,9 @@ from .engine import (
     SIGNIN_CONTINUED_TEXT,
     history_events,
     read_history,
+    context_reading,
     transcript_times,
+    transcript_tokens,
 )
 from . import idle as idle_mod
 from . import signin as signin_mod
@@ -1244,6 +1247,7 @@ class GatewayServer:
         # v0.15 (amended 11-02): how long the gateway-start model probe may take.
         self.model_probe_timeout = MODEL_PROBE_TIMEOUT
         self._probe_task: asyncio.Task[None] | None = None
+        self._restore_task: asyncio.Task[None] | None = None
         self._next_number_preview: int | None = None
         # The deployment's services (v0.4); started with ``serve``. v0.8: a
         # plug-in's hooks, else ``[deployment]``, give one status and one
@@ -1495,6 +1499,8 @@ class GatewayServer:
         self._spawn(self._watch_idle(), name="portico-idle")
         if callable(getattr(self.engine_factory, "probe_models", None)):
             self._probe_task = self._spawn(self._probe_models(), name="portico-model-probe")
+        if callable(getattr(self.engine_factory, "probe_context", None)):
+            self._restore_task = self._spawn(self._restore_context(), name="portico-context-restore")
         print(f"{READY_PREFIX} port={self.port}", flush=True)
         log.info("listening on %s:%d epoch=%s", HOST, self.port, self.epoch)
         return self.port
@@ -1512,10 +1518,10 @@ class GatewayServer:
         self.team.close()
         for task in list(self._tasks):
             task.cancel()
-        probe, self._probe_task = self._probe_task, None
-        if probe is not None:
-            # Its client disconnects as it is cancelled: let that finish first.
-            await asyncio.gather(probe, return_exceptions=True)
+        probes = [t for t in (self._probe_task, self._restore_task) if t is not None]
+        self._probe_task = self._restore_task = None
+        # Their clients disconnect as they are cancelled: let that finish first.
+        await asyncio.gather(*probes, return_exceptions=True)
         for chat in self.registry.chats():
             await self._end_signin(chat, tell=False)
             await self.cards.cancel_all(chat, "gateway stopping", self.emit)
@@ -2840,6 +2846,10 @@ class GatewayServer:
             return
         if usage is None or chat.engine is not engine:
             return
+        await self._keep_reading(chat, usage)
+
+    async def _keep_reading(self, chat: Chat, usage: ContextReading) -> None:
+        """Put a context reading on the record and send it."""
         model = usage.model
         chat.context_percent, chat.context_compact_percent = usage.percent, usage.compact_percent
         chat.context_tokens, chat.auto_compact = usage.tokens, usage.auto_compact
@@ -2852,6 +2862,44 @@ class GatewayServer:
                 model=model, model_name=friendly_model_name(model, environ),
             )
         )
+
+    async def _restore_context(self) -> None:
+        """v0.35.4: at start, a reading for each session that has a transcript and no reading; no message is sent.
+
+        An index from before v0.35 has percentages of another scale, so they were dropped.
+        The tokens are the transcript's; the window is that of the model the session would
+        resume on, asked once for each folder. A failure leaves it to the next turn.
+        """
+        waiting: dict[Path, list[tuple[Chat, int]]] = {}
+        for chat in self.registry.chats():
+            if chat.ended is None and chat.context_percent is None and chat.folder.is_dir():
+                tokens = await asyncio.to_thread(transcript_tokens, chat.session_id, chat.folder)
+                if tokens is not None:
+                    waiting.setdefault(chat.folder, []).append((chat, tokens))
+        for folder, chats in waiting.items():
+            try:
+                found = await asyncio.wait_for(
+                    self.engine_factory.probe_context(  # type: ignore[attr-defined]
+                        folder, list(self.config.setting_sources),
+                        model=self.registry.model, claude_settings=self.config.claude_settings,
+                    ),
+                    self.model_probe_timeout,
+                )
+            except Exception as e:
+                log.warning("could not read the context window for %s at start: %s", folder, e or type(e).__name__)
+                continue
+            if found is None:
+                continue
+            for chat, tokens in chats:
+                if chat.context_percent is not None:
+                    continue  # a turn ended meanwhile and read its own
+                await self._keep_reading(chat, context_reading(
+                    {
+                        "model": found.model, "totalTokens": tokens, "rawMaxTokens": found.window,
+                        "autoCompactThreshold": found.compact_at, "isAutoCompactEnabled": found.compact_at is not None,
+                    },
+                    {},
+                ))
 
     async def compacted(self, chat: Chat, trigger: str) -> None:
         """The engine is summarizing earlier conversation: ``chat.compacted`` (stamped), counted on the record.

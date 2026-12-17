@@ -1070,9 +1070,14 @@ summarizing set to 400,000 tokens on a one-million-token model, what read
 about 90 now reads about 35. `compact_percent` is where summarizing happens
 on the same scale, from the engine; absent when automatic summarizing is
 off or the point is not known. The whole window comes from the engine's
-turn results; until one has named the session's model, `percent` is absent
-and the frame carries only the model (and goes only to an app with
-`idle.v1`, as an older one requires the number).
+turn results; when they do not name the session's model, the window the
+engine reports for itself is used (v0.35.4), which is the summarizing
+setting where there is one. With neither, `percent` is absent and the frame
+carries only the model (and goes only to an app with `idle.v1`, as an older
+one requires the number).
+
+v0.35.4: also sent after the gateway starts, with no turn, for a session
+that has a transcript and no reading.
 
 ### `spend.summary` — `SpendSummary` *(v0.30.1, `spend.v1`)*
 `reported`, `month?`, `total`, `today`, `models: [{name, tokens,

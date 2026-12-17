@@ -398,16 +398,24 @@ enum NudgePresentation {
 /// What both context meters show (v0.35, CF1 row B): the share of the
 /// model's whole window, and a mark where summarizing happens.
 enum ContextMeterPresentation {
-    static func figure(_ percent: Double) -> String { "\(Int(percent.rounded()))%" }
+    /// v0.35.4: a dash with no reading; the meter itself always shows.
+    static func figure(_ percent: Double?) -> String { percent.map { "\(Int($0.rounded()))%" } ?? "–" }
 
-    /// "35% of the context window · summarizes at about 37%".
-    static func tip(percent: Double, compactPercent: Double?) -> String {
-        "\(figure(percent)) of the context window" + (compactPercent.map { " · summarizes at about \(figure($0))" } ?? "")
+    /// "Context 35 percent", as VoiceOver says it.
+    static func spoken(_ percent: Double?) -> String {
+        percent.map { "Context \(Int($0.rounded())) percent" } ?? "Context, no reading yet"
     }
 
-    /// The fill along `length`: in proportion, never under `minimum`.
-    static func fill(percent: Double, length: CGFloat, minimum: CGFloat) -> CGFloat {
-        min(length, max(minimum, length * share(percent)))
+    /// "35% of the context window · summarizes at about 37%".
+    static func tip(percent: Double?, compactPercent: Double?) -> String {
+        guard let percent else { return "No context reading yet" }
+        return "\(figure(percent)) of the context window" + (compactPercent.map { " · summarizes at about \(figure($0))" } ?? "")
+    }
+
+    /// The fill along `length`: in proportion, never under `minimum`; none with no reading.
+    static func fill(percent: Double?, length: CGFloat, minimum: CGFloat) -> CGFloat {
+        guard let percent else { return 0 }
+        return min(length, max(minimum, length * share(percent)))
     }
 
     /// The mark's centre along `length`, whole inside it; `nil` with no summary point.

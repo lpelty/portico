@@ -43,8 +43,9 @@ struct SidebarBar: View {
     }
 
     private func column(marks: [SidebarBarMark], meter: Bool) -> some View {
-        let percent = meter ? model.sidebarBarContextChat.flatMap { model.contextPercent(for: $0) } : nil
-        let compactPercent = model.sidebarBarContextChat.flatMap { model.contextCompactPercent(for: $0) }
+        let measured = meter ? model.sidebarBarContextChat : nil
+        let percent = measured.flatMap { model.contextPercent(for: $0) }
+        let compactPercent = percent == nil ? nil : measured.flatMap { model.contextCompactPercent(for: $0) }
         let hasTop = !marks.isEmpty || model.sidebarBarShowsNewThread
         return VStack(spacing: 0) {
             VStack(spacing: SidebarBarPresentation.markGap) {
@@ -69,7 +70,7 @@ struct SidebarBar: View {
             if hasTop {
                 rule.padding(.top, 7)
             }
-            if let percent {
+            if measured != nil {
                 BarContextMeter(percent: percent, compactPercent: compactPercent)
                     .padding(.top, 13)
                 rule.padding(.top, 10)
@@ -230,7 +231,7 @@ private struct BarIconButton: View {
 /// bottom, the figure under it. A low value keeps a visible fill. v0.35:
 /// a mark where summarizing happens, and both numbers in its tooltip.
 struct BarContextMeter: View {
-    let percent: Double
+    let percent: Double?
     var compactPercent: Double? = nil
 
     var body: some View {
@@ -257,7 +258,7 @@ struct BarContextMeter: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Context \(Int(percent.rounded())) percent")
+        .accessibilityLabel(ContextMeterPresentation.spoken(percent))
         .tip(ContextMeterPresentation.tip(percent: percent, compactPercent: compactPercent), beside: SidebarBarPresentation.tipGap)
     }
 }

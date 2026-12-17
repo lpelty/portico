@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.35.4 (2026-12-17)
+
+The context bar always shows (PORT-143).
+
+- **A session you come back to opens with its bar where it left off.**
+  Since v0.35.0 a session from an older version showed no bar until its
+  next reply. The gateway now reads it when it starts, from the saved
+  conversation, without sending a message.
+- **The bar no longer goes away.** With no reading, as in a new session,
+  it is empty with a dash. When Claude Code does not say how large the
+  model's whole window is, the bar measures against the window Claude
+  Code reports, which reads higher where `autoCompactWindow` is set.
+
 ## v0.35.3 (2026-12-16)
 
 The updater's window after a failed update (PORT-142).
