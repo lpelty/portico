@@ -1553,7 +1553,7 @@
     },
     "BoardTaskRow": {
       "additionalProperties": false,
-      "description": "One task on the Board (v0.36): a piece of work a conversation handed off.\n\n``chat`` is the conversation that owns it (Main or a thread);\n``owner_closed`` when that conversation has ended (its number may be in\nuse again by a newer thread). ``state``: ``needs_you`` while any agent on\nit has a card open, else ``working`` while any has not ended, else\n``finished`` with ``outcome`` (``failed`` if any agent failed, else\n``stopped`` if the person stopped any, else ``ended``, else ``done``).\n``line`` is one line of what is happening: what is asked, the latest\nstep, or why it failed. ``asks`` are the open cards' ids, to be answered\nin the conversation. ``counts`` has the number of agents in each state\n(states with none are left out); ``models`` the models named.",
+      "description": "One task on the Board (v0.36): a piece of work a conversation handed off.\n\n``chat`` is the conversation that owns it (Main or a thread); ``thread``\nis that thread's number, absent for Main (it stays after the thread\ncloses, when ``chat`` no longer says); ``owner_closed`` when that conversation has ended (its number may be in\nuse again by a newer thread). ``state``: ``needs_you`` while any agent on\nit has a card open, else ``working`` while any has not ended, else\n``finished`` with ``outcome`` (``failed`` if any agent failed, else\n``stopped`` if the person stopped any, else ``ended``, else ``done``).\n``line`` is one line of what is happening: what is asked, the latest\nstep, or why it failed. ``asks`` are the open cards' ids, to be answered\nin the conversation. ``counts`` has the number of agents in each state\n(states with none are left out); ``models`` the models named.",
       "properties": {
         "agents": {
           "default": [],
@@ -1658,6 +1658,18 @@
           ],
           "title": "State",
           "type": "string"
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thread"
         }
       },
       "required": [

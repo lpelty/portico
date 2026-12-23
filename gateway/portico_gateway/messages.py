@@ -1366,8 +1366,9 @@ class BoardAgentRow(Strict):
 class BoardTaskRow(Strict):
     """One task on the Board (v0.36): a piece of work a conversation handed off.
 
-    ``chat`` is the conversation that owns it (Main or a thread);
-    ``owner_closed`` when that conversation has ended (its number may be in
+    ``chat`` is the conversation that owns it (Main or a thread); ``thread``
+    is that thread's number, absent for Main (it stays after the thread
+    closes, when ``chat`` no longer says); ``owner_closed`` when that conversation has ended (its number may be in
     use again by a newer thread). ``state``: ``needs_you`` while any agent on
     it has a card open, else ``working`` while any has not ended, else
     ``finished`` with ``outcome`` (``failed`` if any agent failed, else
@@ -1383,6 +1384,7 @@ class BoardTaskRow(Strict):
     name: str
     state: BoardTaskState
     started: str
+    thread: int | None = None
     owner_closed: bool = False
     outcome: BoardOutcome | None = None
     ended: str | None = None

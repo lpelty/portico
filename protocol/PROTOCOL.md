@@ -2087,8 +2087,10 @@ replaces what the app holds.
 task the app has not seen is new. Changes are sent together a moment after
 the first of them, so a burst of steps is one frame per task.
 
-`BoardTaskRow`: `id`, `chat`, `name`, `state`, `started`, `owner_closed?`
-(the owning conversation has ended; its number may be in use again),
+`BoardTaskRow`: `id`, `chat`, `name`, `state`, `started`, `thread?` (the
+owning thread's number; absent for Main; kept after the thread closes),
+`owner_closed?` (the owning conversation has ended; its number may be in
+use again),
 `outcome?`, `ended?`, `line?`, `asks: [card id]`, `counts: {state: n}`
 (agents by state; states with none are left out), `models: [string]`,
 `agents: [BoardAgentRow]`.

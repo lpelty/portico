@@ -1256,6 +1256,7 @@ class GatewayServer:
         self.board = Board(state.path / "board.json" if config.board.enabled else None)
         if config.board.enabled:
             self.board.load(now=_now())
+        self.board.thread_of = self._board_thread
         self.board_feed = BoardFeed(self.board)
         # Changes go out together, this long after the first of them.
         self.board_delay = BOARD_DELAY_SECONDS
@@ -1989,6 +1990,13 @@ class GatewayServer:
         except Exception:
             log.exception("board: chat %d: %s was not taken in", chat.number, getattr(event, "type", "?"))
         self._board_changed()
+
+    def _board_thread(self, number: int) -> int | None:
+        try:
+            thread = self.registry.get(number).thread
+        except ProtocolError:
+            return None
+        return thread.slot if thread is not None else None
 
     def _board_changed(self) -> None:
         """Send the Board's changes soon, together (a burst of steps is one frame per task)."""

@@ -49,6 +49,7 @@ import logging
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any, Literal, Protocol
 
 from .messages import (
@@ -120,6 +121,8 @@ class BoardTask:
     turn: int
     name: str
     started: str
+    # The owning conversation's thread number when it is a thread (kept: a closed thread's number is used again).
+    thread: int | None = None
     agents: dict[str, BoardAgent] = field(default_factory=dict)
     # Open cards on this task: card id -> (agent id, what is asked).
     asks: dict[str, tuple[str, str]] = field(default_factory=dict)
@@ -182,6 +185,8 @@ class Board:
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = path
+        # The thread number of a conversation, ``None`` when it is not a thread (the gateway's to say).
+        self.thread_of: Callable[[int], int | None] = lambda chat: None
         self._tasks: dict[str, BoardTask] = {}
         self._where: dict[tuple[int, str], str] = {}  # (chat, agent id) -> task id
         self._workflows: dict[tuple[int, str], str] = {}  # (chat, workflow id) -> task id
@@ -232,7 +237,7 @@ class Board:
             return
         task = BoardTask(
             id=f"{chat}:w:{workflow_id}", chat=chat, turn=turn, name=name, started=ts,
-            workflow_id=workflow_id, workflow_open=True,
+            workflow_id=workflow_id, workflow_open=True, thread=self.thread_of(chat),
         )
         self._tasks[task.id] = task
         self._workflows[(chat, workflow_id)] = task.id
@@ -279,7 +284,9 @@ class Board:
             or self._tasks.get(f"{chat}:t:{turn}")
         )
         if task is None:
-            task = BoardTask(id=f"{chat}:t:{turn}", chat=chat, turn=turn, name=description, started=ts)
+            task = BoardTask(
+                id=f"{chat}:t:{turn}", chat=chat, turn=turn, name=description, started=ts, thread=self.thread_of(chat),
+            )
             self._tasks[task.id] = task
         task.agents[agent_id] = BoardAgent(
             id=agent_id, kind=kind, description=description, started=ts, agent_type=agent_type,
@@ -556,6 +563,7 @@ def row(task: BoardTask, *, owner_closed: bool = False, engine_alive: bool = Tru
         name=task.name,
         state=task.state,
         started=task.started,
+        thread=task.thread,
         owner_closed=owner_closed,
         outcome=task.outcome,
         ended=task.ended,

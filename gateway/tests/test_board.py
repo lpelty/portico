@@ -4,7 +4,23 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from portico_gateway.board import Board
+from portico_gateway.board import Board, row
+
+
+def test_a_task_keeps_its_threads_number_after_the_thread_is_gone_and_across_a_restart(tmp_path: Path) -> None:
+    b = board(tmp_path)
+    threads = {4: 1}
+    b.thread_of = threads.get
+    b.started(4, 1, "a1", "Draft the email", "agent", ts=T0)
+    b.started(2, 1, "a2", "Read the notes", "agent", ts=T0)
+    b.workflow_started(4, 2, "w1", "Review", ts=T0)
+    threads.clear()  # the thread closed; its number is free again
+    b.finished(4, "a1", "done", ts=T1)
+    assert {t.id: t.thread for t in b.tasks()} == {"4:t:1": 1, "2:t:1": None, "4:w:w1": 1}
+    again = board(tmp_path)
+    again.load(now=T2)
+    assert {t.id: row(t).thread for t in again.tasks()} == {"4:t:1": 1, "2:t:1": None, "4:w:w1": 1}
+
 
 T0 = "2026-12-23T10:00:00Z"
 T1 = "2026-12-23T10:05:00Z"
