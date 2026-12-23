@@ -465,3 +465,15 @@ def test_a_resumed_agent_is_no_longer_marked_as_stopped_by_the_person() -> None:
     b.started(1, 2, "a1", "One", "agent", ts=T1)
     b.finished(1, "a1", "stopped", ts=T2)
     assert only(b).agents["a1"].state == "ended", "this end was not the person's"
+
+
+def test_a_refused_second_stop_does_not_undo_the_persons_first_stop() -> None:
+    """Second review (run 20261223-142859-2c585b): the engine refuses a stop of what is already going down."""
+    b = board()
+    b.started(1, 1, "a1", "One", "agent", ts=T0)
+    assert b.stop_requested(1, ["a1"]) == ["a1"]
+    again = b.stop_requested(1, ["a1"])  # Stop all, before a1's end arrived
+    assert again == [], "nothing this request added"
+    b.stop_withdrawn(1, again)
+    b.finished(1, "a1", "stopped", ts=T1)
+    assert only(b).agents["a1"].state == "stopped"

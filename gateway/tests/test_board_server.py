@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -457,3 +458,26 @@ async def test_work_handed_off_after_a_restart_is_its_own_task(
     finally:
         await conn.close()
         await again.shutdown()
+
+
+async def test_stop_all_refused_for_an_agent_already_stopping_leaves_it_stopped_by_the_person(
+    server: GatewayServer, factory: EngineFactory, folder: Path
+) -> None:
+    conn, _ = await attach(server)
+    try:
+        _, engine, task = await two_background_agents(conn, factory, folder)
+        await conn.send(dump(BoardStop(ts=TS, id="s1", task=task.id, agent="a1")))
+        for _ in range(200):  # the engine took the first stop
+            if ("stop_task", "a1") in engine.calls:
+                break
+            await asyncio.sleep(0.01)
+        assert ("stop_task", "a1") in engine.calls
+        engine.stop_task_refuses = {"a1"}  # it is already going down
+        await conn.send(dump(BoardStop(ts=TS, id="s2", task=task.id)))
+        error = (await recv_until(conn, Error))[-1]
+        assert (error.code, error.id) == ("board.stop_failed", "s2")
+        await engine.arrive(updated("a1", "killed"), updated("a2", "killed"))
+        done = await task_frame(conn, lambda t: t.state == "finished")
+        assert {a.id: a.state for a in done.agents} == {"a1": "stopped", "a2": "stopped"}
+    finally:
+        await conn.close()

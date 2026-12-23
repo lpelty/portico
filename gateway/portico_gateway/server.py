@@ -2044,7 +2044,7 @@ class GatewayServer:
             engine = None
         if not targets or engine is None:
             raise ProtocolError("board.not_running", "nothing there is still running")
-        self.board.stop_requested(task.chat, targets)
+        marked = self.board.stop_requested(task.chat, targets)
         failed: dict[str, str] = {}
         for target in targets:
             try:
@@ -2054,7 +2054,8 @@ class GatewayServer:
                 failed[target] = str(e) or type(e).__name__
         if failed:
             # What was not stopped was not stopped by the person, whatever ends it later.
-            self.board.stop_withdrawn(task.chat, list(failed))
+            # An earlier stop of the same agent, still on its way, stays the person's.
+            self.board.stop_withdrawn(task.chat, [t for t in failed if t in marked])
             why = next(iter(failed.values()))
             if len(targets) == 1:
                 raise ProtocolError("board.stop_failed", f"it could not be stopped: {why}")

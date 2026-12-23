@@ -360,9 +360,15 @@ class Board:
 
     # --- the person's acts ----------------------------------------------------------
 
-    def stop_requested(self, chat: int, ids: list[str]) -> None:
-        """The person asked to stop these agents (or workflows): their ``stopped`` ends are the person's."""
-        self._person_stops.update((chat, i) for i in ids)
+    def stop_requested(self, chat: int, ids: list[str]) -> list[str]:
+        """The person asked to stop these agents (or workflows): their ``stopped`` ends are the person's.
+
+        Returns the ids this request marked; one an earlier stop already marked is not among them,
+        so withdrawing this request never undoes that one.
+        """
+        new = [i for i in ids if (chat, i) not in self._person_stops]
+        self._person_stops.update((chat, i) for i in new)
+        return new
 
     def stop_withdrawn(self, chat: int, ids: list[str]) -> None:
         """The engine refused to stop these: whatever ends them later was not the person."""
