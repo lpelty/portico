@@ -208,9 +208,11 @@ blocks of the settings files the agent reads (`setting_sources`: user,
 then the session folder's project and local settings). The files
 themselves are not loaded, so the call runs none of their hooks, servers
 or instructions: one turn, no tools, from the state directory, given
-twenty seconds. A provider set up through another settings key (an API
-key helper, a cloud credential refresh) reaches the agent but not the
-title call; put what it needs in `env`, or set `titles = "first_line"`.
+twenty seconds. A provider set up in those files through another settings
+key (an API key helper, a cloud credential refresh) reaches the agent but
+not the title call; put what it needs in `env`, or set
+`titles = "first_line"`. The deployment's own `claude_settings` file is
+the exception: its `apiKeyHelper` reaches the title call too.
 A session that already has an alias is not titled, and a generated title
 is never replaced.
 
