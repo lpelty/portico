@@ -36,7 +36,10 @@ The list is kept in one JSON file so it outlives the gateway; ``load`` after a
 restart ends whatever was still open, because the engines that ran it are gone.
 
 ``Board`` does no input or output but that file, holds no clock, and knows
-nothing of the protocol: the server feeds it and sends what ``take_dirty`` names.
+nothing of the protocol. ``BoardFeed`` is the one place that does: it reads the
+events the gateway already sends an app (``agent.*``, ``workflow.*``,
+``tool.started``, ``card.*``) and tells the board what they show, and ``row``
+turns a task into its wire form.
 """
 
 from __future__ import annotations
@@ -46,7 +49,22 @@ import logging
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
+
+from .messages import (
+    AgentFinished,
+    AgentProgress,
+    AgentStarted,
+    BoardAgentRow,
+    BoardTaskRow,
+    CardAnswered,
+    CardAsk,
+    CardCancel,
+    ServerMessage,
+    ToolStarted,
+    WorkflowFinished,
+    WorkflowStarted,
+)
 
 log = logging.getLogger(__name__)
 
@@ -417,3 +435,127 @@ def _task_from(entry: dict[str, Any]) -> BoardTask:
     agents = {key: BoardAgent(**value) for key, value in entry.pop("agents").items()}
     asks = {key: (value[0], value[1]) for key, value in entry.pop("asks", {}).items()}
     return BoardTask(**entry, agents=agents, asks=asks)
+
+
+# --- from the gateway's events to the board, and from the board to the wire --------
+
+
+class AgentDetails(Protocol):
+    """What ``AgentTracker`` knows of an agent beyond its frames: (its model, the agent that started it)."""
+
+    def detail(self, agent_id: str) -> tuple[str | None, str | None]: ...
+
+
+# A card's tool call is kept this many per conversation while its owner is not known yet.
+CALLS_KEPT = 512
+
+
+class BoardFeed:
+    """Tells a ``Board`` what the gateway's own events show. One per gateway.
+
+    Which agent a card belongs to is observed, not reported: a subagent's
+    tool call goes out as ``tool.started`` with its ``agent_id``, and the card
+    for that call carries the same ``tool_use_id``. Either may come first, so
+    a card whose call is not known yet waits for it.
+    """
+
+    def __init__(self, board: Board) -> None:
+        self.board = board
+        self._call_owner: dict[int, dict[str, str]] = {}  # chat -> tool_use_id -> agent id
+        self._waiting: dict[int, dict[str, CardAsk]] = {}  # chat -> tool_use_id -> a card with no owner yet
+
+    def observe(self, chat: int, event: ServerMessage, details: AgentDetails | None = None) -> None:
+        board = self.board
+        if isinstance(event, AgentStarted):
+            model, parent = details.detail(event.id) if details is not None else (None, None)
+            kind: AgentKind = event.task or ("workflow" if event.workflow_id else "agent")
+            board.started(
+                chat, event.turn, event.id, event.description, kind, ts=event.ts,
+                agent_type=event.kind if kind == "agent" else None, workflow_id=event.workflow_id, parent=parent,
+            )
+            board.model(chat, event.id, model)
+        elif isinstance(event, AgentProgress):
+            board.progress(chat, event.id, event.step)
+            if details is not None:
+                board.model(chat, event.id, details.detail(event.id)[0])
+        elif isinstance(event, AgentFinished):
+            board.finished(chat, event.id, event.outcome, ts=event.ts, summary=event.summary)
+        elif isinstance(event, WorkflowStarted):
+            board.workflow_started(chat, event.turn, event.id, event.name, ts=event.ts)
+        elif isinstance(event, WorkflowFinished):
+            board.workflow_finished(chat, event.id, event.outcome, ts=event.ts)
+        elif isinstance(event, ToolStarted):
+            if event.agent_id:
+                owners = self._call_owner.setdefault(chat, {})
+                owners[event.tool_use_id] = event.agent_id
+                while len(owners) > CALLS_KEPT:
+                    del owners[next(iter(owners))]
+                card = self._waiting.get(chat, {}).pop(event.tool_use_id, None)
+                if card is not None:
+                    board.asked(chat, card.id or "", card.title, event.agent_id, ts=card.ts)
+        elif isinstance(event, CardAsk):
+            call = event.tool_use_id
+            owner = self._call_owner.get(chat, {}).get(call or "")
+            if owner is not None:
+                board.asked(chat, event.id or "", event.title, owner, ts=event.ts)
+            elif call:
+                self._waiting.setdefault(chat, {})[call] = event
+        elif isinstance(event, (CardAnswered, CardCancel)):
+            waiting = self._waiting.get(chat, {})
+            for call in [c for c, card in waiting.items() if card.id == event.id]:
+                del waiting[call]
+            board.answered(chat, event.id or "")
+
+    def closed(self, chat: int) -> None:
+        """``chat``'s engine is gone: forget what was kept for it."""
+        self._call_owner.pop(chat, None)
+        self._waiting.pop(chat, None)
+        self.board.closed(chat)
+
+
+def stoppable(agent: BoardAgent) -> bool:
+    """Whether the person can stop this one by itself: a workflow's agents stop with their workflow."""
+    return agent.open and agent.kind != "workflow"
+
+
+def stop_targets(task: BoardTask, agent_id: str | None) -> list[str]:
+    """The engine task ids to stop: one agent, or everything open on the task.
+
+    Stopping an agent stops what it started, so only the outermost open ones
+    are named; a workflow is stopped whole, by its own id.
+    """
+    if agent_id is not None:
+        agent = task.agents.get(agent_id)
+        return [agent_id] if agent is not None and stoppable(agent) else []
+    targets = [task.workflow_id] if task.workflow_id and task.workflow_open else []
+    for agent in task.agents.values():
+        owner = task.agents.get(agent.parent or "")
+        if stoppable(agent) and not (owner is not None and owner.open):
+            targets.append(agent.id)
+    return targets
+
+
+def row(task: BoardTask, *, owner_closed: bool = False, engine_alive: bool = True) -> BoardTaskRow:
+    """``task`` in its wire form."""
+    return BoardTaskRow(
+        id=task.id,
+        chat=task.chat,
+        name=task.name,
+        state=task.state,
+        started=task.started,
+        owner_closed=owner_closed,
+        outcome=task.outcome,
+        ended=task.ended,
+        line=task.line,
+        asks=list(task.asks),
+        counts=task.counts(),
+        models=task.models(),
+        agents=[
+            BoardAgentRow(
+                id=a.id, kind=a.kind, description=a.description, state=a.state, started=a.started, ended=a.ended,
+                agent_type=a.agent_type, step=a.step if a.open else None, model=a.model, parent=a.parent,
+                reason=a.reason, can_stop=engine_alive and stoppable(a),
+            )
+            for a in task.agents.values()
+        ],
+    )

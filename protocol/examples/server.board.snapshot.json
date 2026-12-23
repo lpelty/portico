@@ -1,0 +1,59 @@
+{
+  "tasks": [
+    {
+      "agents": [
+        {
+          "agent_type": "general-purpose",
+          "can_stop": true,
+          "description": "Pricing page: Northwind",
+          "id": "a9b611506c4b343bd",
+          "kind": "agent",
+          "model": "claude-haiku-5-5",
+          "started": "2026-12-23T10:00:00Z",
+          "state": "needs_you",
+          "step": "Bash curl -s northwind.example"
+        },
+        {
+          "can_stop": true,
+          "description": "Fetch the page",
+          "id": "b8dqkktjf",
+          "kind": "shell",
+          "parent": "a9b611506c4b343bd",
+          "started": "2026-12-23T10:00:05Z",
+          "state": "working"
+        },
+        {
+          "agent_type": "general-purpose",
+          "can_stop": false,
+          "description": "Pricing page: Contoso",
+          "ended": "2026-12-23T10:02:10Z",
+          "id": "a64684a1777482756",
+          "kind": "agent",
+          "started": "2026-12-23T10:00:00Z",
+          "state": "done"
+        }
+      ],
+      "asks": [
+        "card-7"
+      ],
+      "chat": 1,
+      "counts": {
+        "done": 1,
+        "needs_you": 1,
+        "working": 1
+      },
+      "id": "1:t:14",
+      "line": "Wants your OK to send",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "name": "Compare five pricing pages",
+      "owner_closed": false,
+      "started": "2026-12-23T10:00:00Z",
+      "state": "needs_you"
+    }
+  ],
+  "ts": "2026-10-27T12:00:00Z",
+  "type": "board.snapshot",
+  "view": "tasks"
+}

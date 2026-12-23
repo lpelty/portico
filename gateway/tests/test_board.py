@@ -299,3 +299,95 @@ def test_three_hundred_agents_across_twenty_tasks() -> None:
     for n in range(300):
         b.finished(1 + n % 2, f"a{n}", "done", ts=T1)
     assert all(t.state == "finished" for t in b.tasks())
+
+
+# --- BoardFeed: the gateway's own events are the only source --------------------
+
+from portico_gateway.board import BoardFeed, row, stop_targets  # noqa: E402
+from portico_gateway.messages import (  # noqa: E402
+    AgentFinished, AgentProgress, AgentStarted, CardAnswered, CardAsk, CardCancel, Permission, ToolStarted,
+    WorkflowFinished, WorkflowStarted,
+)
+
+
+class Details:
+    def __init__(self, **known: tuple[str | None, str | None]) -> None:
+        self.known = known
+
+    def detail(self, agent_id: str) -> tuple[str | None, str | None]:
+        return self.known.get(agent_id, (None, None))
+
+
+def card(id: str, call: str) -> CardAsk:
+    return CardAsk(ts=T1, chat=1, id=id, kind="permission", title="Allow Bash: curl", tool_use_id=call,
+                   permission=Permission(tool="Bash", summary="curl", input={}))
+
+
+def call(agent: str, call_id: str) -> ToolStarted:
+    return ToolStarted(ts=T1, chat=1, turn=3, tool_use_id=call_id, tool="Bash", summary="curl", agent_id=agent)
+
+
+def test_the_feed_builds_a_task_from_agent_frames_with_model_and_parent() -> None:
+    feed = BoardFeed(Board())
+    details = Details(a1=("claude-haiku-5-5", None), s1=(None, "a1"))
+    feed.observe(1, AgentStarted(ts=T0, chat=1, turn=3, id="a1", tool_use_id="t1", description="Pricing", kind="Explore"), details)
+    feed.observe(1, AgentStarted(ts=T0, chat=1, turn=4, id="s1", tool_use_id="t2", description="curl", kind="agent", task="shell", background=True), details)
+    feed.observe(1, AgentProgress(ts=T0, chat=1, id="a1", step="Bash curl", steps=1), details)
+    task = only(feed.board)
+    wire = row(task)
+    assert [(a.id, a.kind, a.agent_type, a.model, a.parent, a.can_stop) for a in wire.agents] == [
+        ("a1", "agent", "Explore", "claude-haiku-5-5", None, True),
+        ("s1", "shell", None, None, "a1", True),
+    ]
+    assert (wire.state, wire.line, wire.counts) == ("working", "Bash curl", {"working": 2})
+    feed.observe(1, AgentFinished(ts=T1, chat=1, id="s1", outcome="done"), details)
+    feed.observe(1, AgentFinished(ts=T2, chat=1, id="a1", outcome="failed", summary="Ran out of turns"), details)
+    wire = row(only(feed.board), owner_closed=True)
+    assert (wire.state, wire.outcome, wire.line, wire.ended, wire.owner_closed) == ("finished", "failed", "Ran out of turns", T2, True)
+    assert not any(a.can_stop for a in wire.agents)
+
+
+def test_a_card_is_the_agents_whose_tool_call_it_is_whichever_comes_first() -> None:
+    for order in ("call first", "card first"):
+        feed = BoardFeed(Board())
+        feed.observe(1, AgentStarted(ts=T0, chat=1, turn=3, id="a1", tool_use_id="t1", description="Pricing", kind="agent"))
+        events = [call("a1", "toolu_9"), card("card-1", "toolu_9")]
+        for event in events if order == "call first" else reversed(events):
+            feed.observe(1, event)
+        task = only(feed.board)
+        assert task.state == "needs_you" and row(task).asks == ["card-1"], order
+        feed.observe(1, CardAnswered(ts=T2, chat=1, id="card-1"))
+        assert only(feed.board).state == "working", order
+
+
+def test_the_conversations_own_card_never_reaches_the_board_even_if_its_call_shows_up_cancelled() -> None:
+    feed = BoardFeed(Board())
+    feed.observe(1, AgentStarted(ts=T0, chat=1, turn=3, id="a1", tool_use_id="t1", description="Pricing", kind="agent"))
+    feed.observe(1, card("card-1", "toolu_main"))
+    assert only(feed.board).state == "working"
+    feed.observe(1, CardCancel(ts=T1, chat=1, id="card-1", reason="turn stopped"))
+    feed.observe(1, call("a1", "toolu_main"))  # late: the card is gone, nothing is asked
+    assert only(feed.board).state == "working"
+
+
+def test_the_feed_follows_a_workflow() -> None:
+    feed = BoardFeed(Board())
+    feed.observe(1, WorkflowStarted(ts=T0, chat=1, turn=2, id="w1", name="review-changes"))
+    feed.observe(1, AgentStarted(ts=T0, chat=1, turn=2, id="w1.0", tool_use_id="t1", description="review:bugs", kind="workflow-agent", workflow_id="w1", background=True))
+    task = only(feed.board)
+    assert row(task).agents[0].kind == "workflow" and not row(task).agents[0].can_stop
+    assert stop_targets(task, None) == ["w1"] and stop_targets(task, "w1.0") == []
+    feed.observe(1, WorkflowFinished(ts=T1, chat=1, id="w1", outcome="done"))
+    assert only(feed.board).outcome == "done"
+
+
+def test_stop_all_names_only_the_outermost_open_agents() -> None:
+    b = board()
+    b.started(1, 3, "a1", "A", "agent", ts=T0)
+    b.started(1, 3, "s1", "A's command", "shell", ts=T0, parent="a1")
+    b.started(1, 3, "a2", "B", "agent", ts=T0)
+    b.started(1, 3, "s2", "B's command", "shell", ts=T0, parent="a2")
+    b.finished(1, "a2", "done", ts=T1)  # B returned; its command runs on
+    task = only(b)
+    assert stop_targets(task, None) == ["a1", "s2"]
+    assert stop_targets(task, "s1") == ["s1"] and stop_targets(task, "a2") == [] and stop_targets(task, "nobody") == []

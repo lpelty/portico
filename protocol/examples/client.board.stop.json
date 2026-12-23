@@ -1,0 +1,7 @@
+{
+  "agent": "a9b611506c4b343bd",
+  "id": "req-stop",
+  "task": "1:t:14",
+  "ts": "2026-10-27T12:00:00Z",
+  "type": "board.stop"
+}

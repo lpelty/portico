@@ -311,6 +311,10 @@ class Engine(Protocol):
 
     async def interrupt(self) -> None: ...
 
+    async def stop_task(self, task_id: str) -> None:
+        """v0.36: stop one task (a subagent, a workflow, a background command) and what it started."""
+        ...
+
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         """Change the permission mode now (when running) and for every later turn."""
         ...
@@ -1940,6 +1944,12 @@ class SDKEngine:
     async def interrupt(self) -> None:
         if self._client is not None:
             await self._client.interrupt()
+
+    async def stop_task(self, task_id: str) -> None:
+        """The SDK's ``stop_task``: the engine then reports the task's end, and the end of what it started."""
+        if self._client is None:
+            raise RuntimeError("engine not started")
+        await self._client.stop_task(task_id)
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         """The SDK's ``set_permission_mode`` while connected; remembered for a later ``start`` either way."""

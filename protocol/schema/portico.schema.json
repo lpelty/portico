@@ -1151,6 +1151,525 @@
       "title": "AvailablePlugin",
       "type": "object"
     },
+    "BoardAgentRow": {
+      "additionalProperties": false,
+      "description": "One agent or process on a task (v0.36).\n\n``kind``: ``agent`` (a subagent), ``shell`` (a background command),\n``monitor``, or ``workflow`` (an agent of a workflow). ``state`` is\nobserved: ``working``; ``needs_you`` while a card of its own is open;\nthen one end: ``done``, ``failed`` (``reason`` says why, in a few words),\n``stopped`` (the person stopped it, or closed its conversation) or\n``ended`` (it ended without the person: its engine closed or crashed,\nthe gateway restarted, or the engine stopped it by itself). ``started``\nand ``ended`` are ISO 8601 UTC. ``description`` and ``step`` are labels\nfrom the agent or the engine. ``model`` only when the engine named it;\n``agent_type`` is the engine's name for a subagent's type. ``parent``\nis the ``id`` of the agent on this task that started it. ``can_stop``:\n``board.stop`` with this ``agent`` would be accepted.",
+      "properties": {
+        "agent_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Agent Type"
+        },
+        "can_stop": {
+          "default": false,
+          "title": "Can Stop",
+          "type": "boolean"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "ended": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ended"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "agent",
+            "shell",
+            "monitor",
+            "workflow"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "started": {
+          "title": "Started",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "needs_you",
+            "working",
+            "done",
+            "failed",
+            "stopped",
+            "ended"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "description",
+        "state",
+        "started"
+      ],
+      "title": "BoardAgentRow",
+      "type": "object"
+    },
+    "BoardCleared": {
+      "additionalProperties": false,
+      "description": "v0.36 (``board.v1``): these tasks left the Board (the person began a new Main session).",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "tasks": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tasks",
+          "type": "array"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "board.cleared",
+          "default": "board.cleared",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "BoardCleared",
+      "type": "object"
+    },
+    "BoardSnapshot": {
+      "additionalProperties": false,
+      "description": "v0.36 (``board.v1``): every task on the Board, after ``hello`` and whenever the whole list is sent again.\n\nIt replaces what the app holds. ``view`` is the view a deployment opens\nfirst (``tasks`` or ``agents``). Not stamped: a reading, not history.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "tasks": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BoardTaskRow"
+          },
+          "title": "Tasks",
+          "type": "array"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "board.snapshot",
+          "default": "board.snapshot",
+          "title": "Type",
+          "type": "string"
+        },
+        "view": {
+          "default": "tasks",
+          "enum": [
+            "tasks",
+            "agents"
+          ],
+          "title": "View",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "BoardSnapshot",
+      "type": "object"
+    },
+    "BoardStop": {
+      "additionalProperties": false,
+      "description": "v0.36 (``board.v1``): the person stops work on the Board.\n\n``task`` is a task's ``id`` from ``board.task``. With ``agent`` (an\nagent's ``id`` on that task) only that agent is stopped, and whatever it\nstarted; without it, every agent on the task that has not ended. The\nanswer is the ``board.task`` frames that follow as the engine reports\neach end. Errors: ``board.unknown`` (no such task, or no such agent on\nit), ``board.not_running`` (nothing there is still running),\n``board.stop_failed`` (the engine refused; the message says why).",
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Agent"
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "task": {
+          "title": "Task",
+          "type": "string"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "board.stop",
+          "default": "board.stop",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "task"
+      ],
+      "title": "BoardStop",
+      "type": "object"
+    },
+    "BoardTaskChanged": {
+      "additionalProperties": false,
+      "description": "v0.36 (``board.v1``): one task as it stands now, whole; a task the app has not seen is new.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "task": {
+          "$ref": "#/$defs/BoardTaskRow"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "board.task",
+          "default": "board.task",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "task"
+      ],
+      "title": "BoardTaskChanged",
+      "type": "object"
+    },
+    "BoardTaskRow": {
+      "additionalProperties": false,
+      "description": "One task on the Board (v0.36): a piece of work a conversation handed off.\n\n``chat`` is the conversation that owns it (Main or a thread);\n``owner_closed`` when that conversation has ended (its number may be in\nuse again by a newer thread). ``state``: ``needs_you`` while any agent on\nit has a card open, else ``working`` while any has not ended, else\n``finished`` with ``outcome`` (``failed`` if any agent failed, else\n``stopped`` if the person stopped any, else ``ended``, else ``done``).\n``line`` is one line of what is happening: what is asked, the latest\nstep, or why it failed. ``asks`` are the open cards' ids, to be answered\nin the conversation. ``counts`` has the number of agents in each state\n(states with none are left out); ``models`` the models named.",
+      "properties": {
+        "agents": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BoardAgentRow"
+          },
+          "title": "Agents",
+          "type": "array"
+        },
+        "asks": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Asks",
+          "type": "array"
+        },
+        "chat": {
+          "title": "Chat",
+          "type": "integer"
+        },
+        "counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "default": {},
+          "title": "Counts",
+          "type": "object"
+        },
+        "ended": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ended"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Line"
+        },
+        "models": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Models",
+          "type": "array"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "enum": [
+                "done",
+                "failed",
+                "stopped",
+                "ended"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Outcome"
+        },
+        "owner_closed": {
+          "default": false,
+          "title": "Owner Closed",
+          "type": "boolean"
+        },
+        "started": {
+          "title": "Started",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "needs_you",
+            "working",
+            "finished"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "chat",
+        "name",
+        "state",
+        "started"
+      ],
+      "title": "BoardTaskRow",
+      "type": "object"
+    },
     "Brand": {
       "additionalProperties": false,
       "properties": {
@@ -2948,6 +3467,9 @@
           "$ref": "#/$defs/IdleSettings"
         },
         {
+          "$ref": "#/$defs/BoardStop"
+        },
+        {
           "$ref": "#/$defs/ViewerResult"
         },
         {
@@ -3149,7 +3671,7 @@
     },
     "ContextUsage": {
       "additionalProperties": false,
-      "description": "How full the model's whole context window is, after each turn.\n\nv0.35: ``percent`` is of the whole window (absent when the window is not\nknown); ``compact_percent`` is where summarizing happens on that scale\n(absent when it is off or not known).",
+      "description": "How full the model's whole context window is, after each turn and (v0.35.4) when restored at start.\n\nv0.35: ``percent`` is of the whole window (absent when the window is not\nknown); ``compact_percent`` is where summarizing happens on that scale\n(absent when it is off or not known).",
       "properties": {
         "chat": {
           "title": "Chat",
@@ -6793,6 +7315,15 @@
         },
         {
           "$ref": "#/$defs/IdleState"
+        },
+        {
+          "$ref": "#/$defs/BoardSnapshot"
+        },
+        {
+          "$ref": "#/$defs/BoardTaskChanged"
+        },
+        {
+          "$ref": "#/$defs/BoardCleared"
         },
         {
           "$ref": "#/$defs/ChatCompacted"

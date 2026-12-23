@@ -86,6 +86,10 @@ EXPECTED_KEYS = {
     # v0.35: summarizing while idle
     "client.idle.settings",
     "server.idle.state",
+    "client.board.stop",
+    "server.board.snapshot",
+    "server.board.task",
+    "server.board.cleared",
     "client.viewer.result",
     # v0.12 spaces
     "server.spaces.list",
@@ -179,7 +183,8 @@ def test_every_type_has_schema_def_and_example():
     # v0.28's thread.discard, chat.retitle, team.share.card
     # v0.30's spend.summary; v0.30.1's spend.settings
     # v0.35's idle.settings, idle.state; v0.35.2's update.check, update.checked
-    assert len(ex) == 131
+    # v0.36's board.stop, board.snapshot, board.task, board.cleared
+    assert len(ex) == 135
     assert set(ex) == EXPECTED_KEYS
 
 

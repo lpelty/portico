@@ -196,6 +196,12 @@ def _number(value: Any) -> float | None:
     return None
 
 
+def _parent(data: Mapping[str, Any]) -> str | None:
+    """The task that started this one (``parent_task_id``: a subagent's own command), when the engine names it."""
+    parent = data.get("parent_task_id")
+    return parent if isinstance(parent, str) and parent else None
+
+
 @dataclass
 class _Agent:
     id: str
@@ -225,6 +231,9 @@ class _Agent:
     run_id: str | None = None
     run: int = 1
     kind: str = DEFAULT_AGENT_KIND
+    # v0.36, for the Board: the model its own messages name, and the task that started it (a subagent's command).
+    model: str | None = None
+    parent: str | None = None
 
 
 @dataclass
@@ -295,6 +304,11 @@ class AgentTracker:
             if not task_message or now - wf.held_at >= HOLD_SECONDS:
                 out.extend(self._finish_workflow(wf, wf.pending_outcome, None, chat, ts))
         return out
+
+    def detail(self, agent_id: str) -> tuple[str | None, str | None]:
+        """v0.36: (the model the agent's own messages name, the id of the agent that started it); ``None`` where unknown."""
+        agent = self._agents.get(agent_id)
+        return (agent.model, agent.parent) if agent is not None else (None, None)
 
     def any_open(self) -> bool:
         """Whether a subagent, workflow or background command is still going (v0.35)."""
@@ -402,6 +416,8 @@ class AgentTracker:
         agent = self._by_tool_use.get(msg.parent_tool_use_id or "")
         if agent is None:
             return []  # a subagent the gateway never heard start: kept out, as before v0.10
+        if isinstance(msg.model, str) and msg.model:
+            agent.model = msg.model
         out: list[ServerMessage] = []
         for block in msg.content:
             if not isinstance(block, ToolUseBlock):
@@ -500,6 +516,7 @@ class AgentTracker:
             task=task,
             announced=not foreground,
             run_id=_run_id(msg),
+            parent=_parent(data),
         )
         self._agents[agent.id] = agent
         return [self._start_event(agent, chat, ts)] if agent.announced else []
