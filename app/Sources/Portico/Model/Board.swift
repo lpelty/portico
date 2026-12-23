@@ -83,7 +83,7 @@ enum BoardPresentation {
     static let emptyDetail = "Work an agent hands off in a conversation shows up here by itself."
     /// Rule 41: the board says so plainly and shows nothing as current.
     static let cannotSee = "Cannot see the agents"
-    static let cannotSeeDetail = "Portico has lost its gateway. The board fills in again when it is back."
+    static let cannotSeeDetail = "The gateway cannot be reached. The board fills in again when it is back."
 
     /// Whether the board can be believed right now.
     static func known(connected: Bool, received: Bool) -> Bool { connected && received }

@@ -488,6 +488,7 @@ private struct BoardSectionHeader: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .tip(folded ? "Show \(title)" : "Hide \(title)")
         .accessibilityLabel("\(title), \(count), \(folded ? "folded" : "open")")
     }
 }
