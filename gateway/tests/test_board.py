@@ -391,3 +391,16 @@ def test_stop_all_names_only_the_outermost_open_agents() -> None:
     task = only(b)
     assert stop_targets(task, None) == ["a1", "s2"]
     assert stop_targets(task, "s1") == ["s1"] and stop_targets(task, "a2") == [] and stop_targets(task, "nobody") == []
+
+
+def test_the_tracker_knows_a_subagents_model_and_which_agent_started_a_command() -> None:
+    from portico_gateway.agents import AgentTracker
+    from tests.test_agents import started, sub_call
+
+    tracker = AgentTracker()
+    tracker.translate(started("a1", "tu1"), 1, 1, T0)
+    tracker.translate(sub_call("tu1", "call-1", "Bash", {"command": "sleep 90"}), 1, 1, T0)
+    tracker.translate(started("s1", "call-1", task_type="local_bash", is_backgrounded=True, parent_task_id="a1"), 1, 1, T0)
+    assert tracker.detail("a1") == ("m", None)
+    assert tracker.detail("s1") == (None, "a1")
+    assert tracker.detail("nobody") == (None, None)

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
-from .messages import APPS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, FILES_EDITED_CAPABILITY, FILES_EXTRA_CAPABILITY, HISTORY_TIMES_CAPABILITY, IDLE_CAPABILITY, SIGNIN_CAPABILITY, SPEND_CAPABILITY, MESSAGES_ATTACHMENTS_CAPABILITY, TASKS_CAPABILITY, THREADS_CAPABILITY, THREADS_NEW_CAPABILITY, RETITLE_CAPABILITY, Action, Brand, HelloServer, LabItem, PermissionMode, Person, Presentation, Root, TeamHello, ViewerDefaults, Voice, ELEVENLABS_LAB, READ_ALOUD_LAB
+from .messages import APPS_CAPABILITY, BOARD_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, FILES_EDITED_CAPABILITY, FILES_EXTRA_CAPABILITY, HISTORY_TIMES_CAPABILITY, IDLE_CAPABILITY, SIGNIN_CAPABILITY, SPEND_CAPABILITY, MESSAGES_ATTACHMENTS_CAPABILITY, TASKS_CAPABILITY, THREADS_CAPABILITY, THREADS_NEW_CAPABILITY, RETITLE_CAPABILITY, Action, Brand, HelloServer, LabItem, PermissionMode, Person, Presentation, Root, TeamHello, ViewerDefaults, Voice, ELEVENLABS_LAB, READ_ALOUD_LAB
 
 if TYPE_CHECKING:
     from .plugins import Plugins
@@ -417,6 +417,21 @@ class ThreadsConfig(BaseModel):
     messages: Literal["ask", "allow"] = "allow"
 
 
+class BoardConfig(BaseModel):
+    """``[board]`` (v0.36): the Board, every unit of work and the agents on it.
+
+    ``enabled`` false leaves the Board out: the gateway does not offer
+    ``board.v1``, keeps no list and sends no board frame, and the app shows
+    no trace of it. ``view`` is the view that opens first, ``tasks`` or
+    ``agents``; the app remembers the person's own choice after that.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    view: Literal["tasks", "agents"] = "tasks"
+
+
 class McpConfig(BaseModel):
     """``[mcp]`` (v0.18): MCP servers.
 
@@ -639,6 +654,8 @@ class Config(BaseModel):
     spaces: SpacesConfig = SpacesConfig()
     # v0.16: threads beside Main (``[threads] max``).
     threads: ThreadsConfig = ThreadsConfig()
+    # v0.36: the Board (``[board] enabled``, ``view``).
+    board: BoardConfig = BoardConfig()
     # v0.19: names for the sites a link points at (``[links] sites``).
     links: LinksConfig = LinksConfig()
     # v0.18: MCP servers (``[mcp] core``).
@@ -980,6 +997,8 @@ def hello_for(
             capabilities.append(THREADS_NEW_CAPABILITY)
     if config.titles == "generated":
         capabilities.append(RETITLE_CAPABILITY)
+    if config.board.enabled:
+        capabilities.append(BOARD_CAPABILITY)
     if config.apps.enabled:
         capabilities.append(APPS_CAPABILITY)
     if config.spaces.folder:

@@ -207,6 +207,19 @@ class Board:
         self._dirty.clear()
         return out
 
+    def has_changes(self) -> bool:
+        return bool(self._dirty or self._gone)
+
+    def open_ids(self, chat: int, turn: int) -> list[str]:
+        """The agents and workflows ``chat`` started in ``turn`` that have not ended (what stopping that turn stops)."""
+        out: list[str] = []
+        for task in self._tasks.values():
+            if task.chat == chat and task.turn == turn:
+                if task.workflow_id and task.workflow_open:
+                    out.append(task.workflow_id)
+                out.extend(a.id for a in task.agents.values() if a.open)
+        return out
+
     def take_gone(self) -> list[str]:
         """The ids of tasks cleared since the last call."""
         out, self._gone = self._gone, []
@@ -340,9 +353,9 @@ class Board:
         self._closing.pop(chat, None)
         self._person_stops = {key for key in self._person_stops if key[0] != chat}
 
-    def clear_finished(self) -> list[str]:
-        """Remove every finished task (the person's new Main session); the ids removed."""
-        gone = [task.id for task in self._tasks.values() if task.state == "finished"]
+    def clear_finished(self, chat: int | None = None) -> list[str]:
+        """Remove every finished task (the person's new Main session), or only ``chat``'s; the ids removed."""
+        gone = [t.id for t in self._tasks.values() if t.state == "finished" and (chat is None or t.chat == chat)]
         for task_id in gone:
             task = self._tasks.pop(task_id)
             for agent_id in task.agents:

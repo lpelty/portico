@@ -152,6 +152,13 @@
 ## is sent without a card. `"ask"`: every one waits for the person's yes on a card.
 # messages = "allow"
 
+# [board]
+## False leaves the Board out: the app shows no trace of it.
+# enabled = true
+## The Board view that opens first, `"tasks"` or `"agents"`; the app remembers the person's own
+## choice after that.
+# view = "tasks"
+
 # [files]
 ## True lists only the [[roots]] in the Files pane, not the session's own folder.
 # hide_session_folder = false
