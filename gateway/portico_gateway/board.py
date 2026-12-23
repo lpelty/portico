@@ -212,6 +212,12 @@ class Board:
         self._dirty.clear()
         return out
 
+    def touch(self, chat: int) -> None:
+        """``chat``'s tasks are to be sent again (its conversation ended: their owner now reads as closed)."""
+        for task in self._tasks.values():
+            if task.chat == chat:
+                self._dirty[task.id] = None
+
     def has_changes(self) -> bool:
         return bool(self._dirty or self._gone)
 

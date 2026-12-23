@@ -124,6 +124,8 @@ final class Settings: ObservableObject {
         static let viewerAgentChecksHTML = "viewer.agentChecksHTML"
         static let propertiesOpen = "viewer.propertiesOpen"
         static let spacesNotify = "spaces.notify"
+        /// v0.36: the Board view the person last chose, `tasks` or `agents`.
+        static let boardView = "board.view"
         /// v0.30: whether the sidebar's footer shows the month's spend. Off unless the person turns it on.
         static let spendShown = "spend.shown"
         static let nudgePutOff = "nudge.putOff"
@@ -342,6 +344,10 @@ final class Settings: ObservableObject {
     @Published var viewerAgentChecksHTML: Bool? {
         didSet { Self.store(viewerAgentChecksHTML, forKey: Key.viewerAgentChecksHTML, in: defaults) }
     }
+    /// v0.36: the Board view the person last chose; `nil` until they have, so the deployment's applies.
+    @Published var boardView: String? {
+        didSet { Self.store(boardView, forKey: Key.boardView, in: defaults) }
+    }
     /// Whether a front-matter Properties block opens unfolded: the
     /// person's last toggle of one (v0.17 §3.7); `nil` until the first, so
     /// the deployment's `[viewer] properties` applies.
@@ -453,6 +459,7 @@ final class Settings: ObservableObject {
         viewerAgentCanSee = defaults.object(forKey: Key.viewerAgentCanSee) as? Bool
         viewerAgentChecksHTML = defaults.object(forKey: Key.viewerAgentChecksHTML) as? Bool
         propertiesOpen = defaults.object(forKey: Key.propertiesOpen) as? Bool
+        boardView = defaults.string(forKey: Key.boardView)
         spacesNotify = defaults.object(forKey: Key.spacesNotify) as? Bool ?? true
         spendShown = defaults.object(forKey: Key.spendShown) as? Bool ?? false
         nudgePutOff = defaults.dictionary(forKey: Key.nudgePutOff) as? [String: String] ?? [:]

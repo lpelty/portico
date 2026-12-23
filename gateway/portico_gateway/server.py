@@ -4428,6 +4428,9 @@ class GatewayServer:
         except BaseException:
             self.board.closed(chat.number)  # the thread stays open: later ends are judged afresh
             raise
+        # Its finished cards stay, and now say the thread is closed.
+        self.board.touch(chat.number)
+        self._board_changed()
 
     async def _close_thread(self, chat: Chat, id: str | None, log_step: bool) -> None:
         run = self._runs.get(chat.number)

@@ -140,6 +140,8 @@ enum SpacesPresentation {
 struct SpaceMenuState: Equatable {
     enum Entry: Hashable {
         case work
+        /// v0.36: the Board, where the gateway offers it.
+        case board
         case space(String)
         case newSpace
 
@@ -147,6 +149,7 @@ struct SpaceMenuState: Equatable {
         @MainActor func choose(on model: AppModel) {
             switch self {
             case .work: model.setOpenSpace(nil)
+            case .board: model.openBoard()
             case .space(let id): model.setOpenSpace(id)
             case .newSpace: model.beginNewSpace()
             }
@@ -155,6 +158,8 @@ struct SpaceMenuState: Equatable {
 
     var query = ""
     var selection: Entry? = .work
+    /// v0.36: the gateway offers the Board; without it the menu has no such row (rule 5).
+    var boardOffered = false
 
     /// The rows the filter leaves, in menu order. Empty filter: all.
     func visible(_ spaces: [SpaceInfo]) -> [Entry] {
@@ -162,6 +167,7 @@ struct SpaceMenuState: Equatable {
         func matches(_ label: String) -> Bool { needle.isEmpty || label.lowercased().contains(needle) }
         var entries: [Entry] = []
         if matches("Work") { entries.append(.work) }
+        if boardOffered, matches(BoardPresentation.title) { entries.append(.board) }
         entries += spaces.filter { matches($0.title) }.map { .space($0.id) }
         if matches("New space") { entries.append(.newSpace) }
         return entries
@@ -200,6 +206,9 @@ struct SpaceSwitcher: View {
     @State private var pendingRemove: SpaceInfo?
 
     private var current: SpaceInfo? { model.openSpace.flatMap { id in model.spaces.first { $0.id == id } } }
+    /// What the pill says: the open space, the Board (rule 4), or Work.
+    private var title: String { model.boardOpen ? BoardPresentation.title : current?.title ?? "Work" }
+    private var icon: String { model.boardOpen ? BoardPresentation.icon : current?.icon ?? "briefcase" }
     private var anyNew: Bool { model.spaces.contains { model.hasNew($0.id) } }
 
     var body: some View {
@@ -209,17 +218,17 @@ struct SpaceSwitcher: View {
                 if let current, model.isRefreshing(current.id) {
                     SpaceRefreshingSpinner()
                 } else {
-                    Image(systemName: current?.icon ?? "briefcase")
+                    Image(systemName: icon)
                         .font(Theme.iconFont(12))
                         .foregroundStyle(Theme.text2)
                 }
-                Text(current?.title ?? "Work")
+                Text(title)
                     .scaledFont(12.5, weight: .medium)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(
-                        maxWidth: ToolbarLayout.switcherTitleWidth(current?.title ?? "Work", scale: textScale),
+                        maxWidth: ToolbarLayout.switcherTitleWidth(title, scale: textScale),
                         alignment: .leading)
                 if anyNew { Circle().fill(Theme.accent).frame(width: 6, height: 6) }
                 Image(systemName: "chevron.down")
@@ -233,7 +242,7 @@ struct SpaceSwitcher: View {
         }
         .buttonStyle(.hover)
         .tip("Switch between Work and your spaces")
-        .accessibilityLabel("Space: \(current?.title ?? "Work")")
+        .accessibilityLabel("Space: \(title)")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             SpaceMenu(dismiss: { open = false }, askToRemove: { space in
                 open = false
@@ -293,7 +302,10 @@ private struct SpaceMenu: View {
                 Text("No match").scaledFont(12).foregroundStyle(Theme.text2).padding(10)
             }
             if entries.contains(.work) {
-                row(.work, icon: "briefcase", title: "Work", detail: "Chat, files and the viewer", shortcut: "⌘0", current: model.openSpace == nil)
+                row(.work, icon: "briefcase", title: "Work", detail: "Chat, files and the viewer", shortcut: "⌘0", current: !model.windowPageOpen)
+            }
+            if entries.contains(.board) {
+                boardRow
             }
             let spaceEntries = model.spaces.enumerated().filter { entries.contains(.space($0.element.id)) }
             let emptyNote = SpacesPresentation.showsEmptyNote(spaces: model.spaces, query: state.query)
@@ -339,8 +351,41 @@ private struct SpaceMenu: View {
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            state.boardOffered = model.boardOffered
+        }
+        .onChange(of: model.boardOffered) { _, offered in state.boardOffered = offered }
         .onKeyPress(phases: [.down, .repeat]) { press in handle(press) }
+    }
+
+    /// v0.36 (DA1): Board, with its live count; a dot when something needs the person (rule 2).
+    private var boardRow: some View {
+        let known = model.boardKnown
+        let needs = known && BoardPresentation.Summary(model.boardTasks).needYou > 0
+        return Button { pick(.board) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: BoardPresentation.icon).font(Theme.iconFont(13)).foregroundStyle(Theme.text2).frame(width: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(BoardPresentation.title).scaledFont(13, weight: .medium).foregroundStyle(Theme.text)
+                    Text(BoardPresentation.switcherDetail(model.boardTasks, known: known))
+                        .scaledFont(11.5)
+                        .foregroundStyle(needs ? Theme.wait : Theme.text2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if needs { Circle().fill(Theme.wait).frame(width: 6, height: 6) }
+                if model.boardOpen { Image(systemName: "checkmark").font(Theme.iconFont(11, weight: .semibold)).foregroundStyle(Theme.text2) }
+                Text("⇧⌘B").scaledFont(11).foregroundStyle(Theme.text2)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(state.selection == .board ? Theme.selected : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { if $0 { state.selection = .board } }
+        .accessibilityLabel("\(BoardPresentation.title), \(BoardPresentation.switcherDetail(model.boardTasks, known: known))")
     }
 
     private func handle(_ press: KeyPress) -> KeyPress.Result {

@@ -300,3 +300,53 @@ async def test_finished_work_is_still_there_after_a_restart_and_nothing_is_worki
     finally:
         await conn.close()
         await again.shutdown()
+
+
+# --- threads (rule 38) ----------------------------------------------------------
+
+
+async def test_closing_a_thread_stops_its_work_keeps_its_finished_cards_and_main_clears_them(
+    state_dir: StateDir, factory: EngineFactory, folder: Path
+) -> None:
+    from portico_gateway.messages import ChatList, ThreadClose, ThreadStart
+
+    server = await start_server(state_dir, factory, presentation="single")
+    server.board_delay = 0.0
+    conn, _ = await attach(server, ["threads.v1", *CAPS])
+    try:
+        main = await new_chat(conn, folder)
+        await conn.send(dump(ThreadStart(ts=TS, id="req-o", chat=main)))
+        await recv_until(conn, ChatList, timeout=10)
+        [thread] = server.registry.open_threads()
+        # The thread's engine starts with its first message.
+        await conn.send(dump(MessageSend(ts=TS, chat=thread.number, text="hello")))
+        await recv_until(conn, TurnFinished)
+        engine = server.registry.get(thread.number).engine
+        assert isinstance(engine, FakeEngine) and engine is not server.registry.get(main).engine
+        engine.script(started("a1", "tu1", is_backgrounded=True), fake_result())
+        await conn.send(dump(MessageSend(ts=TS, chat=thread.number, text="one")))
+        first = await task_frame(conn, lambda t: t.state == "working")
+        assert (first.chat, first.thread, first.owner_closed) == (thread.number, 1, False)
+        await drain(conn)
+        await engine.arrive(notified("a1", "completed", "done"))
+        await task_frame(conn, lambda t: t.id == first.id and t.state == "finished")
+        engine.script(started("a2", "tu2", is_backgrounded=True), fake_result())
+        await conn.send(dump(MessageSend(ts=TS, chat=thread.number, text="two")))
+        second = await task_frame(conn, lambda t: t.id != first.id and t.state == "working")
+        await drain(conn)
+
+        await conn.send(dump(ThreadClose(ts=TS, id="req-c", chat=thread.number, log=False)))
+        got = await recv_until(conn, ChatList, timeout=10) + await drain(conn)
+        last = {m.task.id: m.task for m in got if isinstance(m, BoardTaskChanged)}
+        assert (last[second.id].state, last[second.id].outcome) == ("finished", "stopped"), "closing its thread is the person's stop"
+        assert (last[first.id].outcome, last[first.id].thread, last[first.id].owner_closed) == ("done", 1, True)
+        assert last[second.id].owner_closed and not any(isinstance(m, BoardCleared) for m in got), "closing a thread clears nothing"
+
+        await conn.send(dump(SessionRenew(ts=TS, id="r1", chat=main, log=False)))
+        got = await recv_until(conn, SessionRenewed) + await drain(conn)
+        cleared = [m for m in got if isinstance(m, BoardCleared)]
+        assert sorted(cleared[0].tasks) == sorted([first.id, second.id]), "everything finished clears with Main, whoever owned it"
+        assert server.board.tasks() == []
+    finally:
+        await conn.close()
+        await server.shutdown()

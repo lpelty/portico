@@ -373,7 +373,7 @@ struct HelloClient: Codable, Equatable, Sendable {
         Service.stuckCapability, AppOpen.capability, UserText.attachmentsCapability,
         FilesRootsSet.capability, FilesEdited.capability, AgentActivity.tasksCapability,
         DeploymentMessage.capability, commentsCapability, SigninWait.capability, TeamState.capability,
-        SpendSummary.capability, IdleState.capability,
+        SpendSummary.capability, IdleState.capability, BoardSnapshot.capability,
     ]
 
     /// v0.23: this app shows and writes comments in Markdown files (comment
@@ -2540,6 +2540,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
     case viewerSettings(ViewerSettings)
     case spendSettings(SpendSettings)
     case idleSettings(IdleSettings)
+    case boardStop(BoardStop)
     case viewerResult(ViewerResult)
     case spaceRefresh(SpaceRefresh)
     case spaceAct(SpaceAct)
@@ -2616,6 +2617,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .viewerSettings: ViewerSettings.messageType
         case .spendSettings: SpendSettings.messageType
         case .idleSettings: IdleSettings.messageType
+        case .boardStop: BoardStop.messageType
         case .viewerResult: ViewerResult.messageType
         case .spaceRefresh: SpaceRefresh.messageType
         case .spaceAct: SpaceAct.messageType
@@ -2695,6 +2697,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case ViewerSettings.messageType: self = .viewerSettings(try ViewerSettings(from: decoder))
         case SpendSettings.messageType: self = .spendSettings(try SpendSettings(from: decoder))
         case IdleSettings.messageType: self = .idleSettings(try IdleSettings(from: decoder))
+        case BoardStop.messageType: self = .boardStop(try BoardStop(from: decoder))
         case ViewerResult.messageType: self = .viewerResult(try ViewerResult(from: decoder))
         case SpaceRefresh.messageType: self = .spaceRefresh(try SpaceRefresh(from: decoder))
         case SpaceAct.messageType: self = .spaceAct(try SpaceAct(from: decoder))
@@ -2776,6 +2779,7 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .viewerSettings(let m): try m.encode(to: encoder)
         case .spendSettings(let m): try m.encode(to: encoder)
         case .idleSettings(let m): try m.encode(to: encoder)
+        case .boardStop(let m): try m.encode(to: encoder)
         case .viewerResult(let m): try m.encode(to: encoder)
         case .spaceRefresh(let m): try m.encode(to: encoder)
         case .spaceAct(let m): try m.encode(to: encoder)
@@ -2852,6 +2856,9 @@ enum ServerMessage: Codable, Equatable, Sendable {
     case contextUsage(ContextUsage)
     case spendSummary(SpendSummary)
     case idleState(IdleState)
+    case boardSnapshot(BoardSnapshot)
+    case boardTask(BoardTaskChanged)
+    case boardCleared(BoardCleared)
     case chatCompacted(ChatCompacted)
     case sessionRenewed(SessionRenewed)
     case filesResults(FilesResults)
@@ -2913,6 +2920,9 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .contextUsage: ContextUsage.messageType
         case .spendSummary: SpendSummary.messageType
         case .idleState: IdleState.messageType
+        case .boardSnapshot: BoardSnapshot.messageType
+        case .boardTask: BoardTaskChanged.messageType
+        case .boardCleared: BoardCleared.messageType
         case .chatCompacted: ChatCompacted.messageType
         case .sessionRenewed: SessionRenewed.messageType
         case .filesResults: FilesResults.messageType
@@ -2976,6 +2986,9 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .contextUsage(let m): m.envelope
         case .spendSummary(let m): m.envelope
         case .idleState(let m): m.envelope
+        case .boardSnapshot(let m): m.envelope
+        case .boardTask(let m): m.envelope
+        case .boardCleared(let m): m.envelope
         case .chatCompacted(let m): m.envelope
         case .sessionRenewed(let m): m.envelope
         case .filesResults(let m): m.envelope
@@ -3040,6 +3053,9 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case ContextUsage.messageType: self = .contextUsage(try ContextUsage(from: decoder))
         case SpendSummary.messageType: self = .spendSummary(try SpendSummary(from: decoder))
         case IdleState.messageType: self = .idleState(try IdleState(from: decoder))
+        case BoardSnapshot.messageType: self = .boardSnapshot(try BoardSnapshot(from: decoder))
+        case BoardTaskChanged.messageType: self = .boardTask(try BoardTaskChanged(from: decoder))
+        case BoardCleared.messageType: self = .boardCleared(try BoardCleared(from: decoder))
         case ChatCompacted.messageType: self = .chatCompacted(try ChatCompacted(from: decoder))
         case SessionRenewed.messageType: self = .sessionRenewed(try SessionRenewed(from: decoder))
         case FilesResults.messageType: self = .filesResults(try FilesResults(from: decoder))
@@ -3106,6 +3122,9 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .contextUsage(let m): try m.encode(to: encoder)
         case .spendSummary(let m): try m.encode(to: encoder)
         case .idleState(let m): try m.encode(to: encoder)
+        case .boardSnapshot(let m): try m.encode(to: encoder)
+        case .boardTask(let m): try m.encode(to: encoder)
+        case .boardCleared(let m): try m.encode(to: encoder)
         case .chatCompacted(let m): try m.encode(to: encoder)
         case .sessionRenewed(let m): try m.encode(to: encoder)
         case .filesResults(let m): try m.encode(to: encoder)
