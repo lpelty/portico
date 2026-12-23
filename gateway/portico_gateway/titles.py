@@ -14,9 +14,13 @@ settings, later ones winning), passed as the call's own environment. The
 settings files themselves are not loaded (``setting_sources=[]``), so none
 of a folder's instructions, hooks or servers run for it; no tools, one
 turn, from the state directory (so the call's own transcript never shows
-among a folder's sessions). Only ``env`` is carried over: a provider set up
-through another settings key (an API key helper, a cloud credential
-refresh) reaches the agent but not the title call. The model is
+among a folder's sessions). Only ``env`` is carried over from those files: a
+provider one of them sets up through another settings key (an API key
+helper, a cloud credential refresh) reaches the agent but not the title
+call. The one exception (v0.35.6) is the deployment's own ``claude_settings``
+file: its ``apiKeyHelper``, the command that prints a short-lived key, is
+handed to the title call too, so a deployment that signs its agent in that
+way gets titles. The model is
 ``title_model`` when the config sets one, else the alias ``haiku``, which
 the engine resolves to the provider's small model (a hosted provider maps
 it with ``ANTHROPIC_DEFAULT_HAIKU_MODEL``).
@@ -159,6 +163,19 @@ def settings_env(sources: Iterable[str], folder: Path | None, claude_settings: s
     return env
 
 
+KEY_HELPER = "apiKeyHelper"
+
+
+def deployment_key_helper(claude_settings: str | None) -> str | None:
+    """``claude_settings``'s ``apiKeyHelper`` command as the file has it right now, or ``None``.
+
+    v0.35.6. Only the deployment's file is asked, never the user's or a
+    folder's: its path is absolute and the deployment wrote it.
+    """
+    value = (usable_claude_settings(claude_settings) or {}).get(KEY_HELPER)
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def sdk_titler(
     cwd: Path,
     setting_sources: Iterable[str] = (),
@@ -169,7 +186,8 @@ def sdk_titler(
 
     Each call carries the ``env`` of the agent's ``setting_sources`` for the
     session's folder, then of ``claude_settings`` (``settings_env``), and
-    loads no settings file itself.
+    ``claude_settings``'s key helper when it names one, as the call's own
+    one-key settings (``deployment_key_helper``). It loads no settings file itself.
     ``query`` is the SDK's unless a test hands in its own.
     """
     sources = list(setting_sources)
@@ -178,9 +196,11 @@ def sdk_titler(
         from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock
         from claude_agent_sdk import query as sdk_query
 
+        helper = deployment_key_helper(claude_settings)
         options = ClaudeAgentOptions(
             model=model,
             system_prompt=SYSTEM_PROMPT,
+            settings=json.dumps({KEY_HELPER: helper}) if helper else None,
             tools=[],
             max_turns=1,
             setting_sources=[],

@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.35.6 (2026-12-23)
+
+- **A new chat gets its generated title where the deployment signs the
+  agent in with a key helper.** Where the deployment's `claude_settings`
+  file names an `apiKeyHelper` (a command that prints a short-lived key,
+  as a model gateway needs), the title call is handed the same command.
+  Before, only the file's `env` reached it, and the chat kept the first
+  words of the message. A key helper in the user's or a folder's own
+  settings still reaches only the agent. Without a `claude_settings`
+  file that names one, nothing changes.
+
 ## v0.35.5 (2026-12-23)
 
 - The design file (`design/portico.pen`) is the current one, with the

@@ -8,6 +8,7 @@ client, ``FakeEngine`` behind every chat.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -631,3 +632,36 @@ async def test_name_it_for_me_leaves_the_name_when_none_can_be_written(
         assert server.registry.get(number).title == "Interview codebook for Q3 synthesis"
     finally:
         await conn.close()
+
+
+# --- v0.35.6: the title call signs in with the deployment's key helper -----------------
+
+
+async def test_the_title_call_carries_the_key_helper_of_the_deployments_settings_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A deployment whose ``claude_settings`` signs the agent in with ``apiKeyHelper`` gets titles too."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home"))
+    deployment = tmp_path / "gateway-settings.json"
+    write_settings(deployment, {"ANTHROPIC_BASE_URL": "https://gw.example"}, apiKeyHelper="/opt/deployment/key", hooks={"Stop": []})
+    fake = FakeQuery(result(text="A title"))
+    await sdk_titler(tmp_path / "state", [], query=fake, claude_settings=str(deployment))("p", "haiku", None)
+    assert fake.options is not None
+    assert json.loads(fake.options.settings) == {"apiKeyHelper": "/opt/deployment/key"}, "the helper and nothing else of the file"
+    assert fake.options.setting_sources == [] and fake.options.env["ANTHROPIC_BASE_URL"] == "https://gw.example"
+
+    deployment.write_text(json.dumps({"env": {}}))  # the deployment took it out: read at each call
+    fake = FakeQuery(result(text="A title"))
+    await sdk_titler(tmp_path / "state", [], query=fake, claude_settings=str(deployment))("p", "haiku", None)
+    assert fake.options is not None and fake.options.settings is None
+
+
+async def test_a_key_helper_in_a_folders_or_the_users_settings_is_not_carried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the deployment's file: a folder's command does not run for a title call."""
+    home, folder = tmp_path / "home", tmp_path / "work"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home))
+    write_settings(home / "settings.json", {"A": "1"}, apiKeyHelper="/bin/user-key")
+    write_settings(folder / ".claude" / "settings.json", {"B": "1"}, apiKeyHelper="./scripts/key.sh")
+    fake = FakeQuery(result(text="A title"))
+    await sdk_titler(tmp_path / "state", ["user", "project"], query=fake)("p", "haiku", folder)
+    assert fake.options is not None and fake.options.settings is None and fake.options.env == {"A": "1", "B": "1"}
