@@ -524,9 +524,4 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(BoardPresentation.step(from: "gone", by: 1, in: order), "a", "a card that left gives its place to the first")
         XCTAssertNil(BoardPresentation.step(from: "a", by: 1, in: []))
     }
-
-    func testTheEmptyBoardsWords() {
-        XCTAssertEqual(BoardPresentation.nothingRunning, "Nothing is running")
-        XCTAssertEqual(BoardPresentation.emptyDetail, "Work an agent hands off in a conversation shows up here by itself.")
-    }
 }

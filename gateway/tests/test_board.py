@@ -420,3 +420,48 @@ def test_the_tracker_knows_a_subagents_model_and_which_agent_started_a_command()
     assert tracker.detail("a1") == ("m", None)
     assert tracker.detail("s1") == (None, "a1")
     assert tracker.detail("nobody") == (None, None)
+
+
+# --- found by the first review (run 20261223-140245-5d3387) ----------------------
+
+
+def test_after_a_restart_a_turn_with_an_old_turns_number_is_a_new_task(tmp_path: Path) -> None:
+    """The turn count starts again with each gateway launch; the kept tasks do not."""
+    b = board(tmp_path)
+    b.started(1, 1, "a1", "Before the restart", "agent", ts=T0)
+    b.finished(1, "a1", "done", ts=T1)
+    b.workflow_started(1, 2, "w1", "Old review", ts=T0)
+    b.workflow_finished(1, "w1", "done", ts=T1)
+    again = board(tmp_path)
+    again.load(now=T2)
+    again.started(1, 1, "b1", "After the restart", "agent", ts=T2)
+    again.started(1, 1, "b2", "Its second agent", "agent", ts=T2)
+    again.workflow_started(1, 2, "w1", "New review", ts=T2)
+    by = {t.name: t for t in again.tasks()}
+    assert len({t.id for t in again.tasks()}) == 4
+    assert (by["Before the restart"].state, by["Before the restart"].outcome, list(by["Before the restart"].agents)) == ("finished", "done", ["a1"])
+    assert (by["After the restart"].state, by["After the restart"].started, list(by["After the restart"].agents)) == ("working", T2, ["b1", "b2"])
+    assert (by["Old review"].state, by["New review"].state) == ("finished", "working")
+    third = board(tmp_path)
+    third.load(now=T2)
+    assert len(third.tasks()) == 4, "both are kept under their own ids"
+
+
+def test_a_stop_the_engine_refused_is_not_the_persons_stop() -> None:
+    b = board()
+    b.started(1, 1, "a1", "One", "agent", ts=T0)
+    b.stop_requested(1, ["a1"])
+    b.stop_withdrawn(1, ["a1"])
+    b.finished(1, "a1", "stopped", ts=T1)
+    assert only(b).agents["a1"].state == "ended"
+
+
+def test_a_resumed_agent_is_no_longer_marked_as_stopped_by_the_person() -> None:
+    b = board()
+    b.started(1, 1, "a1", "One", "agent", ts=T0)
+    b.stop_requested(1, ["a1"])
+    b.finished(1, "a1", "stopped", ts=T1)
+    assert only(b).agents["a1"].state == "stopped"
+    b.started(1, 2, "a1", "One", "agent", ts=T1)
+    b.finished(1, "a1", "stopped", ts=T2)
+    assert only(b).agents["a1"].state == "ended", "this end was not the person's"

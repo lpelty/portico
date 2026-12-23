@@ -350,3 +350,110 @@ async def test_closing_a_thread_stops_its_work_keeps_its_finished_cards_and_main
     finally:
         await conn.close()
         await server.shutdown()
+
+
+# --- found by the first review (run 20261223-140245-5d3387) ----------------------
+
+
+async def test_stopping_the_turn_is_the_persons_stop_of_the_work_it_started(
+    server: GatewayServer, factory: EngineFactory, folder: Path
+) -> None:
+    from portico_gateway.messages import TurnStop
+    from tests.conftest import Block
+
+    conn, _ = await attach(server)
+    try:
+        number = await new_chat(conn, folder)
+        engine = factory.last
+        engine.script(started("a1", "tu1"), Block())
+        await conn.send(dump(MessageSend(ts=TS, chat=number, text="go")))
+        task = await task_frame(conn, lambda t: t.state == "working")
+        await conn.send(dump(TurnStop(ts=TS, chat=number)))
+        await recv_until(conn, TurnFinished)
+        await engine.arrive(updated("a1", "killed"))
+        done = await task_frame(conn, lambda t: t.id == task.id and t.state == "finished")
+        assert (done.outcome, done.agents[0].state) == ("stopped", "stopped")
+    finally:
+        await conn.close()
+
+
+async def test_stop_all_says_so_when_the_engine_refuses_one_of_them(
+    server: GatewayServer, factory: EngineFactory, folder: Path
+) -> None:
+    conn, _ = await attach(server)
+    try:
+        _, engine, task = await two_background_agents(conn, factory, folder)
+        engine.stop_task_refuses = {"a2"}
+        await conn.send(dump(BoardStop(ts=TS, id="s1", task=task.id)))
+        error = (await recv_until(conn, Error))[-1]
+        assert (error.code, error.id) == ("board.stop_failed", "s1")
+        assert "1 of 2" in error.message
+        # a1's stop was the person's; a2's was refused, so a later end of its own is not.
+        await engine.arrive(updated("a1", "killed"), updated("a2", "killed"))
+        done = await task_frame(conn, lambda t: t.state == "finished")
+        assert {a.id: a.state for a in done.agents} == {"a1": "stopped", "a2": "ended"}
+    finally:
+        await conn.close()
+
+
+async def test_a_change_made_while_a_frame_is_being_sent_is_sent_too(
+    server: GatewayServer, factory: EngineFactory, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, _ = await attach(server)
+    try:
+        _, engine, task = await two_background_agents(conn, factory, folder)
+        await drain(conn)
+        real = server.broadcast
+        once = [True]
+
+        async def slow(msg):  # the socket is busy: the last agent ends while this frame waits
+            if isinstance(msg, BoardTaskChanged) and once[0]:
+                once[0] = False
+                server.board.finished(task.chat, "a2", "done", ts=TS)
+                server._board_changed()
+            await real(msg)
+
+        monkeypatch.setattr(server, "broadcast", slow)
+        await engine.arrive(notified("a1", "completed", "done"))
+        done = await task_frame(conn, lambda t: t.state == "finished")
+        assert done.outcome == "done"
+    finally:
+        await conn.close()
+
+
+async def test_work_handed_off_after_a_restart_is_its_own_task(
+    state_dir: StateDir, factory: EngineFactory, folder: Path
+) -> None:
+    server = await start_server(state_dir, factory)
+    server.board_delay = 0.0
+    conn, _ = await attach(server)
+    try:
+        number = await new_chat(conn, folder)
+        factory.last.script(started("a1", "tu1", is_backgrounded=True), fake_result())
+        await conn.send(dump(MessageSend(ts=TS, chat=number, text="one")))
+        old = await task_frame(conn, lambda t: t.state == "working")
+        await drain(conn)
+        await factory.last.arrive(notified("a1", "completed", "done"))
+        await task_frame(conn, lambda t: t.state == "finished")
+    finally:
+        await conn.close()
+        await server.shutdown()
+    class Scripted(EngineFactory):  # its engine hands work off in its very first turn
+        def __call__(self) -> FakeEngine:
+            engine = super().__call__()
+            engine.script(started("b1", "tu9", is_backgrounded=True), fake_result())
+            return engine
+
+    again = await start_server(StateDir(state_dir.path), Scripted())
+    again.board_delay = 0.0
+    conn, _ = await attach(again)
+    try:
+        # Sent without opening the conversation first: its turn count starts again at 1.
+        await conn.send(dump(MessageSend(ts=TS, chat=number, text="two")))
+        new = await task_frame(conn, lambda t: t.state == "working")
+        assert new.id != old.id and [a.id for a in new.agents] == ["b1"]
+        kept = again.board.task(old.id)
+        assert kept is not None and (kept.state, kept.outcome, list(kept.agents)) == ("finished", "done", ["a1"])
+    finally:
+        await conn.close()
+        await again.shutdown()

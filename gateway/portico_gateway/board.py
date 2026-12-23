@@ -190,6 +190,9 @@ class Board:
         self._tasks: dict[str, BoardTask] = {}
         self._where: dict[tuple[int, str], str] = {}  # (chat, agent id) -> task id
         self._workflows: dict[tuple[int, str], str] = {}  # (chat, workflow id) -> task id
+        # (chat, turn) -> task id, for this launch only: the gateway's turn count starts again with each
+        # launch, so a kept task is never found by its turn's number.
+        self._turns: dict[tuple[int, int], str] = {}
         self._person_stops: set[tuple[int, str]] = set()  # (chat, agent or workflow id) the person asked to stop
         self._closing: dict[int, CloseCause] = {}
         self._dirty: dict[str, None] = {}
@@ -242,7 +245,7 @@ class Board:
         if (chat, workflow_id) in self._workflows:
             return
         task = BoardTask(
-            id=f"{chat}:w:{workflow_id}", chat=chat, turn=turn, name=name, started=ts,
+            id=self._new_id(f"{chat}:w:{workflow_id}"), chat=chat, turn=turn, name=name, started=ts,
             workflow_id=workflow_id, workflow_open=True, thread=self.thread_of(chat),
         )
         self._tasks[task.id] = task
@@ -280,6 +283,7 @@ class Board:
         if known is not None:
             agent = known.agents[agent_id]
             if not agent.open:  # resumed: the same row, open again, in the task it began in
+                self._person_stops.discard((chat, agent_id))  # an earlier stop does not mark this run
                 agent.state, agent.ended, agent.reason, agent.step = "working", None, None, None
                 known.ended = None
                 self._changed(known, save=True)
@@ -287,13 +291,15 @@ class Board:
         task = (
             self._tasks.get(self._workflows.get((chat, workflow_id or ""), ""))
             or (self.task_of(chat, parent) if parent else None)
-            or self._tasks.get(f"{chat}:t:{turn}")
+            or self._tasks.get(self._turns.get((chat, turn), ""))
         )
         if task is None:
             task = BoardTask(
-                id=f"{chat}:t:{turn}", chat=chat, turn=turn, name=description, started=ts, thread=self.thread_of(chat),
+                id=self._new_id(f"{chat}:t:{turn}"), chat=chat, turn=turn, name=description, started=ts,
+                thread=self.thread_of(chat),
             )
             self._tasks[task.id] = task
+            self._turns[(chat, turn)] = task.id
         task.agents[agent_id] = BoardAgent(
             id=agent_id, kind=kind, description=description, started=ts, agent_type=agent_type,
             parent=parent if parent and parent in task.agents else None, workflow_id=workflow_id,
@@ -358,6 +364,10 @@ class Board:
         """The person asked to stop these agents (or workflows): their ``stopped`` ends are the person's."""
         self._person_stops.update((chat, i) for i in ids)
 
+    def stop_withdrawn(self, chat: int, ids: list[str]) -> None:
+        """The engine refused to stop these: whatever ends them later was not the person."""
+        self._person_stops.difference_update((chat, i) for i in ids)
+
     def closing(self, chat: int, cause: CloseCause) -> None:
         """``chat``'s engine is about to be closed; until ``closed``, its ``stopped`` ends are ``cause``."""
         self._closing[chat] = cause
@@ -373,8 +383,10 @@ class Board:
             task = self._tasks.pop(task_id)
             for agent_id in task.agents:
                 self._where.pop((task.chat, agent_id), None)
-            if task.workflow_id:
-                self._workflows.pop((task.chat, task.workflow_id), None)
+            if task.workflow_id and self._workflows.get((task.chat, task.workflow_id)) == task_id:
+                del self._workflows[(task.chat, task.workflow_id)]
+            if self._turns.get((task.chat, task.turn)) == task_id:
+                del self._turns[(task.chat, task.turn)]
             self._dirty.pop(task_id, None)
         if gone:
             self._gone.extend(gone)
@@ -406,8 +418,6 @@ class Board:
             self._tasks[task.id] = task
             for agent_id in task.agents:
                 self._where[(task.chat, agent_id)] = task.id
-            if task.workflow_id:
-                self._workflows[(task.chat, task.workflow_id)] = task.id
         if changed:
             self.save()
 
@@ -441,6 +451,14 @@ class Board:
             owners.add(seen.parent)
             seen = task.agents.get(seen.parent)
         return "stopped" if any((chat, owner) in self._person_stops for owner in owners) else "ended"
+
+    def _new_id(self, base: str) -> str:
+        """``base``, or ``base.2``, ``base.3``… when a task kept from an earlier launch already has it."""
+        task_id, n = base, 1
+        while task_id in self._tasks:
+            n += 1
+            task_id = f"{base}.{n}"
+        return task_id
 
     def _end(self, task: BoardTask, agent: BoardAgent, outcome: Outcome, summary: str | None, ts: str) -> None:
         agent.state, agent.ended = outcome, ts

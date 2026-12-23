@@ -2004,8 +2004,11 @@ class GatewayServer:
             self._board_flush = self._spawn(self._board_send_soon(), name="portico-board")
 
     async def _board_send_soon(self) -> None:
-        await asyncio.sleep(self.board_delay)
-        await self.board_send()
+        # A change made while a frame is being sent finds this task still running and starts no
+        # other, so this one goes round again until nothing is left.
+        while self.board.has_changes():
+            await asyncio.sleep(self.board_delay)
+            await self.board_send()
 
     async def board_send(self) -> None:
         """Send what changed on the Board since the last send."""
@@ -2042,15 +2045,20 @@ class GatewayServer:
         if not targets or engine is None:
             raise ProtocolError("board.not_running", "nothing there is still running")
         self.board.stop_requested(task.chat, targets)
-        failed: list[str] = []
+        failed: dict[str, str] = {}
         for target in targets:
             try:
                 await engine.stop_task(target)
             except Exception as e:
                 log.warning("board: chat %d: stopping %s failed: %s", task.chat, target, e)
-                failed.append(str(e) or type(e).__name__)
-        if failed and len(failed) == len(targets):
-            raise ProtocolError("board.stop_failed", f"it could not be stopped: {failed[0]}")
+                failed[target] = str(e) or type(e).__name__
+        if failed:
+            # What was not stopped was not stopped by the person, whatever ends it later.
+            self.board.stop_withdrawn(task.chat, list(failed))
+            why = next(iter(failed.values()))
+            if len(targets) == 1:
+                raise ProtocolError("board.stop_failed", f"it could not be stopped: {why}")
+            raise ProtocolError("board.stop_failed", f"{len(failed)} of {len(targets)} could not be stopped: {why}")
 
     async def set_state(self, chat: Chat, word: ChatStateWord) -> ChatState:
         """Set the chat's state word, record it in the index, and emit ``chat.state``."""

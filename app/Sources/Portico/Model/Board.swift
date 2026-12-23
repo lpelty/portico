@@ -352,7 +352,7 @@ enum BoardPresentation {
     /// How many rows of a long group show before "N more" (rule 23).
     static let groupShown = 6
 
-    /// The agents of `task` in `group`, the longest running first.
+    /// The agents of `task` in `group`, in the order they started.
     static func agents(_ group: Group, in task: BoardTaskRow) -> [BoardAgentRow] {
         task.agents.filter { Group($0.state) == group }
     }

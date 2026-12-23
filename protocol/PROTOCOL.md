@@ -2116,7 +2116,8 @@ answer is the `board.task` frames that follow as the engine reports each
 end. Errors: `board.unknown` (no such task, or no such agent on it; also
 when the Board is off), `board.not_running` (nothing there is still
 running, or its conversation's engine is gone), `board.stop_failed` (the
-engine refused every one; the message says why).
+engine refused one or more; the message says how many of how many, and
+why. The others were stopped).
 
 ## Subagents and workflows *(v0.10)*
 
