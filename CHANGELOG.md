@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.35.5 (2026-12-23)
+
+- The design file (`design/portico.pen`) is the current one, with the
+  Board screens. Nothing in the app or the gateway changes.
+- The repository no longer carries a licence file.
+
 ## v0.35.4 (2026-12-17)
 
 The context bar always shows (PORT-143).
