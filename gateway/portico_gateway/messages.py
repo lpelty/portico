@@ -54,6 +54,8 @@ TASKS_CAPABILITY = "tasks.v1"
 SPEND_CAPABILITY = "spend.v1"
 # v0.35: the capability, on both sides, for summarizing while idle (``idle.settings``, ``idle.state``).
 IDLE_CAPABILITY = "idle.v1"
+# v0.36: the app shows the Board (``board.snapshot``, ``board.task``, ``board.cleared``) and sends ``board.stop``.
+BOARD_CAPABILITY = "board.v1"
 
 # v0.22: the capability an app lists when it can dock a message from the
 # deployment (``deployment.message``) above the message box. Only such an app
@@ -681,6 +683,23 @@ class SpendSettings(Envelope):
     enabled: bool
 
 
+class BoardStop(Envelope):
+    """v0.36 (``board.v1``): the person stops work on the Board.
+
+    ``task`` is a task's ``id`` from ``board.task``. With ``agent`` (an
+    agent's ``id`` on that task) only that agent is stopped, and whatever it
+    started; without it, every agent on the task that has not ended. The
+    answer is the ``board.task`` frames that follow as the engine reports
+    each end. Errors: ``board.unknown`` (no such task, or no such agent on
+    it), ``board.not_running`` (nothing there is still running),
+    ``board.stop_failed`` (the engine refused; the message says why).
+    """
+
+    type: Literal["board.stop"] = "board.stop"
+    task: str
+    agent: str | None = None
+
+
 class IdleSettings(Envelope):
     """v0.35: the person's switch for summarizing long conversations while idle. Answered by ``idle.state``."""
 
@@ -1305,6 +1324,101 @@ class SpendSummary(Envelope):
     thresholds: list[float] = []
     note: str | None = None
     as_of: str | None = None
+
+
+BoardAgentKind = Literal["agent", "shell", "monitor", "workflow"]
+BoardAgentState = Literal["needs_you", "working", "done", "failed", "stopped", "ended"]
+BoardTaskState = Literal["needs_you", "working", "finished"]
+BoardOutcome = Literal["done", "failed", "stopped", "ended"]
+
+
+class BoardAgentRow(Strict):
+    """One agent or process on a task (v0.36).
+
+    ``kind``: ``agent`` (a subagent), ``shell`` (a background command),
+    ``monitor``, or ``workflow`` (an agent of a workflow). ``state`` is
+    observed: ``working``; ``needs_you`` while a card of its own is open;
+    then one end: ``done``, ``failed`` (``reason`` says why, in a few words),
+    ``stopped`` (the person stopped it, or closed its conversation) or
+    ``ended`` (it ended without the person: its engine closed or crashed,
+    the gateway restarted, or the engine stopped it by itself). ``started``
+    and ``ended`` are ISO 8601 UTC. ``description`` and ``step`` are labels
+    from the agent or the engine. ``model`` only when the engine named it;
+    ``agent_type`` is the engine's name for a subagent's type. ``parent``
+    is the ``id`` of the agent on this task that started it. ``can_stop``:
+    ``board.stop`` with this ``agent`` would be accepted.
+    """
+
+    id: str
+    kind: BoardAgentKind
+    description: str
+    state: BoardAgentState
+    started: str
+    ended: str | None = None
+    agent_type: str | None = None
+    step: str | None = None
+    model: str | None = None
+    parent: str | None = None
+    reason: str | None = None
+    can_stop: bool = False
+
+
+class BoardTaskRow(Strict):
+    """One task on the Board (v0.36): a piece of work a conversation handed off.
+
+    ``chat`` is the conversation that owns it (Main or a thread); ``thread``
+    is that thread's number, absent for Main (it stays after the thread
+    closes, when ``chat`` no longer says); ``owner_closed`` when that conversation has ended (its number may be in
+    use again by a newer thread). ``state``: ``needs_you`` while any agent on
+    it has a card open, else ``working`` while any has not ended, else
+    ``finished`` with ``outcome`` (``failed`` if any agent failed, else
+    ``stopped`` if the person stopped any, else ``ended``, else ``done``).
+    ``line`` is one line of what is happening: what is asked, the latest
+    step, or why it failed. ``asks`` are the open cards' ids, to be answered
+    in the conversation. ``counts`` has the number of agents in each state
+    (states with none are left out); ``models`` the models named.
+    """
+
+    id: str
+    chat: int
+    name: str
+    state: BoardTaskState
+    started: str
+    thread: int | None = None
+    owner_closed: bool = False
+    outcome: BoardOutcome | None = None
+    ended: str | None = None
+    line: str | None = None
+    asks: list[str] = []
+    counts: dict[str, int] = {}
+    models: list[str] = []
+    agents: list[BoardAgentRow] = []
+
+
+class BoardSnapshot(Envelope):
+    """v0.36 (``board.v1``): every task on the Board, after ``hello`` and whenever the whole list is sent again.
+
+    It replaces what the app holds. ``view`` is the view a deployment opens
+    first (``tasks`` or ``agents``). Not stamped: a reading, not history.
+    """
+
+    type: Literal["board.snapshot"] = "board.snapshot"
+    tasks: list[BoardTaskRow] = []
+    view: Literal["tasks", "agents"] = "tasks"
+
+
+class BoardTaskChanged(Envelope):
+    """v0.36 (``board.v1``): one task as it stands now, whole; a task the app has not seen is new."""
+
+    type: Literal["board.task"] = "board.task"
+    task: BoardTaskRow
+
+
+class BoardCleared(Envelope):
+    """v0.36 (``board.v1``): these tasks left the Board (the person began a new Main session)."""
+
+    type: Literal["board.cleared"] = "board.cleared"
+    tasks: list[str] = []
 
 
 class IdleState(Envelope):
@@ -2179,6 +2293,7 @@ CLIENT_TYPES: tuple[type[Envelope], ...] = (
     ViewerSettings,
     SpendSettings,
     IdleSettings,
+    BoardStop,
     ViewerResult,
     SpaceRefresh,
     SpaceAct,
@@ -2250,6 +2365,9 @@ SERVER_TYPES: tuple[type[Envelope], ...] = (
     ContextUsage,
     SpendSummary,
     IdleState,
+    BoardSnapshot,
+    BoardTaskChanged,
+    BoardCleared,
     ChatCompacted,
     SessionRenewed,
     FilesResults,
@@ -2294,6 +2412,34 @@ ServerMessage = Annotated[Union[SERVER_TYPES], Field(discriminator="type")]  # t
 
 _client_adapter: TypeAdapter[Any] = TypeAdapter(ClientMessage)
 _server_adapter: TypeAdapter[Any] = TypeAdapter(ServerMessage)
+
+
+_BOARD_TASK = BoardTaskRow(
+    id="1:t:14",
+    chat=1,
+    name="Compare five pricing pages",
+    state="needs_you",
+    started="2026-12-23T10:00:00Z",
+    line="Wants your OK to send",
+    asks=["card-7"],
+    counts={"needs_you": 1, "working": 1, "done": 1},
+    models=["claude-haiku-5-5"],
+    agents=[
+        BoardAgentRow(
+            id="a9b611506c4b343bd", kind="agent", description="Pricing page: Northwind", state="needs_you",
+            started="2026-12-23T10:00:00Z", agent_type="general-purpose", step="Bash curl -s northwind.example",
+            model="claude-haiku-5-5", can_stop=True,
+        ),
+        BoardAgentRow(
+            id="b8dqkktjf", kind="shell", description="Fetch the page", state="working",
+            started="2026-12-23T10:00:05Z", parent="a9b611506c4b343bd", can_stop=True,
+        ),
+        BoardAgentRow(
+            id="a64684a1777482756", kind="agent", description="Pricing page: Contoso", state="done",
+            started="2026-12-23T10:00:00Z", ended="2026-12-23T10:02:10Z", agent_type="general-purpose",
+        ),
+    ],
+)
 
 
 def _type_of(model: type[Envelope]) -> str:
@@ -2379,7 +2525,7 @@ def example_messages() -> dict[str, BaseModel]:
     """One hand-filled example per message type, keyed ``<direction>.<type>``."""
     examples: list[BaseModel] = [
         # app -> gateway
-        HelloClient(ts=_TS, app_version="0.23.0", capabilities=["agents.v1", "queue.v1", "viewer.v1", "spaces.v1", "viewer.marks.v1", "models.v1", "threads.v1", "viewer.show.v1", SERVICES_STUCK_CAPABILITY, "apps.v1", "messages.attachments.v1", "files.extra.v1", "files.edited.v1", TASKS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, COMMENTS_CAPABILITY, SIGNIN_CAPABILITY, TEAM_CAPABILITY, SPEND_CAPABILITY, IDLE_CAPABILITY]),
+        HelloClient(ts=_TS, app_version="0.23.0", capabilities=["agents.v1", "queue.v1", "viewer.v1", "spaces.v1", "viewer.marks.v1", "models.v1", "threads.v1", "viewer.show.v1", SERVICES_STUCK_CAPABILITY, "apps.v1", "messages.attachments.v1", "files.extra.v1", "files.edited.v1", TASKS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, COMMENTS_CAPABILITY, SIGNIN_CAPABILITY, TEAM_CAPABILITY, SPEND_CAPABILITY, IDLE_CAPABILITY, BOARD_CAPABILITY]),
         ChatNew(ts=_TS, id="req-1", folder=_FOLDER),
         ChatOpen(ts=_TS, chat=1, since=41),
         ChatStop(ts=_TS, chat=1),
@@ -2464,6 +2610,7 @@ def example_messages() -> dict[str, BaseModel]:
         ViewerSettings(ts=_TS, can_see=True, check_html=True),
         SpendSettings(ts=_TS, enabled=True),
         IdleSettings(ts=_TS, id="req-idle", enabled=False),
+        BoardStop(ts=_TS, id="req-stop", task="1:t:14", agent="a9b611506c4b343bd"),
         SpaceRefresh(ts=_TS, id="meeting-prep"),
         SpaceAct(ts=_TS, id="meeting-prep", action="mark-done", item="task-3"),
         SpaceRename(ts=_TS, id="meeting-prep", title="Prep for Priya"),
@@ -2640,6 +2787,9 @@ def example_messages() -> dict[str, BaseModel]:
             as_of="2026-10-27T11:59:30Z",
         ),
         IdleState(ts=_TS, id="req-idle", enabled=False),
+        BoardSnapshot(ts=_TS, tasks=[_BOARD_TASK], view="tasks"),
+        BoardTaskChanged(ts=_TS, task=_BOARD_TASK),
+        BoardCleared(ts=_TS, tasks=["1:t:9", "2:w:wf-3"]),
         ChatCompacted(ts=_TS, chat=1, seq=52, trigger="auto"),
         SessionRenewed(
             ts=_TS,

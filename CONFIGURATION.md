@@ -612,6 +612,26 @@ Threads open beside Main, 0 to 2; 0 turns threads off.
 - **Applies:** gateway restart
 - **Belongs in:** either: the deployment sets a default, a person often overrides it
 
+## [board]
+
+### `board.enabled`
+
+False leaves the Board out: the app shows no trace of it.
+
+- **Type:** true/false · **Default:** `true`
+- **Example:** `enabled = true`
+- **Applies:** gateway restart
+- **Belongs in:** either: the deployment sets a default, a person often overrides it
+
+### `board.view`
+
+The Board view that opens first, `"tasks"` or `"agents"`; the app remembers the person's own choice after that.
+
+- **Type:** one of "tasks", "agents" · **Default:** `"tasks"`
+- **Example:** `view = "tasks"`
+- **Applies:** gateway restart
+- **Belongs in:** either: the deployment sets a default, a person often overrides it
+
 ## [files]
 
 ### `files.hide_session_folder`

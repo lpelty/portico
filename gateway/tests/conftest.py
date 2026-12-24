@@ -187,6 +187,10 @@ class FakeEngine:
         self.callbacks: EngineCallbacks | None = None
         self.scripts: deque[list[Any]] = deque()
         self.calls: list[tuple[str, Any]] = []
+        # v0.36: what ``stop_task`` raises, when a test wants the engine to refuse.
+        self.stop_task_error: Exception | None = None
+        # The task ids ``stop_task`` refuses, when only some are to fail.
+        self.stop_task_refuses: set[str] = set()
         # v0.19: the image blocks each ``send`` / ``inject`` carried, in call order (not in ``calls``).
         self.sent_images: list[list[dict[str, Any]]] = []
         self.decisions: list[PermissionDecision] = []
@@ -384,6 +388,13 @@ class FakeEngine:
     async def interrupt(self) -> None:
         self.calls.append(("interrupt", None))
         self._interrupted.set()
+
+    async def stop_task(self, task_id: str) -> None:
+        self.calls.append(("stop_task", task_id))
+        if self.stop_task_error is not None:
+            raise self.stop_task_error
+        if task_id in self.stop_task_refuses:
+            raise RuntimeError(f"no such task {task_id}")
 
     async def close(self) -> None:
         self.calls.append(("close", None))

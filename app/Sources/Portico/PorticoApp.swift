@@ -88,7 +88,7 @@ struct PorticoApp: App {
 
     /// The shown viewer's Edit switch, when a file viewer is on screen.
     private var shownEdit: ViewerEdit? {
-        guard viewerShown, model.openSpace == nil, let chat = model.shownChat else { return nil }
+        guard viewerShown, !model.windowPageOpen, let chat = model.shownChat else { return nil }
         return ViewerEditing.shared.controller(for: chat)
     }
 
@@ -96,7 +96,7 @@ struct PorticoApp: App {
 
     private var editAvailable: Bool {
         guard viewerShown, let chat = model.shownChat else { return false }
-        return ViewerEditing.canToggle(artifact: model.shownArtifact(for: chat), spaceOpen: model.openSpace != nil)
+        return ViewerEditing.canToggle(artifact: model.shownArtifact(for: chat), spaceOpen: model.windowPageOpen)
     }
 
     private func toggleEdit() {
@@ -105,7 +105,8 @@ struct PorticoApp: App {
     }
 
     private var zoomTarget: (any ZoomTarget)? {
-        ZoomHub.shared.target(space: model.openSpace != nil)
+        // v0.36: the Board is not a page to zoom.
+        model.boardOpen ? nil : ZoomHub.shared.target(space: model.openSpace != nil)
     }
 
     var body: some Scene {
@@ -234,6 +235,11 @@ struct PorticoApp: App {
                 Button("Work") { model.openSpaceAt(0) }
                     .keyboardShortcut("0", modifiers: .command)
                     .disabled(!spacesShown)
+                // v0.36: the Board, only where the gateway offers it (rule 5).
+                if model.boardOffered {
+                    Button(BoardPresentation.title) { model.openBoard() }
+                        .keyboardShortcut("b", modifiers: [.command, .shift])
+                }
                 ForEach(Array(model.spaces.prefix(9).enumerated()), id: \.element.id) { index, space in
                     Button(space.title) { model.openSpaceAt(index + 1) }
                         .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)

@@ -1,0 +1,612 @@
+"""The Board (v0.36): one list of tasks and the agents on them, across every conversation.
+
+A **task** is a piece of work a conversation hands off. Three things make one:
+
+- the subagents and background commands a conversation starts in one turn
+  (named by the first one's brief);
+- a workflow (named by the workflow), with its agents;
+- anything those start later: a command a subagent started joins its
+  subagent's task, and a subagent that is resumed stays in the task it began in.
+
+A conversation that only talks has no task, and a subagent has no task of its
+own: it is a row on the task it belongs to.
+
+**States are observed, words are labels.** Nothing here is told what state a
+task is in. ``Board`` is fed what the gateway itself saw (an agent started, it
+took a step, it ended, a card was asked and answered, an engine went away) and
+works the state out:
+
+- a task **needs you** while any agent on it has a card open;
+- else it is **working** while any agent on it, or its workflow, has not ended;
+- else it is **finished**, with one outcome: ``failed`` if any agent failed,
+  else ``stopped`` if the person stopped any, else ``ended`` if any ended
+  without the person (its engine closed, crashed, or the gateway restarted;
+  or the engine stopped it by itself), else ``done``.
+
+``stopped`` always means the person: a ``stopped`` end is theirs only when
+they asked for it (``stop_requested``, for that agent or the one that owns
+it) or when they closed its conversation (``closing(chat, "stopped")``).
+Every other ``stopped`` end is ``ended``.
+
+A name and the line of what is happening come from the agent or the engine
+and are shown as given; they never decide a state.
+
+Finished tasks stay until ``clear_finished`` (the person's new Main session).
+The list is kept in one JSON file so it outlives the gateway; ``load`` after a
+restart ends whatever was still open, because the engines that ran it are gone.
+
+``Board`` does no input or output but that file, holds no clock, and knows
+nothing of the protocol. ``BoardFeed`` is the one place that does: it reads the
+events the gateway already sends an app (``agent.*``, ``workflow.*``,
+``tool.started``, ``card.*``) and tells the board what they show, and ``row``
+turns a task into its wire form.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from collections.abc import Callable
+from typing import Any, Literal, Protocol
+
+from .messages import (
+    AgentFinished,
+    AgentProgress,
+    AgentStarted,
+    BoardAgentRow,
+    BoardTaskRow,
+    CardAnswered,
+    CardAsk,
+    CardCancel,
+    ServerMessage,
+    ToolStarted,
+    WorkflowFinished,
+    WorkflowStarted,
+)
+
+log = logging.getLogger(__name__)
+
+AgentKind = Literal["agent", "shell", "monitor", "workflow"]
+# How an agent stands: open (``working``, ``needs_you``) or ended one of four ways.
+AgentState = Literal["needs_you", "working", "done", "failed", "stopped", "ended"]
+TaskState = Literal["needs_you", "working", "finished"]
+Outcome = Literal["done", "failed", "stopped", "ended"]
+# Why a conversation's engine is being closed: the person's doing, or not.
+CloseCause = Literal["stopped", "ended"]
+
+OPEN: frozenset[str] = frozenset({"working", "needs_you"})
+# A failed agent's reason and an ask's title, in a few words.
+LINE_LIMIT = 120
+FILE_VERSION = 1
+
+
+def _clip(text: str | None) -> str | None:
+    """The first line of ``text``, shortened; ``None`` when there is nothing to say."""
+    line = next((part.strip() for part in (text or "").splitlines() if part.strip()), "")
+    if not line:
+        return None
+    return line if len(line) <= LINE_LIMIT else line[: LINE_LIMIT - 1].rstrip() + "…"
+
+
+@dataclass
+class BoardAgent:
+    id: str
+    kind: AgentKind
+    description: str
+    started: str
+    state: AgentState = "working"
+    ended: str | None = None
+    # The engine's name for the agent type (``general-purpose``, ``Explore``); none for a command.
+    agent_type: str | None = None
+    step: str | None = None
+    model: str | None = None
+    # The agent that started this one (a subagent's own command), and its workflow.
+    parent: str | None = None
+    workflow_id: str | None = None
+    # A failed agent's reason, in a few words.
+    reason: str | None = None
+
+    @property
+    def open(self) -> bool:
+        return self.state in OPEN
+
+
+@dataclass
+class BoardTask:
+    id: str
+    chat: int
+    turn: int
+    name: str
+    started: str
+    # The owning conversation's thread number when it is a thread (kept: a closed thread's number is used again).
+    thread: int | None = None
+    agents: dict[str, BoardAgent] = field(default_factory=dict)
+    # Open cards on this task: card id -> (agent id, what is asked).
+    asks: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # A workflow's task: the workflow's id, whether it is still open, and how it ended.
+    workflow_id: str | None = None
+    workflow_open: bool = False
+    workflow_outcome: Outcome | None = None
+    ended: str | None = None
+    # The agent whose step was reported last.
+    last_stepped: str | None = None
+
+    @property
+    def state(self) -> TaskState:
+        if self.asks:
+            return "needs_you"
+        if self.workflow_open or any(a.open for a in self.agents.values()):
+            return "working"
+        return "finished"
+
+    @property
+    def outcome(self) -> Outcome | None:
+        """How a finished task ended; ``None`` while it is not finished."""
+        if self.state != "finished":
+            return None
+        ends = {a.state for a in self.agents.values()} | ({self.workflow_outcome} if self.workflow_outcome else set())
+        for outcome in ("failed", "stopped", "ended"):
+            if outcome in ends:
+                return outcome  # type: ignore[return-value]
+        return "done"
+
+    @property
+    def line(self) -> str | None:
+        """One line of what is happening: what is asked, the latest step, or why it failed."""
+        if self.asks:
+            return next(iter(self.asks.values()))[1]
+        if self.state == "working":
+            last = self.agents.get(self.last_stepped or "")
+            if last is not None and last.open and last.step:
+                return last.step
+            stepped = [a for a in self.agents.values() if a.open and a.step]
+            if stepped:
+                return stepped[-1].step
+            first = next((a for a in self.agents.values() if a.open), None)
+            return first.description if first is not None else None
+        return next((a.reason for a in self.agents.values() if a.state == "failed" and a.reason), None)
+
+    def counts(self) -> dict[str, int]:
+        """How many agents stand in each state; states with none are left out."""
+        out: dict[str, int] = {}
+        for agent in self.agents.values():
+            out[agent.state] = out.get(agent.state, 0) + 1
+        return out
+
+    def models(self) -> list[str]:
+        return sorted({a.model for a in self.agents.values() if a.model})
+
+
+class Board:
+    """Every task the gateway has observed and not yet cleared. See the module's docstring for the rules."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path
+        # The thread number of a conversation, ``None`` when it is not a thread (the gateway's to say).
+        self.thread_of: Callable[[int], int | None] = lambda chat: None
+        self._tasks: dict[str, BoardTask] = {}
+        self._where: dict[tuple[int, str], str] = {}  # (chat, agent id) -> task id
+        self._workflows: dict[tuple[int, str], str] = {}  # (chat, workflow id) -> task id
+        # (chat, turn) -> task id, for this launch only: the gateway's turn count starts again with each
+        # launch, so a kept task is never found by its turn's number.
+        self._turns: dict[tuple[int, int], str] = {}
+        self._person_stops: set[tuple[int, str]] = set()  # (chat, agent or workflow id) the person asked to stop
+        self._closing: dict[int, CloseCause] = {}
+        self._dirty: dict[str, None] = {}
+        self._gone: list[str] = []
+
+    # --- reading --------------------------------------------------------------------
+
+    def tasks(self) -> list[BoardTask]:
+        return list(self._tasks.values())
+
+    def task(self, task_id: str) -> BoardTask | None:
+        return self._tasks.get(task_id)
+
+    def task_of(self, chat: int, agent_id: str) -> BoardTask | None:
+        return self._tasks.get(self._where.get((chat, agent_id), ""))
+
+    def take_dirty(self) -> list[BoardTask]:
+        """The tasks changed since the last call, each once, oldest change first."""
+        out = [self._tasks[i] for i in self._dirty if i in self._tasks]
+        self._dirty.clear()
+        return out
+
+    def touch(self, chat: int) -> None:
+        """``chat``'s tasks are to be sent again (its conversation ended: their owner now reads as closed)."""
+        for task in self._tasks.values():
+            if task.chat == chat:
+                self._dirty[task.id] = None
+
+    def has_changes(self) -> bool:
+        return bool(self._dirty or self._gone)
+
+    def open_ids(self, chat: int, turn: int) -> list[str]:
+        """The agents and workflows ``chat`` started in ``turn`` that have not ended (what stopping that turn stops)."""
+        out: list[str] = []
+        for task in self._tasks.values():
+            if task.chat == chat and task.turn == turn:
+                if task.workflow_id and task.workflow_open:
+                    out.append(task.workflow_id)
+                out.extend(a.id for a in task.agents.values() if a.open)
+        return out
+
+    def take_gone(self) -> list[str]:
+        """The ids of tasks cleared since the last call."""
+        out, self._gone = self._gone, []
+        return out
+
+    # --- what the gateway saw -------------------------------------------------------
+
+    def workflow_started(self, chat: int, turn: int, workflow_id: str, name: str, *, ts: str) -> None:
+        if (chat, workflow_id) in self._workflows:
+            return
+        task = BoardTask(
+            id=self._new_id(f"{chat}:w:{workflow_id}"), chat=chat, turn=turn, name=name, started=ts,
+            workflow_id=workflow_id, workflow_open=True, thread=self.thread_of(chat),
+        )
+        self._tasks[task.id] = task
+        self._workflows[(chat, workflow_id)] = task.id
+        self._changed(task, save=True)
+
+    def workflow_finished(self, chat: int, workflow_id: str, outcome: str, *, ts: str) -> None:
+        task = self._tasks.get(self._workflows.get((chat, workflow_id), ""))
+        if task is None or not task.workflow_open:
+            return
+        final = self._outcome(chat, outcome, workflow_id, None)
+        for agent in task.agents.values():
+            if agent.open and agent.workflow_id == workflow_id:
+                self._end(task, agent, final, None, ts)
+        task.workflow_open = False
+        task.workflow_outcome = final
+        self._settle(task, ts)
+        self._changed(task, save=True)
+
+    def started(
+        self,
+        chat: int,
+        turn: int,
+        agent_id: str,
+        description: str,
+        kind: AgentKind,
+        *,
+        ts: str,
+        agent_type: str | None = None,
+        workflow_id: str | None = None,
+        parent: str | None = None,
+    ) -> None:
+        """An agent, a background command or a Monitor started; or one already known began a new run."""
+        known = self.task_of(chat, agent_id)
+        if known is not None:
+            agent = known.agents[agent_id]
+            if not agent.open:  # resumed: the same row, open again, in the task it began in
+                self._person_stops.discard((chat, agent_id))  # an earlier stop does not mark this run
+                agent.state, agent.ended, agent.reason, agent.step = "working", None, None, None
+                known.ended = None
+                self._changed(known, save=True)
+            return
+        task = (
+            self._tasks.get(self._workflows.get((chat, workflow_id or ""), ""))
+            or (self.task_of(chat, parent) if parent else None)
+            or self._tasks.get(self._turns.get((chat, turn), ""))
+        )
+        if task is None:
+            task = BoardTask(
+                id=self._new_id(f"{chat}:t:{turn}"), chat=chat, turn=turn, name=description, started=ts,
+                thread=self.thread_of(chat),
+            )
+            self._tasks[task.id] = task
+            self._turns[(chat, turn)] = task.id
+        task.agents[agent_id] = BoardAgent(
+            id=agent_id, kind=kind, description=description, started=ts, agent_type=agent_type,
+            parent=parent if parent and parent in task.agents else None, workflow_id=workflow_id,
+        )
+        task.ended = None
+        self._where[(chat, agent_id)] = task.id
+        self._changed(task, save=True)
+
+    def progress(self, chat: int, agent_id: str, step: str | None) -> None:
+        task = self.task_of(chat, agent_id)
+        if task is None or not step:
+            return
+        agent = task.agents[agent_id]
+        if not agent.open or (agent.step == step and task.last_stepped == agent_id):
+            return
+        agent.step = step
+        task.last_stepped = agent_id
+        self._changed(task, save=False)
+
+    def model(self, chat: int, agent_id: str, model: str | None) -> None:
+        task = self.task_of(chat, agent_id)
+        if task is None or not model or task.agents[agent_id].model == model:
+            return
+        task.agents[agent_id].model = model
+        self._changed(task, save=False)
+
+    def finished(self, chat: int, agent_id: str, outcome: str, *, ts: str, summary: str | None = None) -> None:
+        task = self.task_of(chat, agent_id)
+        if task is None:
+            return
+        agent = task.agents[agent_id]
+        if not agent.open:
+            return  # the first end stands
+        self._end(task, agent, self._outcome(chat, outcome, agent_id, agent), summary, ts)
+        self._settle(task, ts)
+        self._changed(task, save=True)
+
+    def asked(self, chat: int, card_id: str, title: str, agent_id: str | None, *, ts: str) -> bool:
+        """A card was asked. True when it belongs to an open agent on the board (else it is the conversation's own)."""
+        task = self.task_of(chat, agent_id) if agent_id else None
+        if task is None or not task.agents[agent_id or ""].open:
+            return False
+        task.asks[card_id] = (agent_id or "", _clip(title) or "")
+        task.agents[agent_id or ""].state = "needs_you"
+        self._changed(task, save=True)
+        return True
+
+    def answered(self, chat: int, card_id: str) -> None:
+        """A card was answered, cancelled or withdrawn."""
+        for task in self._tasks.values():
+            if task.chat == chat and card_id in task.asks:
+                agent_id, _ = task.asks.pop(card_id)
+                agent = task.agents.get(agent_id)
+                if agent is not None and agent.state == "needs_you" and not any(a == agent_id for a, _ in task.asks.values()):
+                    agent.state = "working"
+                self._changed(task, save=True)
+                return
+
+    # --- the person's acts ----------------------------------------------------------
+
+    def stop_requested(self, chat: int, ids: list[str]) -> list[str]:
+        """The person asked to stop these agents (or workflows): their ``stopped`` ends are the person's.
+
+        Returns the ids this request marked; one an earlier stop already marked is not among them,
+        so withdrawing this request never undoes that one.
+        """
+        new = [i for i in ids if (chat, i) not in self._person_stops]
+        self._person_stops.update((chat, i) for i in new)
+        return new
+
+    def stop_withdrawn(self, chat: int, ids: list[str]) -> None:
+        """The engine refused to stop these: whatever ends them later was not the person."""
+        self._person_stops.difference_update((chat, i) for i in ids)
+
+    def closing(self, chat: int, cause: CloseCause) -> None:
+        """``chat``'s engine is about to be closed; until ``closed``, its ``stopped`` ends are ``cause``."""
+        self._closing[chat] = cause
+
+    def closed(self, chat: int) -> None:
+        self._closing.pop(chat, None)
+        self._person_stops = {key for key in self._person_stops if key[0] != chat}
+
+    def clear_finished(self, chat: int | None = None) -> list[str]:
+        """Remove every finished task (the person's new Main session), or only ``chat``'s; the ids removed."""
+        gone = [t.id for t in self._tasks.values() if t.state == "finished" and (chat is None or t.chat == chat)]
+        for task_id in gone:
+            task = self._tasks.pop(task_id)
+            for agent_id in task.agents:
+                self._where.pop((task.chat, agent_id), None)
+            if task.workflow_id and self._workflows.get((task.chat, task.workflow_id)) == task_id:
+                del self._workflows[(task.chat, task.workflow_id)]
+            if self._turns.get((task.chat, task.turn)) == task_id:
+                del self._turns[(task.chat, task.turn)]
+            self._dirty.pop(task_id, None)
+        if gone:
+            self._gone.extend(gone)
+            self.save()
+        return gone
+
+    # --- the file -------------------------------------------------------------------
+
+    def load(self, *, now: str) -> None:
+        """Read the kept list after a start. Whatever was open has ended: the engines that ran it are gone."""
+        if self.path is None or not self.path.exists():
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            tasks = [_task_from(entry) for entry in raw["tasks"]] if raw.get("version") == FILE_VERSION else []
+        except Exception:
+            log.exception("board: %s could not be read; starting with an empty board", self.path)
+            return
+        changed = False
+        for task in tasks:
+            task.asks.clear()
+            for agent in task.agents.values():
+                if agent.open:
+                    agent.state, agent.ended, changed = "ended", now, True
+            if task.workflow_open:
+                task.workflow_open, task.workflow_outcome, changed = False, "ended", True
+            if task.ended is None:
+                task.ended, changed = now, True
+            self._tasks[task.id] = task
+            for agent_id in task.agents:
+                self._where[(task.chat, agent_id)] = task.id
+        if changed:
+            self.save()
+
+    def save(self) -> None:
+        if self.path is None:
+            return
+        body = json.dumps({"version": FILE_VERSION, "tasks": [asdict(task) for task in self._tasks.values()]})
+        try:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(body, encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError:
+            log.exception("board: %s could not be written", self.path)
+
+    # --- inside ---------------------------------------------------------------------
+
+    def _outcome(self, chat: int, outcome: str, subject: str, agent: BoardAgent | None) -> Outcome:
+        """``outcome`` as the board says it: a ``stopped`` end is the person's only when they caused it."""
+        if outcome in ("done", "failed"):
+            return outcome  # type: ignore[return-value]
+        if chat in self._closing:
+            return self._closing[chat]
+        owners = {subject}
+        task = self.task_of(chat, subject)
+        seen = agent
+        while seen is not None:  # the agent that owns it, and that one's owner
+            if seen.workflow_id:
+                owners.add(seen.workflow_id)
+            if not seen.parent or seen.parent in owners or task is None:
+                break
+            owners.add(seen.parent)
+            seen = task.agents.get(seen.parent)
+        return "stopped" if any((chat, owner) in self._person_stops for owner in owners) else "ended"
+
+    def _new_id(self, base: str) -> str:
+        """``base``, or ``base.2``, ``base.3``… when a task kept from an earlier launch already has it."""
+        task_id, n = base, 1
+        while task_id in self._tasks:
+            n += 1
+            task_id = f"{base}.{n}"
+        return task_id
+
+    def _end(self, task: BoardTask, agent: BoardAgent, outcome: Outcome, summary: str | None, ts: str) -> None:
+        agent.state, agent.ended = outcome, ts
+        agent.reason = _clip(summary) if outcome == "failed" else None
+        for card_id in [c for c, (asker, _) in task.asks.items() if asker == agent.id]:
+            del task.asks[card_id]
+
+    def _settle(self, task: BoardTask, ts: str) -> None:
+        task.ended = ts if task.state == "finished" else None
+
+    def _changed(self, task: BoardTask, *, save: bool) -> None:
+        self._dirty[task.id] = None
+        if save:
+            self.save()
+
+
+def _task_from(entry: dict[str, Any]) -> BoardTask:
+    agents = {key: BoardAgent(**value) for key, value in entry.pop("agents").items()}
+    asks = {key: (value[0], value[1]) for key, value in entry.pop("asks", {}).items()}
+    return BoardTask(**entry, agents=agents, asks=asks)
+
+
+# --- from the gateway's events to the board, and from the board to the wire --------
+
+
+class AgentDetails(Protocol):
+    """What ``AgentTracker`` knows of an agent beyond its frames: (its model, the agent that started it)."""
+
+    def detail(self, agent_id: str) -> tuple[str | None, str | None]: ...
+
+
+# A card's tool call is kept this many per conversation while its owner is not known yet.
+CALLS_KEPT = 512
+
+
+class BoardFeed:
+    """Tells a ``Board`` what the gateway's own events show. One per gateway.
+
+    Which agent a card belongs to is observed, not reported: a subagent's
+    tool call goes out as ``tool.started`` with its ``agent_id``, and the card
+    for that call carries the same ``tool_use_id``. Either may come first, so
+    a card whose call is not known yet waits for it.
+    """
+
+    def __init__(self, board: Board) -> None:
+        self.board = board
+        self._call_owner: dict[int, dict[str, str]] = {}  # chat -> tool_use_id -> agent id
+        self._waiting: dict[int, dict[str, CardAsk]] = {}  # chat -> tool_use_id -> a card with no owner yet
+
+    def observe(self, chat: int, event: ServerMessage, details: AgentDetails | None = None) -> None:
+        board = self.board
+        if isinstance(event, AgentStarted):
+            model, parent = details.detail(event.id) if details is not None else (None, None)
+            kind: AgentKind = event.task or ("workflow" if event.workflow_id else "agent")
+            board.started(
+                chat, event.turn, event.id, event.description, kind, ts=event.ts,
+                agent_type=event.kind if kind == "agent" else None, workflow_id=event.workflow_id, parent=parent,
+            )
+            board.model(chat, event.id, model)
+        elif isinstance(event, AgentProgress):
+            board.progress(chat, event.id, event.step)
+            if details is not None:
+                board.model(chat, event.id, details.detail(event.id)[0])
+        elif isinstance(event, AgentFinished):
+            board.finished(chat, event.id, event.outcome, ts=event.ts, summary=event.summary)
+        elif isinstance(event, WorkflowStarted):
+            board.workflow_started(chat, event.turn, event.id, event.name, ts=event.ts)
+        elif isinstance(event, WorkflowFinished):
+            board.workflow_finished(chat, event.id, event.outcome, ts=event.ts)
+        elif isinstance(event, ToolStarted):
+            if event.agent_id:
+                owners = self._call_owner.setdefault(chat, {})
+                owners[event.tool_use_id] = event.agent_id
+                while len(owners) > CALLS_KEPT:
+                    del owners[next(iter(owners))]
+                card = self._waiting.get(chat, {}).pop(event.tool_use_id, None)
+                if card is not None:
+                    board.asked(chat, card.id or "", card.title, event.agent_id, ts=card.ts)
+        elif isinstance(event, CardAsk):
+            call = event.tool_use_id
+            owner = self._call_owner.get(chat, {}).get(call or "")
+            if owner is not None:
+                board.asked(chat, event.id or "", event.title, owner, ts=event.ts)
+            elif call:
+                self._waiting.setdefault(chat, {})[call] = event
+        elif isinstance(event, (CardAnswered, CardCancel)):
+            waiting = self._waiting.get(chat, {})
+            for call in [c for c, card in waiting.items() if card.id == event.id]:
+                del waiting[call]
+            board.answered(chat, event.id or "")
+
+    def closed(self, chat: int) -> None:
+        """``chat``'s engine is gone: forget what was kept for it."""
+        self._call_owner.pop(chat, None)
+        self._waiting.pop(chat, None)
+        self.board.closed(chat)
+
+
+def stoppable(agent: BoardAgent) -> bool:
+    """Whether the person can stop this one by itself: a workflow's agents stop with their workflow."""
+    return agent.open and agent.kind != "workflow"
+
+
+def stop_targets(task: BoardTask, agent_id: str | None) -> list[str]:
+    """The engine task ids to stop: one agent, or everything open on the task.
+
+    Stopping an agent stops what it started, so only the outermost open ones
+    are named; a workflow is stopped whole, by its own id.
+    """
+    if agent_id is not None:
+        agent = task.agents.get(agent_id)
+        return [agent_id] if agent is not None and stoppable(agent) else []
+    targets = [task.workflow_id] if task.workflow_id and task.workflow_open else []
+    for agent in task.agents.values():
+        owner = task.agents.get(agent.parent or "")
+        if stoppable(agent) and not (owner is not None and owner.open):
+            targets.append(agent.id)
+    return targets
+
+
+def row(task: BoardTask, *, owner_closed: bool = False, engine_alive: bool = True) -> BoardTaskRow:
+    """``task`` in its wire form."""
+    return BoardTaskRow(
+        id=task.id,
+        chat=task.chat,
+        name=task.name,
+        state=task.state,
+        started=task.started,
+        thread=task.thread,
+        owner_closed=owner_closed,
+        outcome=task.outcome,
+        ended=task.ended,
+        line=task.line,
+        asks=list(task.asks),
+        counts=task.counts(),
+        models=task.models(),
+        agents=[
+            BoardAgentRow(
+                id=a.id, kind=a.kind, description=a.description, state=a.state, started=a.started, ended=a.ended,
+                agent_type=a.agent_type, step=a.step if a.open else None, model=a.model, parent=a.parent,
+                reason=a.reason, can_stop=engine_alive and stoppable(a),
+            )
+            for a in task.agents.values()
+        ],
+    )

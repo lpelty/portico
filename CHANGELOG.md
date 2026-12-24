@@ -1,5 +1,48 @@
 # Changelog
 
+## v0.36.0 (2026-12-23)
+
+The Board: every piece of work your conversations hand off, and the
+agents on it (PORT-144 to PORT-149). The first of three releases; work
+that is scheduled or runs without a conversation comes in v0.37, and a
+to-do list in v0.38.
+
+- **Board is a place in the switcher**, after Work (⇧⌘B). Its line says
+  how many tasks need you and how many are working, with a dot when one
+  needs you. It opens in the viewer, wide; the viewer's usual button
+  makes it narrow, where the columns become one list.
+- **A card is a piece of work, not an agent.** The subagents and
+  background commands a conversation starts in one turn are one card,
+  named by the brief the agent gave the first of them; a workflow is one
+  card. A conversation that is only talking has none.
+- **Three columns: Needs you, Working, Finished.** A card is in Needs you
+  while one of its agents is waiting on a permission or a question, and
+  takes you to the conversation where it waits. Finished marks done,
+  failed, stopped by you and ended early differently.
+- **Open a card** to see every agent and process on it, grouped by
+  state with trouble first, and to stop one of them or all of them. Stop
+  all asks first.
+- **Agents** shows one small card per agent instead, grouped under its
+  task. The deployment chooses which view opens first; your own choice
+  is remembered.
+- **The board only shows what the gateway has seen happen.** Nothing
+  moves because an agent said so. Work whose conversation closed, or
+  that was running when the gateway restarted, shows as ended early,
+  never as still working. While the gateway cannot be reached the board
+  says so and shows no cards.
+- **Finished clears when you start a new Main session**, all at once,
+  and not before. Closing a thread clears nothing: its finished cards
+  stay and say the thread is closed, and work its closing stopped shows
+  as stopped by you.
+- Not shown yet, because the engine does not report them: a queue, and
+  what an agent has cost. An agent's model shows where the engine names
+  it.
+- For a deployment: `[board] enabled = false` leaves the Board out of
+  the app entirely; `[board] view = "agents"` opens the agents view
+  first.
+- For a gateway or app of one's own: the `board.v1` capability,
+  `board.snapshot`, `board.task`, `board.cleared` and `board.stop`
+  (PROTOCOL.md, "The Board").
 ## v0.35.6 (2026-12-23)
 
 - **A new chat gets its generated title where the deployment signs the

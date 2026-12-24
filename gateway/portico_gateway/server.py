@@ -238,6 +238,12 @@ from .messages import (
     SERVICES_STUCK_CAPABILITY,
     SPEND_CAPABILITY,
     IDLE_CAPABILITY,
+    BOARD_CAPABILITY,
+    BoardCleared,
+    BoardSnapshot,
+    BoardStop,
+    BoardTaskChanged,
+    BoardTaskRow,
     THREADS_CAPABILITY,
     AgentCommand,
     Artifact,
@@ -371,6 +377,7 @@ from .plugins import Plugins, RenewContext
 from .search import Runner, clean_hits, run_command, search_files
 from .services import ServiceMonitor, command_restart, command_status, hook_restart, hook_status
 from .session_numbers import NEXT_NUMBER_TIMEOUT, next_session_number
+from .board import Board, BoardFeed, CloseCause, BoardTask, row as board_row, stop_targets
 from .state import PromptRecord, ProposalRecord, QuestionOutcome, ShareCardRecord, StateDir
 from .threads import (
     CLOSE_LOGGING,
@@ -425,6 +432,8 @@ HTTP_BODY_TIMEOUT = 10.0
 
 # WebSocket close codes (RFC 6455 §7.4.1).
 CLOSE_GOING_AWAY = 1001
+# v0.36: the Board's changes are sent together, this long after the first of them.
+BOARD_DELAY_SECONDS = 0.2
 CLOSE_PROTOCOL_ERROR = 1002
 CLOSE_POLICY = 1008
 
@@ -703,6 +712,8 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
     """
     if isinstance(msg, SpendSummary) and SPEND_CAPABILITY not in capabilities:
         return None  # v0.30: an app that did not declare spend.v1 cannot decode spend.summary
+    if isinstance(msg, (BoardSnapshot, BoardTaskChanged, BoardCleared)) and BOARD_CAPABILITY not in capabilities:
+        return None  # v0.36: an app that did not declare board.v1 cannot decode the board's frames
     if isinstance(msg, IdleState) and IDLE_CAPABILITY not in capabilities:
         return None  # v0.35: an app that did not declare idle.v1 cannot decode idle.state
     if isinstance(msg, ContextUsage) and msg.percent is None and IDLE_CAPABILITY not in capabilities:
@@ -1240,6 +1251,16 @@ class GatewayServer:
         self.spend_enabled = False
         # v0.35: the idle switch as the app was last told it stands.
         self._idle_told: bool | None = None
+        # v0.36: the Board. Fed only by the events this gateway sends (``emit``); kept in the state
+        # directory, and whatever a gateway before this one left open has ended with its engines.
+        self.board = Board(state.path / "board.json" if config.board.enabled else None)
+        if config.board.enabled:
+            self.board.load(now=_now())
+        self.board.thread_of = self._board_thread
+        self.board_feed = BoardFeed(self.board)
+        # Changes go out together, this long after the first of them.
+        self.board_delay = BOARD_DELAY_SECONDS
+        self._board_flush: asyncio.Task[None] | None = None
         # v0.11: the deployment's ``[sessions] next_number`` command's bound,
         # and the number it gave for the welcome when the gateway started
         # with no live session (``None``: Portico's own counter).
@@ -1340,6 +1361,7 @@ class GatewayServer:
         self.register("viewer.settings", self.on_viewer_settings)
         self.register("spend.settings", self.on_spend_settings)
         self.register("idle.settings", self.on_idle_settings)
+        self.register("board.stop", self.on_board_stop)
         self.register("viewer.result", self.on_viewer_result)
         self.register("artifact.opened", self.on_artifact_opened)
         self.register("card.answer", self.on_card_answer)
@@ -1812,6 +1834,9 @@ class GatewayServer:
             # v0.35: the idle switch, as the settings files have it now.
             self._idle_told = self._idle_enabled()
             await self._send(conn, IdleState(ts=_now(), enabled=self._idle_told))
+        if self.config.board.enabled and BOARD_CAPABILITY in _capabilities(conn):
+            # v0.36: the whole Board as it stands.
+            await self._send(conn, self.board_snapshot())
         # v0.4: every connection hears the services as they stand (an empty
         # list when the deployment lists none: the app has its own Gateway row).
         await self._send(conn, ServicesStatus(ts=_now(), services=self.services.snapshot()))
@@ -1950,7 +1975,91 @@ class GatewayServer:
         """Stamp ``msg`` with the chat's next ``seq``, keep it in the ring, send it to the app."""
         stamped = chat.stamp(msg)
         await self.broadcast(stamped)
+        self._board_observe(chat, stamped)
         return stamped
+
+    # --- the Board (v0.36) -------------------------------------------------------
+
+    def _board_observe(self, chat: Chat, event: ServerMessage) -> None:
+        """Tell the Board what ``event`` shows. Every state on the Board comes through here and nowhere else."""
+        if not self.config.board.enabled:
+            return
+        tracker = getattr(chat.engine, "agents", None)
+        try:
+            self.board_feed.observe(chat.number, event, tracker if isinstance(tracker, AgentTracker) else None)
+        except Exception:
+            log.exception("board: chat %d: %s was not taken in", chat.number, getattr(event, "type", "?"))
+        self._board_changed()
+
+    def _board_thread(self, number: int) -> int | None:
+        try:
+            thread = self.registry.get(number).thread
+        except ProtocolError:
+            return None
+        return thread.slot if thread is not None else None
+
+    def _board_changed(self) -> None:
+        """Send the Board's changes soon, together (a burst of steps is one frame per task)."""
+        if self.board.has_changes() and (self._board_flush is None or self._board_flush.done()):
+            self._board_flush = self._spawn(self._board_send_soon(), name="portico-board")
+
+    async def _board_send_soon(self) -> None:
+        # A change made while a frame is being sent finds this task still running and starts no
+        # other, so this one goes round again until nothing is left.
+        while self.board.has_changes():
+            await asyncio.sleep(self.board_delay)
+            await self.board_send()
+
+    async def board_send(self) -> None:
+        """Send what changed on the Board since the last send."""
+        gone = self.board.take_gone()
+        if gone:
+            await self.broadcast(BoardCleared(ts=_now(), tasks=gone))
+        for task in self.board.take_dirty():
+            await self.broadcast(BoardTaskChanged(ts=_now(), task=self._board_row(task)))
+
+    def _board_row(self, task: BoardTask) -> BoardTaskRow:
+        try:
+            chat: Chat | None = self.registry.get(task.chat)
+        except ProtocolError:
+            chat = None
+        return board_row(
+            task,
+            owner_closed=chat is None or chat.ended is not None,
+            engine_alive=chat is not None and chat.engine is not None,
+        )
+
+    def board_snapshot(self) -> BoardSnapshot:
+        return BoardSnapshot(ts=_now(), tasks=[self._board_row(t) for t in self.board.tasks()], view=self.config.board.view)
+
+    async def on_board_stop(self, msg: BoardStop, conn: ServerConnection) -> None:
+        """Stop one agent on a task, or every agent on it. The ends arrive as the engine reports them."""
+        task = self.board.task(msg.task) if self.config.board.enabled else None
+        if task is None or (msg.agent is not None and msg.agent not in task.agents):
+            raise ProtocolError("board.unknown", "that work is no longer on the Board")
+        targets = stop_targets(task, msg.agent)
+        try:
+            engine = self.registry.get(task.chat).engine
+        except ProtocolError:
+            engine = None
+        if not targets or engine is None:
+            raise ProtocolError("board.not_running", "nothing there is still running")
+        marked = self.board.stop_requested(task.chat, targets)
+        failed: dict[str, str] = {}
+        for target in targets:
+            try:
+                await engine.stop_task(target)
+            except Exception as e:
+                log.warning("board: chat %d: stopping %s failed: %s", task.chat, target, e)
+                failed[target] = str(e) or type(e).__name__
+        if failed:
+            # What was not stopped was not stopped by the person, whatever ends it later.
+            # An earlier stop of the same agent, still on its way, stays the person's.
+            self.board.stop_withdrawn(task.chat, [t for t in failed if t in marked])
+            why = next(iter(failed.values()))
+            if len(targets) == 1:
+                raise ProtocolError("board.stop_failed", f"it could not be stopped: {why}")
+            raise ProtocolError("board.stop_failed", f"{len(failed)} of {len(targets)} could not be stopped: {why}")
 
     async def set_state(self, chat: Chat, word: ChatStateWord) -> ChatState:
         """Set the chat's state word, record it in the index, and emit ``chat.state``."""
@@ -2353,8 +2462,11 @@ class GatewayServer:
             chat.session_id = session
             self.registry.persist()
 
-    async def _close_engine(self, chat: Chat) -> None:
+    async def _close_engine(self, chat: Chat, board_cause: CloseCause = "ended") -> None:
         """Interrupt and close the chat's engine; any turn in flight is forgotten (the caller reports it).
+
+        v0.36: on the Board the work that ends with it is ``board_cause``:
+        ``stopped`` only where the person closed the conversation.
 
         The engine's background work goes with it (v0.10): every agent and
         workflow still open is reported finished ``stopped`` (the tracker's
@@ -2370,7 +2482,9 @@ class GatewayServer:
         for key in [k for k in self._loose_writes if k[0] == chat.number]:
             del self._loose_writes[key]
         if engine is None:
+            self.board_feed.closed(chat.number)
             return
+        self.board.closing(chat.number, board_cause)
         try:
             if run is not None:
                 await engine.interrupt()
@@ -2381,6 +2495,8 @@ class GatewayServer:
         if isinstance(tracker, AgentTracker):
             for event in tracker.close_all(chat.number, _now()):
                 await self.emit(chat, event)
+        self.board_feed.closed(chat.number)
+        self._board_changed()
 
     async def _unsent_turn(self, chat: Chat, event: TurnStarted) -> None:
         """The engine began a turn nobody sent (v0.10): run it as a turn of its own.
@@ -3946,6 +4062,11 @@ class GatewayServer:
         # A turn the engine began on its own after the log step ends with the session.
         run = self._runs.get(chat.number)
         await self._close_engine(chat)
+        # v0.36: the person's new session is where the Board's finished work clears. With one
+        # conversation and its threads that is everything finished, whoever owned it (Main's own
+        # work just ended with its engine and goes too); otherwise only this session's.
+        self.board.clear_finished(None if self.config.presentation == "single" else chat.number)
+        self._board_changed()
         if run is not None and not run.idle:
             await self._report_artifacts(chat, run)
             await self.emit(chat, TurnFinished(ts=_now(), chat=chat.number, turn=run.turn, outcome="stopped"))
@@ -4309,6 +4430,18 @@ class GatewayServer:
         false (``thread.close log=false``) the log step is skipped and the
         thread ends ``logged: false``: the way out when the log step cannot start.
         """
+        # v0.36: from here on, work of this thread that stops was stopped by the person closing it.
+        self.board.closing(chat.number, "stopped")
+        try:
+            await self._close_thread(chat, id, log_step)
+        except BaseException:
+            self.board.closed(chat.number)  # the thread stays open: later ends are judged afresh
+            raise
+        # Its finished cards stay, and now say the thread is closed.
+        self.board.touch(chat.number)
+        self._board_changed()
+
+    async def _close_thread(self, chat: Chat, id: str | None, log_step: bool) -> None:
         run = self._runs.get(chat.number)
         if run is not None:
             await self._return_queued(chat)
@@ -4328,7 +4461,7 @@ class GatewayServer:
         await self.cards.cancel_all(chat, "thread closed", self.emit)
         # A turn the engine began on its own after the log step ends with the thread.
         run = self._runs.get(chat.number)
-        await self._close_engine(chat)
+        await self._close_engine(chat, board_cause="stopped")
         if run is not None and not run.idle:
             await self._report_artifacts(chat, run)
             await self.emit(chat, TurnFinished(ts=_now(), chat=chat.number, turn=run.turn, outcome="stopped"))
@@ -5072,6 +5205,8 @@ class GatewayServer:
         if run is None:
             return  # nothing running: a stop is harmless
         run.stop_requested = True
+        # v0.36: what this turn started and the stop ends, the person stopped.
+        self.board.stop_requested(chat.number, self.board.open_ids(chat.number, run.turn))
         # v0.18 (R-c16): a page being read is given up; what waited behind it goes on now.
         self.apps.abort_open(chat.number)
         if chat.engine is None:

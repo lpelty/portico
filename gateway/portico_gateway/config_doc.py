@@ -42,7 +42,7 @@ class KeyDoc:
 
 # Grouping for ``config show`` and the reference, in the README's order; newer sections last.
 SECTION_ORDER: list[str] = [
-    "general", "brand", "update", "deployment", "team", "actions", "services", "roots", "sessions", "threads",
+    "general", "brand", "update", "deployment", "team", "actions", "services", "roots", "sessions", "threads", "board",
     "files", "viewer", "links", "apps", "mcp", "spaces", "person", "voice", "signin",
 ]
 
@@ -149,6 +149,9 @@ KEY_DOCS: dict[str, KeyDoc] = {
     # --- sessions ---------------------------------------------------------------------
     "sessions.next_number": KeyDoc("A command whose output is the next session's number.", 'next_number = "my-tool next-session"'),
     "sessions.lock_folder": KeyDoc('True fixes "Works in" to the deployment\'s folder.', "lock_folder = false"),
+    # --- board ------------------------------------------------------------------------
+    "board.enabled": KeyDoc("False leaves the Board out: the app shows no trace of it.", "enabled = true", scope="either"),
+    "board.view": KeyDoc('The Board view that opens first, `"tasks"` or `"agents"`; the app remembers the person\'s own choice after that.', 'view = "tasks"', scope="either"),
     # --- threads ----------------------------------------------------------------------
     "threads.max": KeyDoc("Threads open beside Main, 0 to 2; 0 turns threads off.", "max = 2", scope="either"),
     "threads.messages": KeyDoc(

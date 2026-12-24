@@ -822,7 +822,8 @@ struct ViewerColumn: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        let spaceOpen = model.openSpace != nil
+        // v0.36: the Board takes the column the way a space does.
+        let spaceOpen = model.windowPageOpen
         ZStack {
             if let chat {
                 ViewerView(chat: chat, marks: model.markStore)
@@ -832,7 +833,9 @@ struct ViewerColumn: View {
                     .disabled(spaceOpen)
                     .accessibilityHidden(spaceOpen)
             }
-            if spaceOpen {
+            if model.boardOpen {
+                BoardViewer(chat: chat)
+            } else if spaceOpen {
                 SpaceViewer(chat: chat, marks: model.markStore)
             }
         }

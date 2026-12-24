@@ -2033,6 +2033,92 @@ or already closing), `chat.busy` (a `session.log` is running in it), and
 the log step's own when it cannot start (`engine.start_failed`,
 `engine.send_failed`).
 
+## The Board *(v0.36, `board.v1`)*
+
+Every piece of work a conversation hands off, across Main and its threads, as
+one list the gateway keeps. The frames below go only to an app whose `hello`
+lists `board.v1`, and only when the gateway's `hello.capabilities` lists it
+(the config key `board.enabled`, on unless a deployment turns it off). None
+is stamped or kept in a conversation's history: the Board is a reading of now.
+
+**A task** is one of: the subagents and background commands a conversation
+starts in one turn (named by the first one's brief); a workflow, with its
+agents (named by the workflow). What those start later stays with them: a
+command a subagent started is on its subagent's task, and a subagent that is
+resumed is on the task it began in. A conversation that only talks has no
+task. A subagent has no task of its own.
+
+**Every state is observed by the gateway.** It comes from the frames the
+gateway already sends (`agent.*`, `workflow.*`, `tool.started`, `card.*`) and
+from an engine going away; nothing an agent or a deployment says sets one.
+Names and the line of what is happening are labels and are shown as given.
+
+- A task is `needs_you` while any agent on it has a card open: the card whose
+  `tool_use_id` is a tool call that agent made. The card is answered in the
+  conversation (`BoardTaskRow.chat`, `asks`). The conversation's own cards
+  are not the Board's.
+- Else it is `working` while any agent on it, or its workflow, has not ended.
+- Else it is `finished`, with `outcome`: `failed` if any agent failed, else
+  `stopped` if the person stopped any, else `ended` if any ended without the
+  person, else `done`.
+
+`stopped` is only ever the person: a `board.stop` for that agent or the one
+that started it, a `turn.stop` for the turn that started it, or closing its
+thread. Every other end that is not `done` or `failed` is `ended`: the
+conversation's engine closed or went away, the gateway restarted, or the
+engine stopped the work by itself.
+
+Finished tasks stay until the person begins a new Main session
+(`session.renew` on Main): then every finished task leaves at once
+(`board.cleared`), whoever owned it, and Main's own running work, which ends
+with its engine, leaves with them. Work running in a thread stays. (In
+`multiple` presentation, where there is no Main, a session's renewal clears
+that session's finished tasks.) The list is kept in the state directory
+(`board.json`), so it outlives the gateway: after a restart whatever was open
+is `ended`, because the engines that ran it are gone.
+
+### `board.snapshot` — `BoardSnapshot` *(gateway → app)*
+`tasks: [BoardTaskRow]`, `view: "tasks" | "agents"` (the config key
+`board.view`: the view a deployment opens first). Sent after `hello`. It
+replaces what the app holds.
+
+### `board.task` — `BoardTaskChanged` *(gateway → app)*
+`task: BoardTaskRow`: one task as it stands now, whole, with its agents. A
+task the app has not seen is new. Changes are sent together a moment after
+the first of them, so a burst of steps is one frame per task.
+
+`BoardTaskRow`: `id`, `chat`, `name`, `state`, `started`, `thread?` (the
+owning thread's number; absent for Main; kept after the thread closes),
+`owner_closed?` (the owning conversation has ended; its number may be in
+use again),
+`outcome?`, `ended?`, `line?`, `asks: [card id]`, `counts: {state: n}`
+(agents by state; states with none are left out), `models: [string]`,
+`agents: [BoardAgentRow]`.
+
+`BoardAgentRow`: `id`, `kind: "agent" | "shell" | "monitor" | "workflow"`,
+`description`, `state: "needs_you" | "working" | "done" | "failed" |
+"stopped" | "ended"`, `started`, `ended?`, `agent_type?` (the engine's name
+for a subagent's type), `step?` (while open), `model?` (only when the
+agent's own messages named it), `parent?` (the agent on this task that
+started it), `reason?` (why it failed, in a few words), `can_stop`.
+
+There is no queued state: the engine holds no queue. There is no cost: the
+engine reports tokens for a subagent, not dollars.
+
+### `board.cleared` — `BoardCleared` *(gateway → app)*
+`tasks: [task id]`: these left the Board.
+
+### `board.stop` — `BoardStop` *(app → gateway)*
+`task`, `agent?`, `id`. With `agent`, stops that one agent and what it
+started; without, every agent on the task that has not ended (a workflow is
+stopped whole; its agents have `can_stop` false and stop with it). The
+answer is the `board.task` frames that follow as the engine reports each
+end. Errors: `board.unknown` (no such task, or no such agent on it; also
+when the Board is off), `board.not_running` (nothing there is still
+running, or its conversation's engine is gone), `board.stop_failed` (the
+engine refused one or more; the message says how many of how many, and
+why. The others were stopped).
+
 ## Subagents and workflows *(v0.10)*
 
 When the agent hands work to subagents, or runs a workflow, the gateway

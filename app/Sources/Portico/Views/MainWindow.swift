@@ -160,7 +160,7 @@ struct MainWindow: View {
     /// The viewer's fit: a space's (700 where the window allows), else the
     /// current artifact's, reading when nothing is shown.
     private var viewerFit: ColumnWidths.Fit {
-        if model.openSpace != nil { return .space }
+        if model.windowPageOpen { return .space }
         return ColumnWidths.Fit(media: model.shownChat.flatMap { model.current[$0]?.media })
     }
 

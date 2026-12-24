@@ -305,6 +305,8 @@ final class AppModel: ObservableObject {
                 endUpdateCheck()
                 // v0.25: a wait the gateway may no longer have; it re-sends a running one on attach.
                 clearSigninCards()
+                // v0.36: the Board cannot know what is running now, and says so.
+                boardLostGateway()
             case .connecting, .connected: break
             }
         }
@@ -480,6 +482,21 @@ final class AppModel: ObservableObject {
     var cameBack = true
     /// v0.35: the idle switch as the gateway last said it stands; `nil` until it has.
     @Published var idleState: IdleState?
+
+    /// v0.36: the Board as the gateway last sent it.
+    @Published var board = BoardState()
+    /// The Board is what the viewer column shows (it belongs to the window, as a space does).
+    @Published private(set) var boardOpen = false
+    /// Where on the Board the person is: the board itself, or one task opened.
+    @Published var boardTaskOpen: String?
+    /// The task Stop all is asking about.
+    @Published var boardStopAllAsking: String?
+    /// Stops sent and not yet answered by the gateway: request id to what it was for.
+    var boardStopsPending: [String: BoardStop] = [:]
+    /// The last stop the gateway refused, in its words; cleared by the next stop.
+    @Published var boardStopProblem: String?
+    /// Opening the Board made the viewer wide: leaving it puts the window back.
+    var boardBeganFocus = false
     /// The Files pane's switch (F1 Folder, F2 Bookmarks).
     @Published var filesTab: FilesTab = .folder
     /// The quick-open palette (F4) is showing.
@@ -832,6 +849,8 @@ final class AppModel: ObservableObject {
     /// Show a space (or none, with `nil`); opening one clears its dot.
     /// Closing it leaves each chat's viewer as it was.
     func setOpenSpace(_ id: String?) {
+        // v0.36: Work and a space both leave the Board.
+        if boardOpen { closeBoard() }
         openSpace = id
         pendingOpenSpace = nil
         spaceScrollRequest = nil
@@ -839,6 +858,14 @@ final class AppModel: ObservableObject {
         // The file's own clock can run ahead of this one; opening it must still clear its dot.
         if let id { settings.spacesLastOpened[id] = max(now(), spaces.first { $0.id == id }?.updatedDate ?? .distantPast) }
     }
+
+    /// v0.36: the Board takes the viewer column, as an opened space does.
+    func showBoard() {
+        boardOpen = true
+        spaceViewerShown = true
+    }
+
+    func hideBoard() { boardOpen = false }
 
     /// The open space as a file for the viewer to draw, or `nil` with none open.
     var openSpaceArtifact: Artifact? {
@@ -859,7 +886,7 @@ final class AppModel: ObservableObject {
     /// open space (it belongs to the window, so it shows with no chat too).
     var viewerColumnShown: Bool {
         guard !documentMode else { return false }
-        if openSpace != nil { return spaceViewerShown }
+        if windowPageOpen { return spaceViewerShown }
         return shownChat.map { isViewerShown(for: $0) } ?? false
     }
 
@@ -1050,7 +1077,7 @@ final class AppModel: ObservableObject {
 
     /// A pick of an ordinary file takes the viewer back to Work.
     private func leaveSpaceForFile() {
-        if openSpace != nil, !replayingHistory { setOpenSpace(nil) }
+        if windowPageOpen, !replayingHistory { setOpenSpace(nil) }
     }
 
     /// ⌘0 is Work; ⌘1–⌘9 the nth space in the switcher's order. A number
@@ -1292,6 +1319,11 @@ final class AppModel: ObservableObject {
             if !hello.capabilities.contains(IdleState.capability) {
                 idleState = nil
             }
+            // v0.36: a gateway without the Board has none, and the Board is not a place to be.
+            if !hello.capabilities.contains(BoardSnapshot.capability) {
+                board = BoardState()
+                if boardOpen { closeBoard() }
+            }
             // A gateway without spaces has no list to trust: what an earlier
             // one sent is stale, and so is a space open from it.
             if !hello.capabilities.contains(SpacesList.capability) {
@@ -1461,6 +1493,17 @@ final class AppModel: ObservableObject {
         case .idleState(let state):
             idleState = state
 
+        case .boardSnapshot(let snapshot):
+            board.replace(with: snapshot)
+
+        case .boardTask(let changed):
+            board.apply(changed.task)
+            boardTaskArrived(changed.task)
+
+        case .boardCleared(let cleared):
+            board.remove(cleared.tasks)
+            boardTasksLeft(cleared.tasks)
+
         case .models(let list):
             // A switch (the current choice changed): the strip names the
             // choice now rather than the old model until the next reply.
@@ -1519,6 +1562,7 @@ final class AppModel: ObservableObject {
             teamShareErrorArrived(error)
             teamCardErrorArrived(error)
             applySpaceError(error)
+            applyBoardError(error)
             applyAppRefusal(error)
             applyMcpError(error)
             applyPluginsError(error)
@@ -2004,7 +2048,7 @@ final class AppModel: ObservableObject {
             break
 
         case .hello, .chatList, .chatState, .chatHistory, .chatLive, .filesList, .filesRoots, .statusSet, .error,
-            .contextUsage, .spendSummary, .idleState, .sessionRenewed, .filesResults, .configStale, .updateAvailable, .updateChecked, .sessionLogged, .servicesStatus,
+            .contextUsage, .spendSummary, .idleState, .boardSnapshot, .boardTask, .boardCleared, .sessionRenewed, .filesResults, .configStale, .updateAvailable, .updateChecked, .sessionLogged, .servicesStatus,
             .chatQueued, .chatQueue, .chatCommands, .viewerAct, .spacesList, .models, .threadProposal, .appCallResult, .mcpServers,
             .pluginsState, .pluginsDetails, .pluginsOptions, .deploymentMessage, .signinWait, .teamState, .teamResult, .teamShareDraft, .teamShareCard:
             break
@@ -2487,14 +2531,14 @@ final class AppModel: ObservableObject {
     /// artifacts alone (an earlier session's, a replay's, ones that did not
     /// auto-open) leave it closed rather than open on nothing (v0.6).
     func isViewerShown(for chat: Int) -> Bool {
-        if openSpace != nil { return spaceViewerShown }
+        if windowPageOpen { return spaceViewerShown }
         return viewerVisible[chat] ?? (current[chat] != nil)
     }
 
     /// Open or collapse the viewer column for `chat` by hand. Collapsing
     /// it ends focus.
     func setViewer(visible: Bool, for chat: Int) {
-        if openSpace != nil {
+        if windowPageOpen {
             spaceViewerShown = visible
         } else {
             viewerVisible[chat] = visible
@@ -2514,7 +2558,7 @@ final class AppModel: ObservableObject {
         } else {
             viewerFocus = ViewerFocus(chat: chat, sidebarWasVisible: sidebarVisible)
             sidebarVisible = false
-            if openSpace != nil { spaceViewerShown = true } else { viewerVisible[chat] = true }
+            if windowPageOpen { spaceViewerShown = true } else { viewerVisible[chat] = true }
         }
     }
 
