@@ -65,7 +65,10 @@ ERROR_CHARS = 120
 
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
-GROUP_ORDER = ("core", "user", "local", "shipped", "account")
+GROUP_ORDER = ("core", "user", "local", "shipped", "account", "plugin")
+PLUGIN_PREFIX = "plugin:"
+# The statuses a plugin's server is listed with: the ones a row has words for.
+PLUGIN_STATUSES = ("connected", "needs-auth", "failed", "pending")
 
 # Status lines (ruling 8, 7, 13): exact copy.
 NOT_STARTED = "Starts with your next chat"
@@ -87,6 +90,8 @@ CORE_TOGGLE = "Built-in servers can't be turned off"
 CORE_REMOVE = "Built-in servers can't be removed"
 SHIPPED_REMOVE = "A server that ships with the agent can be turned off, not removed"
 ACCOUNT_REMOVE = "Servers from your Claude account can be turned off, not removed"
+PLUGIN_TOGGLE = "A plugin's server is turned off with its plugin, in Plugins"
+PLUGIN_REMOVE = "A plugin's server is removed with its plugin, in Plugins"
 CORE_POLICY = "Built-in servers' tools can't be changed"
 UNREADABLE = "Couldn't read Claude Code's settings file, so nothing was changed"
 
@@ -347,6 +352,9 @@ class McpSettings:
         for s in _account_entries(status, known):
             config = s.get("config") if isinstance(s.get("config"), dict) else {}
             rows.append(self._row(s["name"], "account", config, s["name"] in disabled, live, s))
+        for s in _plugin_entries(status, known):
+            config = s.get("config") if isinstance(s.get("config"), dict) else {}
+            rows.append(self._row(s["name"], "plugin", config, False, live, s))
         rows.sort(key=lambda r: GROUP_ORDER.index(r.group))  # stable: each group keeps its order
         return rows
 
@@ -354,7 +362,8 @@ class McpSettings:
         self, name: str, group: str, config: dict, disabled: bool, live: bool, status: dict[str, Any] | None
     ) -> McpServerRow:
         info = status.get("serverInfo") if status is not None and isinstance(status.get("serverInfo"), dict) else {}
-        title = info.get("title") if isinstance(info.get("title"), str) and info.get("title") else name
+        fallback = _plugin_title(name) if group == "plugin" else name
+        title = info.get("title") if isinstance(info.get("title"), str) and info.get("title") else fallback
         transport = _transport(config if config else (status or {}).get("config") or {})
         if name == PORTICO_SERVER:
             transport = "sdk"
@@ -409,7 +418,7 @@ class McpSettings:
             tool_count=len(tool_list) if has_tools else None,
             tools=tools,
             account=account,
-            can_toggle=group != "core",
+            can_toggle=group not in ("core", "plugin"),
             can_remove=group in ("user", "local"),
             can_sign_out=bool(account) or (transport in ("http", "sse") and word == "connected"),
         )
@@ -423,6 +432,8 @@ class McpSettings:
         _, status = await self._status()
         if any(s["name"] == name for s in _account_entries(status, {e.name for e in entries})):
             return "account", entries, status
+        if any(s["name"] == name for s in _plugin_entries(status, {e.name for e in entries})):
+            return "plugin", entries, status
         return None, entries, status
 
     # --- changing -------------------------------------------------------------
@@ -431,6 +442,8 @@ class McpSettings:
         group, _, _ = await self._find(name)
         if group == "core":
             raise ProtocolError("mcp.refused", CORE_TOGGLE)
+        if group == "plugin":
+            raise ProtocolError("mcp.refused", PLUGIN_TOGGLE)
         if group is None:
             raise ProtocolError("mcp.unknown", f"There's no server called {name}")
         async with self._config_lock:
@@ -480,7 +493,7 @@ class McpSettings:
         group, _, _ = await self._find(name)
         if group is None:
             raise ProtocolError("mcp.unknown", f"There's no server called {name}")
-        refusal = {"core": CORE_REMOVE, "shipped": SHIPPED_REMOVE, "account": ACCOUNT_REMOVE}.get(group)
+        refusal = {"core": CORE_REMOVE, "shipped": SHIPPED_REMOVE, "account": ACCOUNT_REMOVE, "plugin": PLUGIN_REMOVE}.get(group)
         if refusal is not None:
             raise ProtocolError("mcp.refused", refusal)
         await self._run(["mcp", "remove", name, "--scope", group])
@@ -624,7 +637,7 @@ class McpSettings:
 def _account_entries(status: list[dict[str, Any]], known: set[str]) -> list[dict[str, Any]]:
     """Status entries for claude.ai connectors (R-c4): in no source, scope ``claudeai`` or config ``claudeai-proxy``.
 
-    Plugin-provided servers (``plugin:…``) and anything else are not listed.
+    Plugin-provided servers (``plugin:…``) are :func:`_plugin_entries`'s; anything else is not listed.
     """
     out = []
     for s in status:
@@ -635,6 +648,28 @@ def _account_entries(status: list[dict[str, Any]], known: set[str]) -> list[dict
         if s.get("scope") == "claudeai" or config.get("type") == "claudeai-proxy":
             out.append(s)
     return out
+
+
+def _plugin_entries(status: list[dict[str, Any]], known: set[str]) -> list[dict[str, Any]]:
+    """Status entries for the servers plugins provide (v0.36.3): named ``plugin:<plugin>:<server>``, in no source.
+
+    Only a live engine knows them, so with none there are no such rows. One
+    whose status is none the rows can word (a plugin's server that was never
+    set up) is left out.
+    """
+    return [
+        s
+        for s in status
+        if s["name"].startswith(PLUGIN_PREFIX) and s["name"] not in known and s.get("status") in PLUGIN_STATUSES
+    ]
+
+
+def _plugin_title(name: str) -> str:
+    """``plugin:acme:chat`` reads "chat (acme)"; a plugin named as its server is said once."""
+    plugin, _, server = name[len(PLUGIN_PREFIX) :].partition(":")
+    if not server or server == plugin:
+        return server or plugin or name
+    return f"{server} ({plugin})"
 
 
 def _read_only(tool: dict[str, Any]) -> bool:

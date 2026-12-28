@@ -75,8 +75,9 @@ class RenewContext:
     ``send(text)`` sends ``text`` into the session as a message — a turn
     the app shows like any other, cards included — and returns the turn's
     outcome once it finishes: ``"done"``, ``"stopped"`` or ``"error"``.
-    ``ending`` (v0.4) is true when a renewal ends the session after the log
-    step, false for ``session.log``, which logs and keeps it live; the log
+    ``ending`` (v0.4) is true when a renewal ends the session after a log
+    step that finished cleanly (v0.36.2: one that did not keeps the session
+    open), false for ``session.log``, which logs and keeps it live; the log
     step itself is the same either way, and the gateway, not the plug-in,
     ends the session.
     """

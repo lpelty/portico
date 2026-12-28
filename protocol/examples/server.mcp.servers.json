@@ -64,6 +64,18 @@
       "title": "design-files",
       "tools": [],
       "transport": "stdio"
+    },
+    {
+      "can_remove": false,
+      "can_sign_out": false,
+      "can_toggle": false,
+      "detail": "Needs you to sign in",
+      "group": "plugin",
+      "name": "plugin:acme:chat",
+      "status": "needs_auth",
+      "title": "chat (acme)",
+      "tools": [],
+      "transport": "http"
     }
   ],
   "ts": "2026-10-27T12:00:00Z",

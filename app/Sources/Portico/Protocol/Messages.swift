@@ -374,6 +374,7 @@ struct HelloClient: Codable, Equatable, Sendable {
         FilesRootsSet.capability, FilesEdited.capability, AgentActivity.tasksCapability,
         DeploymentMessage.capability, commentsCapability, SigninWait.capability, TeamState.capability,
         SpendSummary.capability, IdleState.capability, BoardSnapshot.capability,
+        McpServers.pluginsCapability,
     ]
 
     /// v0.23: this app shows and writes comments in Markdown files (comment
@@ -2185,7 +2186,7 @@ struct McpToolRow: Codable, Equatable, Sendable, Identifiable {
 /// group titles and brand words are the app's.
 struct McpServerRow: Codable, Equatable, Sendable, Identifiable {
     enum Group: String, Codable, Equatable, Sendable {
-        case user, local, shipped, core, account
+        case user, local, shipped, core, account, plugin
     }
 
     enum Transport: String, Codable, Equatable, Sendable {
@@ -2228,6 +2229,8 @@ struct McpServerRow: Codable, Equatable, Sendable, Identifiable {
 /// finishes (no `id`). Not sequenced.
 struct McpServers: Codable, Equatable, Sendable {
     static let messageType = "mcp.servers"
+    /// v0.36.3: this app knows the `plugin` group; a gateway sends those rows only to an app that lists it.
+    static let pluginsCapability = "mcp.plugins.v1"
     var servers: [McpServerRow] = []
     var live: Bool = false
     var id: String? = nil

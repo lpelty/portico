@@ -118,7 +118,8 @@ with `task`; see Subagents and workflows); v0.22: `messages.deployment.v1`
 team knowledge; see [Team knowledge](#team-knowledge-v027)); v0.30: `spend.v1`
 (it shows the month's spend from `spend.summary`, and v0.30.1 sends
 `spend.settings`); v0.35: `idle.v1` (it reads `idle.state` and sends
-`idle.settings`). Absent
+`idle.settings`); v0.36.3: `mcp.plugins.v1` (it knows the `plugin` group of
+`mcp.servers`). Absent
 (an older app) is the empty list. A gateway before v0.10 is strict about
 fields and refuses a `hello` carrying `capabilities` with
 `error code=protocol.invalid`; an app that may meet one sends it only to a
@@ -412,8 +413,12 @@ the next one in the same folder. With `log` and a log step configured
 (`hello.can_log`), the gateway first runs it in the ending session as an
 ordinary turn — `turn.started`, `user.text`, its events, any cards, and
 `turn.finished` — and waits for it; the session is `logged` only when that
-turn finished `done`. A failed or stopped log step still renews (`logged:
-false`). Then the engine is closed, the session gets `ended` and `chat.state
+turn finished `done`. v0.36.2: a log step that does not finish cleanly (the
+turn fails or is stopped, a hook blocks the log message, or a plug-in's
+`on_renew` returns false) ends nothing: the session stays open, no session
+follows, the conversation gets the `chat.notice` "The log step didn't
+finish; the session isn't logged and stays open", and the request is
+answered with `error` `session.not_logged`. Otherwise the engine is closed, the session gets `ended` and `chat.state
 stopped`, the next session (a new number, `parent` = the ended one) gets
 `chat.state idle`, and the gateway answers `session.renewed` (with the
 `id`) followed by `chat.list`. The next session's engine starts with its
@@ -424,7 +429,7 @@ lines. In the ending session, at once (before any log turn): "New —
 logging, then ending this session" when the log step runs, else "New —
 ending this session"; once it has ended, "Session ended · continues in
 Session M". (v0.17: the next session no longer gets a "Continues Session N"
-line; the divider already says it.) All are sent before `session.renewed`. A refused renewal writes none. Errors: `chat.unknown`, `chat.busy` (a turn or another
+line; the divider already says it.) All are sent before `session.renewed`. A renewal refused before its log step writes none. Errors: `session.not_logged` (v0.36.2, above), `chat.unknown`, `chat.busy` (a turn or another
 renew is running), `session.ended` (already ended), `thread.renew` (v0.16:
 `chat` is a thread, which closes instead). v0.16: open threads stay open,
 and the ending session's pending thread proposals become `dismissed`. While a renew runs,
@@ -1320,7 +1325,7 @@ engine refused the message; the turn is finished with `outcome: error`),
 `card.stale`, `card.invalid_answer`, `files.unknown_root`, `files.outside_root`,
 `files.not_found`, `files.invalid_root` (v0.19: `files.roots.set` with a path that is not absolute, or a `~user` that does not exist), `files.search_failed` (Spotlight failed or timed out),
 `session.ended` (`session.renew`, `session.log` or `message.send` on a
-session that has ended), `session.cannot_log` (v0.4: `session.log` and the
+session that has ended), `session.not_logged` (v0.36.2: `session.renew` whose log step did not finish cleanly; the session stays open), `session.cannot_log` (v0.4: `session.log` and the
 deployment has no log step), `service.unknown` (v0.4: `service.restart`
 names no configured service), `service.no_restart` (v0.4: the service has
 no `restart` command), `services.no_restart_all`, `services.busy`,
@@ -1488,9 +1493,19 @@ request's `id`, or with `error` carrying the `id`.
   `.mcp.json`), and `"core"` (the gateway's own `portico` server, plus the
   `.mcp.json` servers `[mcp] core` names). A claude.ai connector a live
   engine reports (scope `claudeai` or config type `claudeai-proxy`) that no
-  source has is `"account"`; servers a plugin provides (`plugin:…`) are
-  not listed: they belong to the plugins. Rows come in
-  that group order: core, user, local, shipped, account. Group titles and
+  source has is `"account"`. v0.36.3: a server a plugin provides, which a
+  live engine reports as `plugin:<plugin>:<server>`, is `"plugin"`: its
+  `title` is the server's own, else "<server> (<plugin>)" (the name said
+  once when they are the same); it can be signed in and out and
+  reconnected, and its tools' policies set, but not turned off or removed
+  here ("A plugin's server is turned off with its plugin, in Plugins"; "…is
+  removed with its plugin, in Plugins"). Only a live engine knows these
+  servers, so with none there are no such rows, and one the engine reports
+  with any status but connected, needs-auth, failed or pending (never set
+  up) is left out. These rows go only to an app that lists
+  `mcp.plugins.v1`; any other app is sent the list without them, because
+  its decoder refuses a group it does not know. Rows come in
+  that group order: core, user, local, shipped, account, plugin. Group titles and
   brand words are the app's; rows carry data only.
 - **Status** comes from the most recently started live engine on Settings'
   folder (`live: true`). With none, every row but `portico` reads "Starts
@@ -1574,7 +1589,7 @@ default), `id`.
 ### `mcp.servers` — `McpServers`
 `servers: [McpServerRow]`, `live: bool`; `id` when it answers a request.
 Not stamped and not in the ring. `McpServerRow` is `{name, title (the
-server's own `serverInfo.title`, else `name`), group, transport: "stdio" |
+server's own `serverInfo.title`, else `name`), group (`"plugin"` since v0.36.3), transport: "stdio" |
 "http" | "sse" | "sdk" | "other", status: "connected" | "needs_auth" |
 "failed" | "pending" | "off" | "signing_in" | "unknown", detail,
 tool_count?, tools: [{name, description, read_only, policy}], account?,
@@ -1961,7 +1976,8 @@ thread are `chat.busy` (or queued), and a close is refused with
 
 The plug-in rule in step 3 is the close's own: for `session.renew` and
 `session.log`, a plug-in whose `send` is refused still ends the step with
-its own verdict (renews unlogged), as before v0.16.
+its own verdict. v0.36.2: for `session.renew` a verdict of not logged keeps
+the session open (`session.not_logged`); it no longer renews unlogged.
 
 ### `ChatSummary.thread`
 `{label, slot, parent, brief, files, opened_at}`: `label` "Thread 1" or

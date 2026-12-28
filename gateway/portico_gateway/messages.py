@@ -56,6 +56,8 @@ SPEND_CAPABILITY = "spend.v1"
 IDLE_CAPABILITY = "idle.v1"
 # v0.36: the app shows the Board (``board.snapshot``, ``board.task``, ``board.cleared``) and sends ``board.stop``.
 BOARD_CAPABILITY = "board.v1"
+# v0.36.3: the app knows the ``plugin`` group of ``mcp.servers``; any other app is sent the list without those rows.
+MCP_PLUGINS_CAPABILITY = "mcp.plugins.v1"
 
 # v0.22: the capability an app lists when it can dock a message from the
 # deployment (``deployment.message``) above the message box. Only such an app
@@ -1909,7 +1911,7 @@ class McpServerRow(Strict):
 
     name: str
     title: str
-    group: Literal["user", "local", "shipped", "core", "account"]
+    group: Literal["user", "local", "shipped", "core", "account", "plugin"]
     transport: Literal["stdio", "http", "sse", "sdk", "other"]
     status: Literal["connected", "needs_auth", "failed", "pending", "off", "signing_in", "unknown"]
     detail: str
@@ -2538,7 +2540,7 @@ def example_messages() -> dict[str, BaseModel]:
     """One hand-filled example per message type, keyed ``<direction>.<type>``."""
     examples: list[BaseModel] = [
         # app -> gateway
-        HelloClient(ts=_TS, app_version="0.23.0", capabilities=["agents.v1", "queue.v1", "viewer.v1", "spaces.v1", "viewer.marks.v1", "models.v1", "threads.v1", "viewer.show.v1", SERVICES_STUCK_CAPABILITY, "apps.v1", "messages.attachments.v1", "files.extra.v1", "files.edited.v1", TASKS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, COMMENTS_CAPABILITY, SIGNIN_CAPABILITY, TEAM_CAPABILITY, SPEND_CAPABILITY, IDLE_CAPABILITY, BOARD_CAPABILITY]),
+        HelloClient(ts=_TS, app_version="0.23.0", capabilities=["agents.v1", "queue.v1", "viewer.v1", "spaces.v1", "viewer.marks.v1", "models.v1", "threads.v1", "viewer.show.v1", SERVICES_STUCK_CAPABILITY, "apps.v1", "messages.attachments.v1", "files.extra.v1", "files.edited.v1", TASKS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, COMMENTS_CAPABILITY, SIGNIN_CAPABILITY, TEAM_CAPABILITY, SPEND_CAPABILITY, IDLE_CAPABILITY, BOARD_CAPABILITY, MCP_PLUGINS_CAPABILITY]),
         ChatNew(ts=_TS, id="req-1", folder=_FOLDER),
         ChatOpen(ts=_TS, chat=1, since=41),
         ChatStop(ts=_TS, chat=1),
@@ -2972,6 +2974,10 @@ def example_messages() -> dict[str, BaseModel]:
                 McpServerRow(
                     name="design-files", title="design-files", group="shipped", transport="stdio", status="off",
                     detail="Off for you · it stays off through updates", can_toggle=True, can_remove=False, can_sign_out=False,
+                ),
+                McpServerRow(
+                    name="plugin:acme:chat", title="chat (acme)", group="plugin", transport="http", status="needs_auth",
+                    detail="Needs you to sign in", can_toggle=False, can_remove=False, can_sign_out=False,
                 ),
             ],
         ),
