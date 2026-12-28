@@ -2,7 +2,8 @@
 
 ## v0.36.1 (2026-12-28)
 
-Three fixes to the Board, from its first use on screen.
+Three fixes to the Board, from its first use on screen, and the
+conversation's number for the agent.
 
 - **Tasks and Agents switch when you click them** (PORT-161). The choice
   was saved but the Board did not redraw until an agent next reported
@@ -13,6 +14,11 @@ Three fixes to the Board, from its first use on screen.
   cut short.
 - **The note under Finished** reads "Clears when you close the Main
   session" (PORT-162).
+- **The agent can read its conversation's number** (PORT-163). Every
+  engine started for a conversation has `PORTICO_CHAT` in its
+  environment: the number the app shows, a thread's own for a thread. A
+  deployment that numbers its session logs can use it, so a log and the
+  conversation the person sees carry the same number.
 
 ## v0.36.0 (2026-12-23)
 
