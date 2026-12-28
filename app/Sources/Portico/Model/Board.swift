@@ -469,9 +469,11 @@ enum BoardPresentation {
         }
     }
 
-    /// Under the Finished columns: when they clear (rule 38).
+    /// Under the Finished columns: when they clear (rule 38). A single
+    /// presentation is the one with a Main session; elsewhere each
+    /// conversation is its own session.
     static func clearsNote(single: Bool) -> String {
-        single ? "Clears when you close the session" : "Clears when you close the Main session"
+        single ? "Clears when you close the Main session" : "Clears when its session ends"
     }
 
     // MARK: - width (rules 32 and 33)

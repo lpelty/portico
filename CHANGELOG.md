@@ -13,7 +13,8 @@ conversation's number for the agent.
   shrink and push the ones beneath them as steps arrive. Longer text is
   cut short.
 - **The note under Finished** reads "Clears when you close the Main
-  session" (PORT-162).
+  session" where there is a Main session (PORT-162). Where each
+  conversation is its own session it is unchanged.
 - **The agent can read its conversation's number** (PORT-163). Every
   engine started for a conversation has `PORTICO_CHAT` in its
   environment: the number the app shows, a thread's own for a thread. A

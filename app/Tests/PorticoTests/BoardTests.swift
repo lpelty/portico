@@ -543,10 +543,13 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(model.boardView, .agents)
     }
 
-    /// PORT-162: the note says which session's close clears the column.
-    func testTheFinishedNoteNamesTheSession() {
-        XCTAssertEqual(BoardPresentation.clearsNote(single: false), "Clears when you close the Main session")
-        XCTAssertEqual(BoardPresentation.clearsNote(single: true), "Clears when you close the session")
+    /// PORT-162: where there is a Main session (the single presentation,
+    /// the one whose owner label is "Main") the note names it as a session;
+    /// elsewhere the words are unchanged.
+    func testTheFinishedNoteNamesTheMainSessionWhereThereIsOne() {
+        XCTAssertEqual(BoardPresentation.clearsNote(single: true), "Clears when you close the Main session")
+        XCTAssertEqual(BoardPresentation.clearsNote(single: false), "Clears when its session ends")
+        XCTAssertEqual(BoardPresentation.owner(Self.task("a"), single: true), "Main")
     }
 
     /// PORT-160: a card's changing text never changes the card's height.
