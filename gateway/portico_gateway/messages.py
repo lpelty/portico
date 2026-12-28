@@ -1123,6 +1123,19 @@ class TurnFinished(Envelope):
     _error_detail: list[str] = PrivateAttr(default_factory=list)
     # The part of it the engine's own error message carried (review M1).
     _assistant_detail: list[str] = PrivateAttr(default_factory=list)
+    # v0.36.2: the words of the hook that blocked the turn's message, when one did
+    # ("" when it gave none). The gateway says them in the conversation. Never sent.
+    _blocked: str | None = PrivateAttr(default=None)
+
+    @property
+    def blocked(self) -> str | None:
+        return self._blocked
+
+    def with_blocked(self, words: str) -> TurnFinished:
+        """``self`` as a turn whose message a hook blocked: an error, carrying the hook's words (set in place)."""
+        self.outcome = "error"
+        self._blocked = words
+        return self
 
     @property
     def error_detail(self) -> list[str]:

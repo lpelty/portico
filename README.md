@@ -232,9 +232,21 @@ instead of a list of chats. A session is a chat: numbered, in one folder, with i
 history and artifacts. **Log and start new** (or `/new` in the composer)
 sends `session.renew`: the gateway runs the deployment's log step in the
 ending session as an ordinary turn (its cards come to the app as usual),
-marks the session ended (and logged when that turn finished cleanly),
-then opens the next number in the same folder with the ended one as its
-parent. Ended sessions stay listed, read-only.
+marks the session ended and logged, then opens the next number in the
+same folder with the ended one as its parent. Ended sessions stay listed,
+read-only.
+
+When the log step does not finish cleanly (the turn fails or is stopped,
+a hook blocks the log message, or a plug-in's `on_renew` returns false),
+nothing ends: the session stays open, no session follows, and the app is
+told `session.not_logged` (v0.36.2). The person can try again, or start
+the next session without logging. A log step that cannot start at all
+(the engine does not start) is refused with the start's own error, and
+the session stays open likewise.
+
+A message a `UserPromptSubmit` hook blocks is a turn that ended with an
+error, in any turn. The hook's `reason` is shown in the conversation as a
+quiet line, so a deployment can say there why it stopped a message.
 
 **Log session** (or `/log`) runs the same log step in the live session
 without ending it (`session.log`). Each session's summary carries when it
@@ -245,7 +257,8 @@ Both are recorded in the conversation as quiet lines, at once and again
 when they finish: "Log session — running the log step", then "Session
 logged" (or "The log step didn't finish; the session isn't logged");
 "New — logging, then ending this session" (or "New — ending this
-session"), then "Session ended · continues in Session M" (v0.17: the next
+session"), then "Session ended · continues in Session M", or "The log
+step didn't finish; the session isn't logged and stays open" (v0.17: the next
 session no longer opens with a "Continues Session N" line). A replay shows them.
 
 The log step is `log_prompt`, sent to the agent as a message — so the

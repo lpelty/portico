@@ -1097,6 +1097,32 @@ async def test_a_log_step_whose_engine_cannot_start_says_so(
         await conn.close()
 
 
+async def test_a_renewal_whose_log_step_cannot_start_ends_nothing(
+    gated: tuple[GatewayServer, GatedFactory], folder: Path
+) -> None:
+    """v0.36.2: as before it, the start's own refusal is the answer; the session is still there."""
+    from portico_gateway.messages import ChatNotice, SessionRenew, SessionRenewed
+    from portico_gateway.server import LOG_STEP_UNFINISHED
+
+    server, factory = gated
+    conn = await attach(server)
+    try:
+        number = await cold_chat(conn, factory, folder)
+        factory.fail = RuntimeError("no such binary")
+        factory.gate.set()
+        await conn.send(dump(SessionRenew(ts=TS, id="req-r", chat=number)))
+        frames = await recv_until(conn, Error)
+        assert [m.outcome for m in frames if isinstance(m, TurnFinished)] == ["error"]
+        assert [m.text for m in frames if isinstance(m, ChatNotice)] == ["New — logging, then ending this session", LOG_STEP_UNFINISHED]
+        err = frames[-1]
+        assert isinstance(err, Error) and err.code == "engine.start_failed" and err.id == "req-r"
+        assert not [m for m in frames if isinstance(m, SessionRenewed)]
+        assert server.registry.get(number).ended is None
+        assert [c.number for c in server.registry.chats()] == [number], "no session followed"
+    finally:
+        await conn.close()
+
+
 async def test_stop_then_send_while_the_engine_starts_starts_one_engine(
     gated: tuple[GatewayServer, GatedFactory], folder: Path
 ) -> None:

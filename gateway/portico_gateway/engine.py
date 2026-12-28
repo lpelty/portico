@@ -477,6 +477,22 @@ def error_detail(msg: Message) -> list[str]:
     return out
 
 
+def blocked_by_hook(msg: Message) -> str | None:
+    """v0.36.2: the words of the hook that blocked the person's message, "" when it gave none; else ``None``.
+
+    The engine answers a message a ``UserPromptSubmit`` hook blocked with a
+    system message carrying ``prompt_submit_outcome`` and then a result that
+    is not an error, though the agent never saw the message.
+    """
+    if not isinstance(msg, SystemMessage):
+        return None
+    outcome = msg.data.get("prompt_submit_outcome") if isinstance(msg.data, dict) else None
+    if not isinstance(outcome, dict) or outcome.get("kind") != "blocked_by_hook":
+        return None
+    reason = outcome.get("reason")
+    return reason.strip() if isinstance(reason, str) else ""
+
+
 class TurnErrors:
     """A turn's error detail as the engine's messages arrive; attached to the turn's ``turn.finished`` (v0.25).
 
@@ -487,12 +503,17 @@ class TurnErrors:
     def __init__(self) -> None:
         self.detail: list[str] = []
         self.assistant: list[str] = []
+        self.blocked: str | None = None
 
     def reset(self) -> None:
         self.detail = []
         self.assistant = []
+        self.blocked = None
 
     def note(self, msg: Message) -> None:
+        words = blocked_by_hook(msg)
+        if words is not None:
+            self.blocked = words
         found = error_detail(msg)
         self.detail += found
         if isinstance(msg, AssistantMessage):
@@ -502,6 +523,8 @@ class TurnErrors:
         """``event``, and when it is a ``turn.finished``, carrying the detail so far (which then starts afresh)."""
         if isinstance(event, TurnFinished):
             event.with_error_detail(self.detail, assistant=self.assistant)
+            if self.blocked is not None:
+                event.with_blocked(self.blocked)
             self.reset()
         return event
 

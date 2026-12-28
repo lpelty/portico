@@ -91,7 +91,9 @@ that answer that turn's cards must still be read): the log step —
 a plug-in's ``on_renew``, else ``log_prompt`` sent as a message — runs as
 an ordinary turn, then the chat is ended and the next one created in the
 same folder with ``parent`` set; ``chat.state`` for both, then
-``session.renewed``, then ``chat.list``. In ``single`` presentation
+``session.renewed``, then ``chat.list``. A log step that does not finish
+cleanly ends nothing (v0.36.2): the chat stays live and the renewal is
+refused with ``session.not_logged``. In ``single`` presentation
 ``chat.new`` is refused while a session is live. After every turn the
 engine's context reading goes out as ``context.usage`` (from its own task:
 a failure is logged and skipped); its ``PreCompact`` hook becomes a stamped
@@ -468,6 +470,10 @@ CREATED_NOTICE_KIND = "files.created"
 CREATED_NOTICE_PREFIX = "Created "
 # The ``chat.notice`` a log step that did not finish cleanly leaves (v0.7).
 LOG_STEP_UNFINISHED = "The log step didn't finish; the session isn't logged"
+# v0.36.2: Log and start new whose log step did not finish cleanly ends nothing.
+RENEW_NOT_LOGGED = "The log step didn't finish; the session isn't logged and stays open"
+# What a hook's words are cut to in the conversation.
+BLOCKED_WORDS_MAX = 600
 
 
 def slash_command(text: str) -> str | None:
@@ -2597,6 +2603,9 @@ class GatewayServer:
         if kind is not None:
             event = event.model_copy(update={"reason": SIGNIN_EXPIRED})
         await self._report_artifacts(chat, run)
+        if event.blocked:
+            # v0.36.2: a hook blocked the message; its words are why the turn failed.
+            await self.notice(chat, event.blocked[:BLOCKED_WORDS_MAX])
         await self.emit(chat, event)
         await self._finish_run(chat, run)
         if run.outcome == "done":
@@ -4040,6 +4049,10 @@ class GatewayServer:
     async def renew(self, chat: Chat, log_first: bool, id: str | None = None) -> Chat:
         """Run the log step (when asked and one exists), end ``chat``, create the next; returns it.
 
+        A log step that does not finish cleanly ends nothing (v0.36.2): a
+        ``chat.notice`` says so, ``chat.state`` goes out as it stands, and
+        ``session.not_logged`` is raised for the task to send.
+
         Sends ``chat.state`` for both, then ``session.renewed`` (with ``id``),
         then ``chat.list``. The next session's engine starts with its first
         message, as a restored chat's does.
@@ -4056,8 +4069,13 @@ class GatewayServer:
         logged: bool | None = None
         if logging:
             logged = await self._noted_log_step(chat, ending=True)
-            if logged:
-                chat.note_logged(_now())
+            if not logged:
+                # v0.36.2: an unlogged session is not ended behind the person's back. It stays
+                # open, no session follows, and Start without logging is still theirs to choose.
+                await self.notice(chat, RENEW_NOT_LOGGED)
+                await self.set_state(chat, chat.state)
+                raise ProtocolError("session.not_logged", RENEW_NOT_LOGGED)
+            chat.note_logged(_now())
         await self.cards.cancel_all(chat, "session ended", self.emit)
         # A turn the engine began on its own after the log step ends with the session.
         run = self._runs.get(chat.number)
