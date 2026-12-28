@@ -303,6 +303,12 @@ private struct BoardViewSwitch: View {
 
 // MARK: - shared pieces
 
+extension View {
+    /// A card's text that changes while the card is on screen: always the room of two rows,
+    /// so the card keeps its height and the cards beneath it stay where they are (v0.36.1).
+    func boardCardRows() -> some View { lineLimit(2, reservesSpace: true) }
+}
+
 /// The empty board, and the board that cannot know (DB1; rules 41, done-when 13 and 14).
 private struct BoardNotice: View {
     let title: String
@@ -545,7 +551,7 @@ private struct BoardTaskCard: View {
             Text(BoardPresentation.line(task))
                 .scaledFont(12)
                 .foregroundStyle(mark == .needsYou ? Theme.wait : mark == .failed ? Theme.deny : Theme.text2)
-                .lineLimit(2)
+                .boardCardRows()
                 .multilineTextAlignment(.leading)
         }
     }
@@ -1011,7 +1017,7 @@ private struct BoardAgentCard: View {
                 Text(BoardPresentation.agentCardTitle(agent))
                     .scaledFont(12.5)
                     .foregroundStyle(Theme.text)
-                    .lineLimit(2)
+                    .boardCardRows()
                     .multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     Text(BoardPresentation.agentCardNote(agent))

@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.36.1 (2026-12-28)
+
+Three fixes to the Board, from its first use on screen.
+
+- **Tasks and Agents switch when you click them** (PORT-161). The choice
+  was saved but the Board did not redraw until an agent next reported
+  something, so with nothing running the switch looked dead.
+- **A card keeps its height** (PORT-160). The line saying what is
+  happening always has the room of two rows, so cards no longer grow,
+  shrink and push the ones beneath them as steps arrive. Longer text is
+  cut short.
+- **The note under Finished** reads "Clears when you close the Main
+  session" (PORT-162).
+
 ## v0.36.0 (2026-12-23)
 
 The Board: every piece of work your conversations hand off, and the

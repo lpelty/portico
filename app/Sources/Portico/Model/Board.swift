@@ -471,7 +471,7 @@ enum BoardPresentation {
 
     /// Under the Finished columns: when they clear (rule 38).
     static func clearsNote(single: Bool) -> String {
-        single ? "Clears when you close Main" : "Clears when its session ends"
+        single ? "Clears when you close the session" : "Clears when you close the Main session"
     }
 
     // MARK: - width (rules 32 and 33)
@@ -508,7 +508,11 @@ extension AppModel {
         BoardPresentation.view(chosen: settings.boardView, deployment: board.deploymentView)
     }
 
-    func setBoardView(_ view: BoardViewKind) { settings.boardView = view.rawValue }
+    /// The views watch this model; the choice is kept in the settings, which they do not watch.
+    func setBoardView(_ view: BoardViewKind) {
+        objectWillChange.send()
+        settings.boardView = view.rawValue
+    }
 
     /// A window page owns the viewer column: a space, or the Board.
     var windowPageOpen: Bool { openSpace != nil || boardOpen }
