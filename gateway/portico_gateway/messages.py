@@ -1909,7 +1909,7 @@ class McpServerRow(Strict):
 
     name: str
     title: str
-    group: Literal["user", "local", "shipped", "core", "account"]
+    group: Literal["user", "local", "shipped", "core", "account", "plugin"]
     transport: Literal["stdio", "http", "sse", "sdk", "other"]
     status: Literal["connected", "needs_auth", "failed", "pending", "off", "signing_in", "unknown"]
     detail: str

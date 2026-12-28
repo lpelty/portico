@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.36.3 (2026-12-28)
+
+**A plugin's server can be signed in again** (PORT-166).
+
+- **Settings → MCP servers lists the servers plugins provide**, in a group
+  of their own, From your plugins, after From your Claude account. Until
+  now they were left out, so a plugin's server whose sign-in had run out
+  showed nowhere and could not be signed in from the app. Each row has
+  the status line every other row has ("Needs you to sign in", "Couldn't
+  start: …") with Sign in or Reconnect beside it, Sign out, and its
+  tools' settings.
+- **Turned off and removed with the plugin.** These rows have no switch
+  and no Remove: that is done in Plugins.
+- **Only while a chat is open.** The running agent is what knows these
+  servers; with no chat open in Settings' folder the group is absent. A
+  plugin's server that was never set up is not listed.
+- **Documents corrected for v0.36.2** (PORT-165): the protocol document
+  now says a log step that does not finish cleanly ends nothing and lists
+  `session.not_logged`; and a log step that cannot start is refused with
+  the start's own error only when no plug-in runs the step (with one, it
+  is `session.not_logged`), which the v0.36.2 notes did not say.
+
 ## v0.36.2 (2026-12-28)
 
 **Log and start new** no longer ends a session it could not log

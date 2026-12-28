@@ -25,6 +25,7 @@ enum McpServersPresentation {
         case .local, .shipped: "\(brand) only"
         case .core: "Built into \(brand)"
         case .account: "From your Claude account"
+        case .plugin: "From your plugins"
         }
     }
 
@@ -53,10 +54,10 @@ enum McpServersPresentation {
     }
 
     /// The groups in AR1's order (All your projects, <brand> only, Built
-    /// into <brand>), then the Claude account's (ruling 14); empty ones are left out.
+    /// into <brand>), then the Claude account's (ruling 14) and the plugins' (v0.36.3); empty ones are left out.
     /// `connected` false: every control is off until the connection is back (R-c25).
     static func sections(_ state: McpServersState, brand: String, connected: Bool = true) -> [Section] {
-        let order: [[McpServerRow.Group]] = [[.user], [.local, .shipped], [.core], [.account]]
+        let order: [[McpServerRow.Group]] = [[.user], [.local, .shipped], [.core], [.account], [.plugin]]
         return order.compactMap { groups in
             let rows = state.rows.filter { groups.contains($0.group) }
             guard let first = rows.first else { return nil }

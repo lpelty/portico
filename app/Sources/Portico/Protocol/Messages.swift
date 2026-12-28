@@ -2185,7 +2185,7 @@ struct McpToolRow: Codable, Equatable, Sendable, Identifiable {
 /// group titles and brand words are the app's.
 struct McpServerRow: Codable, Equatable, Sendable, Identifiable {
     enum Group: String, Codable, Equatable, Sendable {
-        case user, local, shipped, core, account
+        case user, local, shipped, core, account, plugin
     }
 
     enum Transport: String, Codable, Equatable, Sendable {

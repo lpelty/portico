@@ -245,6 +245,7 @@ async def test_list_groups_and_status_words(server: GatewayServer, folder: Path)
             ("acme-crm", "shipped"),
             ("design-files", "shipped"),
             ("claude.ai Acme Drive", "account"),
+            ("plugin:acme:notes", "plugin"),
         ]
         tracker = row(reply, "acme-tracker")
         assert (tracker.title, tracker.status, tracker.detail, tracker.tool_count) == (
@@ -706,27 +707,71 @@ async def test_slash_mcp_from_an_older_app(server: GatewayServer, factory: Engin
 # --- fix round 1 ------------------------------------------------------------------
 
 
-async def test_plugin_and_unknown_servers_are_left_out(server: GatewayServer, folder: Path) -> None:
-    """R-c4: only claude.ai connectors make the account group; plugin servers are not listed, nor managed."""
+async def test_unknown_servers_are_left_out_and_a_plugins_server_is_listed(server: GatewayServer, folder: Path) -> None:
+    """R-c4: claude.ai connectors make the account group; v0.36.3: a plugin's server is listed in a group of its own."""
     seed(folder)
     conn = await attach(server)
     try:
         await live_engine(server, conn, folder, STATUS)
         reply = await ask(conn, McpList(ts=TS, id="l-1"))
         assert isinstance(reply, McpServers)
-        names = [r.name for r in reply.servers]
-        assert "plugin:acme:notes" not in names and "stray" not in names
+        assert "stray" not in [r.name for r in reply.servers]
         assert [r.name for r in reply.servers if r.group == "account"] == ["claude.ai Acme Drive"]
-        for i, frame in enumerate(
-            (
-                McpToggle(ts=TS, id="x-1", name="plugin:acme:notes", enabled=False),
-                McpSignIn(ts=TS, id="x-2", name="plugin:acme:notes"),
-                McpToolPolicy(ts=TS, id="x-3", server="plugin:acme:notes", tool="n_0", policy="allow"),
-            )
-        ):
-            got = await ask(conn, frame)
-            assert isinstance(got, Error) and got.message == "There's no server called plugin:acme:notes", got
+        assert [r.name for r in reply.servers if r.group == "plugin"] == ["plugin:acme:notes"]
+        assert reply.servers[-1].group == "plugin", "plugins' servers come last"
+        notes = row(reply, "plugin:acme:notes")
+        assert (notes.title, notes.status, notes.detail) == ("notes (acme)", "connected", "Connected · 1 tool")
+        assert (notes.can_toggle, notes.can_remove) == (False, False)
+        got = await ask(conn, McpToggle(ts=TS, id="x-1", name="plugin:acme:notes", enabled=False))
+        assert isinstance(got, Error) and got.message == "A plugin's server is turned off with its plugin, in Plugins", got
+        got = await ask(conn, McpRemove(ts=TS, id="x-2", name="plugin:acme:notes"))
+        assert isinstance(got, Error) and got.message == "A plugin's server is removed with its plugin, in Plugins", got
         assert "plugin:acme:notes" not in json.dumps(read_claude_json())
+        got = await ask(conn, McpToolPolicy(ts=TS, id="x-3", server="plugin:acme:notes", tool="n_0", policy="allow"))
+        assert isinstance(got, McpServers) and row(got, "plugin:acme:notes").tools[0].policy == "allow"
+        got = await ask(conn, McpSignIn(ts=TS, id="x-4", name="stray"))
+        assert isinstance(got, Error) and got.message == "There's no server called stray", got
+    finally:
+        await conn.close()
+
+
+async def test_a_plugins_server_that_needs_a_sign_in_can_be_signed_in(
+    server: GatewayServer, folder: Path, cli: ScriptedCli
+) -> None:
+    """v0.36.3: the row says it needs a sign-in, and Sign in runs the CLI's login with the server's full name."""
+    seed(folder)
+    status = [s for s in STATUS if s["name"] != "plugin:acme:notes"]
+    status.append({"name": "plugin:acme:chat", "status": "needs-auth", "scope": "dynamic", "config": {"type": "http", "url": "https://chat.example/mcp"}})
+    status.append({"name": "plugin:chat:chat", "status": "failed", "error": "no answer", "config": {"type": "http", "url": "https://chat.example/mcp"}})
+    gate = asyncio.Event()
+    cli.gates[("mcp", "login")] = gate
+    conn = await attach(server)
+    try:
+        await live_engine(server, conn, folder, status)
+        reply = await ask(conn, McpList(ts=TS, id="l-1"))
+        assert isinstance(reply, McpServers)
+        chat = row(reply, "plugin:acme:chat")
+        assert (chat.title, chat.group, chat.transport) == ("chat (acme)", "plugin", "http")
+        assert (chat.status, chat.detail) == ("needs_auth", "Needs you to sign in")
+        assert row(reply, "plugin:chat:chat").title == "chat", "a plugin named as its server is said once"
+        assert row(reply, "plugin:chat:chat").detail == "Couldn't start: no answer"
+        reply = await ask(conn, McpSignIn(ts=TS, id="s-1", name="plugin:acme:chat"))
+        assert isinstance(reply, McpServers) and row(reply, "plugin:acme:chat").status == "signing_in"
+        await asyncio.wait_for(cli.reached.setdefault(("mcp", "login"), asyncio.Event()).wait(), 5)
+        assert cli.terminal == [["mcp", "login", "plugin:acme:chat"]]
+        gate.set()
+        await recv_until(conn, McpServers)
+    finally:
+        await conn.close()
+
+
+async def test_with_no_live_engine_no_plugins_server_is_listed(server: GatewayServer, folder: Path) -> None:
+    seed(folder)
+    conn = await attach(server)
+    try:
+        reply = await ask(conn, McpList(ts=TS, id="l-1"))
+        assert isinstance(reply, McpServers) and not reply.live
+        assert not [r for r in reply.servers if r.group == "plugin"]
     finally:
         await conn.close()
 

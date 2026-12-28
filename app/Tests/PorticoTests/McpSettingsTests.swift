@@ -161,6 +161,21 @@ final class McpSettingsTests: XCTestCase {
         XCTAssertEqual(McpServersPresentation.unsupported, "This gateway can't manage MCP servers")
     }
 
+    /// v0.36.3: a plugin's server has a group of its own, last, with Sign in and no switch.
+    func testAPluginsServerIsListedLastWithSignInAndNoSwitch() {
+        var chat = Self.row("plugin:acme:chat", title: "chat (acme)", group: .plugin, transport: .http, canToggle: false, canRemove: false)
+        chat.status = .needsAuth
+        chat.detail = "Needs you to sign in"
+        let rows = [chat, Self.row("claude-ai-drive", title: "Drive", group: .account, canRemove: false)]
+        let sections = McpServersPresentation.sections(McpServersState(rows: rows, live: true), brand: "Acme")
+        XCTAssertEqual(sections.map(\.title), ["From your Claude account", "From your plugins"])
+        let row = sections[1].rows[0]
+        XCTAssertEqual(row.primary, .signIn)
+        XCTAssertEqual(row.status, "Needs you to sign in")
+        XCTAssertFalse(row.showsSwitch)
+        XCTAssertFalse(row.canRemove)
+    }
+
     func testAccountGroupIsLastAndToggleOnly() {
         let rows = [
             Self.row("portico", group: .core, transport: .sdk, canToggle: false, canRemove: false),
