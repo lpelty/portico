@@ -242,8 +242,8 @@ nothing ends: the session stays open, no session follows, and the app is
 told `session.not_logged` (v0.36.2). The person can try again, or start
 the next session without logging. A log step that cannot start at all
 (the engine does not start) is refused with the start's own error when no
-plug-in runs the step, and with `session.not_logged` when one does; the
-session stays open either way.
+plug-in runs the step, and the session stays open. When a plug-in runs
+the step, its own verdict decides: not logged gives `session.not_logged`.
 
 A message a `UserPromptSubmit` hook blocks is a turn that ended with an
 error, in any turn. The hook's `reason` is shown in the conversation as a

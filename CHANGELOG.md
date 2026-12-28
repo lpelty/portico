@@ -16,11 +16,14 @@
 - **Only while a chat is open.** The running agent is what knows these
   servers; with no chat open in Settings' folder the group is absent. A
   plugin's server that was never set up is not listed.
+- **An older app is sent the list without these rows** (`mcp.plugins.v1`):
+  it cannot read a group it does not know.
 - **Documents corrected for v0.36.2** (PORT-165): the protocol document
   now says a log step that does not finish cleanly ends nothing and lists
   `session.not_logged`; and a log step that cannot start is refused with
-  the start's own error only when no plug-in runs the step (with one, it
-  is `session.not_logged`), which the v0.36.2 notes did not say.
+  the start's own error only when no plug-in runs the step (with one, the
+  plug-in's verdict decides, and not logged is `session.not_logged`),
+  which the v0.36.2 notes did not say.
 
 ## v0.36.2 (2026-12-28)
 

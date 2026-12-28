@@ -56,6 +56,8 @@ SPEND_CAPABILITY = "spend.v1"
 IDLE_CAPABILITY = "idle.v1"
 # v0.36: the app shows the Board (``board.snapshot``, ``board.task``, ``board.cleared``) and sends ``board.stop``.
 BOARD_CAPABILITY = "board.v1"
+# v0.36.3: the app knows the ``plugin`` group of ``mcp.servers``; any other app is sent the list without those rows.
+MCP_PLUGINS_CAPABILITY = "mcp.plugins.v1"
 
 # v0.22: the capability an app lists when it can dock a message from the
 # deployment (``deployment.message``) above the message box. Only such an app
@@ -2972,6 +2974,10 @@ def example_messages() -> dict[str, BaseModel]:
                 McpServerRow(
                     name="design-files", title="design-files", group="shipped", transport="stdio", status="off",
                     detail="Off for you · it stays off through updates", can_toggle=True, can_remove=False, can_sign_out=False,
+                ),
+                McpServerRow(
+                    name="plugin:acme:chat", title="chat (acme)", group="plugin", transport="http", status="needs_auth",
+                    detail="Needs you to sign in", can_toggle=False, can_remove=False, can_sign_out=False,
                 ),
             ],
         ),

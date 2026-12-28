@@ -241,6 +241,7 @@ from .messages import (
     SPEND_CAPABILITY,
     IDLE_CAPABILITY,
     BOARD_CAPABILITY,
+    MCP_PLUGINS_CAPABILITY,
     BoardCleared,
     BoardSnapshot,
     BoardStop,
@@ -713,6 +714,7 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
     ``deployment.message`` goes only to an app with ``messages.deployment.v1`` (v0.22).
     ``app.*`` goes only to an app with ``apps.v1`` (v0.18), live or in a ``chat.history``.
     A ``stuck`` service reaches an app without ``services.stuck.v1`` as ``down`` (v0.17).
+    ``mcp.servers`` reaches an app without ``mcp.plugins.v1`` with no ``plugin`` rows (v0.36.3).
     ``user.text`` reaches an app without ``messages.attachments.v1`` with its attachment
     block in ``text`` and no ``attachments`` (v0.19), live or in a ``chat.history``.
     """
@@ -729,6 +731,10 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
             msg = msg.model_copy(
                 update={"services": [s.model_copy(update={"state": "down"}) if s.state == "stuck" else s for s in msg.services]}
             )
+    if isinstance(msg, McpServers) and MCP_PLUGINS_CAPABILITY not in capabilities:
+        if any(r.group == "plugin" for r in msg.servers):
+            # v0.36.3: an older app's decoder refuses a group it does not know, and with it the whole list.
+            msg = msg.model_copy(update={"servers": [r for r in msg.servers if r.group != "plugin"]})
     if isinstance(msg, (TeamState, TeamResult, TeamShareDraft, TeamShareCard)) and TEAM_CAPABILITY not in capabilities:
         return None
     if isinstance(msg, SpacesList) and SPACES_CAPABILITY not in capabilities:

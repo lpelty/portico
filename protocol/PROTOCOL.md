@@ -118,7 +118,8 @@ with `task`; see Subagents and workflows); v0.22: `messages.deployment.v1`
 team knowledge; see [Team knowledge](#team-knowledge-v027)); v0.30: `spend.v1`
 (it shows the month's spend from `spend.summary`, and v0.30.1 sends
 `spend.settings`); v0.35: `idle.v1` (it reads `idle.state` and sends
-`idle.settings`). Absent
+`idle.settings`); v0.36.3: `mcp.plugins.v1` (it knows the `plugin` group of
+`mcp.servers`). Absent
 (an older app) is the empty list. A gateway before v0.10 is strict about
 fields and refuses a `hello` carrying `capabilities` with
 `error code=protocol.invalid`; an app that may meet one sends it only to a
@@ -1501,7 +1502,9 @@ request's `id`, or with `error` carrying the `id`.
   removed with its plugin, in Plugins"). Only a live engine knows these
   servers, so with none there are no such rows, and one the engine reports
   with any status but connected, needs-auth, failed or pending (never set
-  up) is left out. Rows come in
+  up) is left out. These rows go only to an app that lists
+  `mcp.plugins.v1`; any other app is sent the list without them, because
+  its decoder refuses a group it does not know. Rows come in
   that group order: core, user, local, shipped, account, plugin. Group titles and
   brand words are the app's; rows carry data only.
 - **Status** comes from the most recently started live engine on Settings'

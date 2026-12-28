@@ -245,8 +245,7 @@ async def test_list_groups_and_status_words(server: GatewayServer, folder: Path)
             ("acme-crm", "shipped"),
             ("design-files", "shipped"),
             ("claude.ai Acme Drive", "account"),
-            ("plugin:acme:notes", "plugin"),
-        ]
+        ]  # this app lists no mcp.plugins.v1, so the plugin's server is not sent to it
         tracker = row(reply, "acme-tracker")
         assert (tracker.title, tracker.status, tracker.detail, tracker.tool_count) == (
             "Acme Tracker", "connected", "Connected · 8 tools", 8,
@@ -707,10 +706,23 @@ async def test_slash_mcp_from_an_older_app(server: GatewayServer, factory: Engin
 # --- fix round 1 ------------------------------------------------------------------
 
 
+async def attach_knowing_plugins(server: GatewayServer) -> ClientConnection:
+    """As ``attach``, by an app that lists ``mcp.plugins.v1`` (v0.36.3)."""
+    from websockets.asyncio.client import connect
+
+    from portico_gateway.messages import HelloClient
+
+    conn = await connect(ws_url(server, server.token))
+    await conn.send(dump(HelloClient(ts=TS, app_version="0.36.3", capabilities=["mcp.plugins.v1"])))
+    for _ in range(3):  # hello, chat.list, services.status
+        await conn.recv()
+    return conn
+
+
 async def test_unknown_servers_are_left_out_and_a_plugins_server_is_listed(server: GatewayServer, folder: Path) -> None:
     """R-c4: claude.ai connectors make the account group; v0.36.3: a plugin's server is listed in a group of its own."""
     seed(folder)
-    conn = await attach(server)
+    conn = await attach_knowing_plugins(server)
     try:
         await live_engine(server, conn, folder, STATUS)
         reply = await ask(conn, McpList(ts=TS, id="l-1"))
@@ -745,9 +757,9 @@ async def test_a_plugins_server_that_needs_a_sign_in_can_be_signed_in(
     status.append({"name": "plugin:chat:chat", "status": "failed", "error": "no answer", "config": {"type": "http", "url": "https://chat.example/mcp"}})
     gate = asyncio.Event()
     cli.gates[("mcp", "login")] = gate
-    conn = await attach(server)
+    conn = await attach_knowing_plugins(server)
     try:
-        await live_engine(server, conn, folder, status)
+        engine = await live_engine(server, conn, folder, status)
         reply = await ask(conn, McpList(ts=TS, id="l-1"))
         assert isinstance(reply, McpServers)
         chat = row(reply, "plugin:acme:chat")
@@ -761,6 +773,9 @@ async def test_a_plugins_server_that_needs_a_sign_in_can_be_signed_in(
         assert cli.terminal == [["mcp", "login", "plugin:acme:chat"]]
         gate.set()
         await recv_until(conn, McpServers)
+        assert engine.reconnects == ["plugin:acme:chat"], "a finished sign-in reconnects it in the open chat"
+        reply = await ask(conn, McpReconnect(ts=TS, id="r-1", name="plugin:chat:chat"))
+        assert isinstance(reply, McpServers) and engine.reconnects[-1] == "plugin:chat:chat"
     finally:
         await conn.close()
 
@@ -1055,3 +1070,21 @@ def plain_status(engine: Any):
         return [dict(s) for s in engine.mcp_status_value]
 
     return status
+
+
+def test_an_app_that_does_not_know_the_plugin_group_is_sent_the_list_without_it() -> None:
+    """v0.36.3: an older app's decoder refuses an unknown group, and with it the whole list."""
+    from portico_gateway.messages import McpServerRow
+    from portico_gateway.server import for_app
+
+    def a_row(name: str, group: str) -> McpServerRow:
+        return McpServerRow(
+            name=name, title=name, group=group, transport="http", status="connected", detail="Connected · 0 tools",
+            can_toggle=True, can_remove=True, can_sign_out=False,
+        )  # type: ignore[arg-type]
+
+    msg = McpServers(ts=TS, live=True, servers=[a_row("docs", "user"), a_row("plugin:acme:chat", "plugin")])
+    for caps in (frozenset(), frozenset({"board.v1"})):
+        assert [r.name for r in for_app(msg, caps).servers] == ["docs"]
+    assert [r.name for r in for_app(msg, frozenset({"mcp.plugins.v1"})).servers] == ["docs", "plugin:acme:chat"]
+    assert len(msg.servers) == 2, "the original is not changed"
