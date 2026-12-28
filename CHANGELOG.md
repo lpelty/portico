@@ -19,8 +19,10 @@
   conversation as a quiet line.
 
 Nothing in the app changes: it already shows a refused renewal's reason
-in the status line and leaves the session as it was. A thread's close is
-unchanged.
+in the status line and leaves the session as it was. A log step that
+cannot start at all is refused with the start's own error, as before. A
+thread still closes when its log step fails; one whose log message a hook
+blocked is now recorded as not logged, where it was recorded as logged.
 
 ## v0.36.1 (2026-12-28)
 

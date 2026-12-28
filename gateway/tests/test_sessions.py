@@ -294,6 +294,7 @@ async def test_stopping_the_log_turn_keeps_the_session_open(logging_server: Gate
         assert [m.outcome for m in got if isinstance(m, TurnFinished)] == ["stopped"]
         assert not [m for m in got if isinstance(m, SessionRenewed)], "no session followed"
         assert notices(got, number) == ["New — logging, then ending this session", RENEW_NOT_LOGGED]
+        assert state_follows_the_line(got, number)
         chat = logging_server.registry.get(number)
         assert chat.ended is None and chat.logged is None and chat.state == "idle"
         assert [c.number for c in logging_server.registry.chats() if c.ended is None] == [number], "no new session was made"
@@ -313,8 +314,11 @@ async def test_a_log_turn_that_errors_keeps_the_session_open(logging_server: Gat
         factory.last.script(fake_result(is_error=True))
         await conn.send(dump(SessionRenew(ts=TS, id="req-r", chat=number)))
         got = await recv_until(conn, Error)
-        assert got[-1].code == "session.not_logged"  # type: ignore[union-attr]
+        err = got[-1]
+        assert isinstance(err, Error) and err.code == "session.not_logged" and err.message == RENEW_NOT_LOGGED
         assert [m.outcome for m in got if isinstance(m, TurnFinished)] == ["error"]
+        assert notices(got, number) == ["New — logging, then ending this session", RENEW_NOT_LOGGED]
+        assert state_follows_the_line(got, number)
         assert logging_server.registry.get(number).ended is None
         assert not [m for m in got if isinstance(m, SessionRenewed)]
     finally:
@@ -336,6 +340,9 @@ async def test_a_log_message_a_hook_blocked_is_not_logged_and_says_the_hooks_wor
         assert got[-1].code == "session.not_logged"  # type: ignore[union-attr]
         assert [m.outcome for m in got if isinstance(m, TurnFinished)] == ["error"]
         assert notices(got, number) == ["New — logging, then ending this session", BLOCKED_WORDS, RENEW_NOT_LOGGED]
+        assert state_follows_the_line(got, number)
+        kinds = [m.text if isinstance(m, ChatNotice) else type(m) for m in got]
+        assert kinds.index(BLOCKED_WORDS) < kinds.index(TurnFinished), "the hook's words come before the turn's end"
         assert logging_server.registry.get(number).ended is None
 
         # Log session, which never ended the session, says the same words and is not logged either.
@@ -714,6 +721,12 @@ async def test_a_plugin_log_step_knows_whether_the_session_ends(
 
 
 # --- v0.7: session commands recorded in the conversation ---------------------------
+
+
+def state_follows_the_line(frames: list[ServerMessage], chat: int) -> bool:
+    """Whether a ``chat.state`` idle for ``chat`` goes out after the stays-open line and before the refusal."""
+    at = next(i for i, m in enumerate(frames) if isinstance(m, ChatNotice) and m.text == RENEW_NOT_LOGGED)
+    return any(isinstance(m, ChatState) and m.chat == chat and m.state == "idle" for m in frames[at + 1 : -1])
 
 
 def notices(frames: list[ServerMessage], chat: int) -> list[str]:

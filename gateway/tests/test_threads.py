@@ -54,7 +54,7 @@ from portico_gateway.messages import (
     parse_server,
 )
 from portico_gateway.plugins import Plugins
-from portico_gateway.server import GatewayServer, MainChatCallbacks, for_app, with_attachments
+from portico_gateway.server import RENEW_NOT_LOGGED, GatewayServer, MainChatCallbacks, for_app, with_attachments
 from portico_gateway.state import ProposalRecord, StateDir
 from portico_gateway.status import describe
 from portico_gateway.threads import MAIN_PROMPT, limit_message, proposed_text, thread_prompt
@@ -645,6 +645,28 @@ async def test_close_runs_the_log_step(
         await conn.close()
 
 
+async def test_a_close_whose_log_message_a_hook_blocked_closes_unlogged_and_says_why(
+    state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
+) -> None:
+    """v0.36.2: a blocked message is a failed turn, so the thread is no longer recorded as logged."""
+    from tests.test_engine_translate import BLOCKED_WORDS, _blocked_by_hook
+
+    srv = await threads_server(state_dir, factory, servers, log_prompt=LOG)
+    conn = await attach_threads(srv)
+    try:
+        main = await new_chat(conn, folder)
+        _, frame = await propose(srv, main, conn)
+        await start_thread(conn, main, frame.proposal)
+        [thread] = srv.registry.open_threads()
+        factory.last.script(_blocked_by_hook(), fake_result())
+        await conn.send(dump(ThreadClose(ts=TS, id="req-c", chat=thread.number)))
+        got = await recv_until(conn, ChatList, timeout=10)
+        assert BLOCKED_WORDS in thread_notices(got, thread.number)
+        assert thread.ended is not None and thread.logged is False
+    finally:
+        await conn.close()
+
+
 async def test_close_without_a_log_step(
     state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
 ) -> None:
@@ -974,6 +996,8 @@ async def test_new_with_a_refusing_plugin_keeps_main_open(
         await conn.send(dump(SessionRenew(ts=TS, id="req-r", chat=main)))
         got = await recv_until(conn, Error, timeout=10)
         assert got[-1].code == "session.not_logged" and got[-1].id == "req-r"  # type: ignore[attr-defined]
+        assert got[-1].message == RENEW_NOT_LOGGED  # type: ignore[attr-defined]
+        assert thread_notices(got, main)[-1] == RENEW_NOT_LOGGED
         assert not any(isinstance(m, SessionRenewed) for m in got)
         assert srv.registry.get(main).ended is None
     finally:
