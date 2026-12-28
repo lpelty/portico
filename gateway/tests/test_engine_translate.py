@@ -762,3 +762,59 @@ def test_turn_errors_start_afresh_after_a_turn() -> None:
     first = errors.attach(TurnFinished(ts="t", chat=1, turn=1, outcome="error"))
     second = errors.attach(TurnFinished(ts="t", chat=1, turn=2, outcome="error"))
     assert first.error_detail == ["cloud_credential_error"] and second.error_detail == []
+
+
+# --- v0.36.2 (PORT-164): a message a hook blocked is a turn that failed ---------
+
+BLOCKED_WORDS = "This session was not logged: the sign-in has expired."
+
+
+def _blocked_by_hook(reason: str = BLOCKED_WORDS) -> SystemMessage:
+    """What the engine sends when a UserPromptSubmit hook blocks the message (probed 2026-12-28)."""
+    return SystemMessage(
+        subtype="informational",
+        data={
+            "type": "system",
+            "subtype": "informational",
+            "content": f"UserPromptSubmit operation blocked by hook:\n{reason}\n\nOriginal prompt: /log",
+            "level": "warning",
+            "prevent_continuation": True,
+            "prompt_submit_outcome": {"kind": "blocked_by_hook", "prompt_kept": False, "reason": reason},
+        },
+    )
+
+
+def test_a_message_a_hook_blocked_finishes_as_an_error_with_the_hooks_words() -> None:
+    from portico_gateway.engine import TurnErrors
+
+    from .conftest import fake_result
+
+    errors = TurnErrors()
+    errors.note(_blocked_by_hook())
+    errors.note(fake_result())  # the engine calls a blocked message a success
+    finished = errors.attach(TurnFinished(ts="t", chat=1, turn=1, outcome="done"))
+    assert isinstance(finished, TurnFinished)
+    assert finished.outcome == "error" and finished.blocked == BLOCKED_WORDS
+    assert finished.model_copy(update={"seq": 4}).blocked == BLOCKED_WORDS, "kept through the server's copy"
+    assert "blocked" not in finished.model_dump(), "never sent as a field"
+    after = errors.attach(TurnFinished(ts="t", chat=1, turn=2, outcome="done"))
+    assert after.outcome == "done" and after.blocked is None, "the next turn starts afresh"
+
+
+def test_an_ordinary_system_message_blocks_nothing() -> None:
+    from portico_gateway.engine import TurnErrors
+
+    errors = TurnErrors()
+    errors.note(SystemMessage(subtype="informational", data={"content": "a note", "level": "info"}))
+    errors.note(SystemMessage(subtype="informational", data={"prompt_submit_outcome": {"kind": "submitted"}}))
+    finished = errors.attach(TurnFinished(ts="t", chat=1, turn=1, outcome="done"))
+    assert finished.outcome == "done" and finished.blocked is None
+
+
+def test_a_hook_that_blocks_without_words_still_fails_the_turn() -> None:
+    from portico_gateway.engine import TurnErrors
+
+    errors = TurnErrors()
+    errors.note(SystemMessage(subtype="informational", data={"prompt_submit_outcome": {"kind": "blocked_by_hook"}}))
+    finished = errors.attach(TurnFinished(ts="t", chat=1, turn=1, outcome="done"))
+    assert finished.outcome == "error" and finished.blocked == ""

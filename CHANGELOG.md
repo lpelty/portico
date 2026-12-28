@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.36.2 (2026-12-28)
+
+**Log and start new** no longer ends a session it could not log
+(PORT-164).
+
+- **An unlogged session stays open.** When the log step does not finish
+  cleanly (the turn fails or is stopped, a hook blocks the log message,
+  or a plug-in's `on_renew` returns false), the session is not ended and
+  no new one is opened. The conversation says "The log step didn't
+  finish; the session isn't logged and stays open", and the app is told
+  `session.not_logged`. Before, the session ended unlogged and could not
+  be reopened. Start without logging still ends it.
+- **A message a hook blocked is an error, and says why.** The engine
+  reports a message blocked by a `UserPromptSubmit` hook as a success, so
+  a blocked log step counted as logged. It is now a turn that ended with
+  an error, in any turn, and the hook's `reason` is shown in the
+  conversation as a quiet line.
+
+Nothing in the app changes: it already shows a refused renewal's reason
+in the status line and leaves the session as it was. A thread's close is
+unchanged.
+
 ## v0.36.1 (2026-12-28)
 
 Three fixes to the Board, from its first use on screen, and the

@@ -961,9 +961,10 @@ async def test_close_and_start_refused_while_the_thread_logs(
         await conn.close()
 
 
-async def test_new_with_a_refusing_plugin_renews_unlogged_as_before(
+async def test_new_with_a_refusing_plugin_keeps_main_open(
     state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
 ) -> None:
+    """v0.36.2: Main, like a thread, is not ended when its log step did not run."""
     srv = await start_server(state_dir, factory, plugins=refusing_plugins(), presentation="single")
     servers.append(srv)
     conn = await attach_threads(srv)
@@ -971,9 +972,10 @@ async def test_new_with_a_refusing_plugin_renews_unlogged_as_before(
         main = await new_chat(conn, folder)
         refuse_once(factory.last)
         await conn.send(dump(SessionRenew(ts=TS, id="req-r", chat=main)))
-        got = await recv_until(conn, SessionRenewed, timeout=10)
-        assert not any(isinstance(m, Error) for m in got)
-        assert got[-1].ended.logged is False  # type: ignore[attr-defined]
+        got = await recv_until(conn, Error, timeout=10)
+        assert got[-1].code == "session.not_logged" and got[-1].id == "req-r"  # type: ignore[attr-defined]
+        assert not any(isinstance(m, SessionRenewed) for m in got)
+        assert srv.registry.get(main).ended is None
     finally:
         await conn.close()
 

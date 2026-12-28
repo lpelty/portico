@@ -44,7 +44,7 @@ from portico_gateway.messages import (
     dump,
 )
 from portico_gateway.plugins import Plugins, load_plugins
-from portico_gateway.server import LOG_STEP_UNFINISHED, GatewayServer
+from portico_gateway.server import LOG_STEP_UNFINISHED, RENEW_NOT_LOGGED, GatewayServer
 from portico_gateway.state import ChatRecord, StateDir
 from tests.conftest import AskPermission, Block, fake_result, make_config
 from tests.test_server import attach
@@ -255,22 +255,6 @@ async def test_renew_with_log_false_skips_the_log_step(logging_server: GatewaySe
         await conn.close()
 
 
-async def test_a_log_turn_that_errors_is_not_logged(logging_server: GatewayServer, factory: EngineFactory, folder: Path) -> None:
-    conn = await attach(logging_server)
-    try:
-        number = await new_chat(conn, folder)
-        factory.last.script(fake_result(is_error=True))
-        await conn.send(dump(SessionRenew(ts=TS, id="req-r", chat=number)))
-        got = await recv_until(conn, SessionRenewed)
-        assert [m.outcome for m in got if isinstance(m, TurnFinished)] == ["error"]
-        renewed = got[-1]
-        assert isinstance(renewed, SessionRenewed)
-        assert renewed.ended.logged is False
-        assert renewed.next.chat == number + 1, "the renewal still happens"
-    finally:
-        await conn.close()
-
-
 async def test_a_card_during_the_log_turn_reaches_the_app_and_can_be_answered(
     logging_server: GatewayServer, factory: EngineFactory, folder: Path
 ) -> None:
@@ -291,7 +275,10 @@ async def test_a_card_during_the_log_turn_reaches_the_app_and_can_be_answered(
         await conn.close()
 
 
-async def test_stopping_the_log_turn_still_renews_unlogged(logging_server: GatewayServer, factory: EngineFactory, folder: Path) -> None:
+# v0.36.2 (PORT-164): a log step that does not finish cleanly leaves the session open.
+
+
+async def test_stopping_the_log_turn_keeps_the_session_open(logging_server: GatewayServer, factory: EngineFactory, folder: Path) -> None:
     conn = await attach(logging_server)
     try:
         number = await new_chat(conn, folder)
@@ -300,9 +287,62 @@ async def test_stopping_the_log_turn_still_renews_unlogged(logging_server: Gatew
         await conn.send(dump(SessionRenew(ts=TS, id="req-r", chat=number)))
         await engine.wait_blocked()
         await conn.send(dump(TurnStop(ts=TS, chat=number)))
-        got = await recv_until(conn, SessionRenewed)
+        got = await recv_until(conn, Error)
+        err = got[-1]
+        assert isinstance(err, Error) and err.code == "session.not_logged" and err.id == "req-r" and err.chat == number
+        assert err.message == RENEW_NOT_LOGGED
         assert [m.outcome for m in got if isinstance(m, TurnFinished)] == ["stopped"]
-        assert got[-1].ended.logged is False  # type: ignore[union-attr]
+        assert not [m for m in got if isinstance(m, SessionRenewed)], "no session followed"
+        assert notices(got, number) == ["New — logging, then ending this session", RENEW_NOT_LOGGED]
+        chat = logging_server.registry.get(number)
+        assert chat.ended is None and chat.logged is None and chat.state == "idle"
+        assert [c.number for c in logging_server.registry.chats() if c.ended is None] == [number], "no new session was made"
+        # The person is still in it: a message goes to the same session, and it can be renewed again.
+        await send_and_finish(conn, number, "still here")
+        await conn.send(dump(SessionRenew(ts=TS, id="req-2", chat=number, log=False)))
+        renewed = (await recv_until(conn, SessionRenewed))[-1]
+        assert renewed.ended.chat == number and renewed.ended.logged is None  # type: ignore[union-attr]
+    finally:
+        await conn.close()
+
+
+async def test_a_log_turn_that_errors_keeps_the_session_open(logging_server: GatewayServer, factory: EngineFactory, folder: Path) -> None:
+    conn = await attach(logging_server)
+    try:
+        number = await new_chat(conn, folder)
+        factory.last.script(fake_result(is_error=True))
+        await conn.send(dump(SessionRenew(ts=TS, id="req-r", chat=number)))
+        got = await recv_until(conn, Error)
+        assert got[-1].code == "session.not_logged"  # type: ignore[union-attr]
+        assert [m.outcome for m in got if isinstance(m, TurnFinished)] == ["error"]
+        assert logging_server.registry.get(number).ended is None
+        assert not [m for m in got if isinstance(m, SessionRenewed)]
+    finally:
+        await conn.close()
+
+
+async def test_a_log_message_a_hook_blocked_is_not_logged_and_says_the_hooks_words(
+    logging_server: GatewayServer, factory: EngineFactory, folder: Path
+) -> None:
+    from tests.test_engine_translate import BLOCKED_WORDS, _blocked_by_hook
+
+    conn = await attach(logging_server)
+    try:
+        number = await new_chat(conn, folder)
+        # The engine reports a blocked message as a success.
+        factory.last.script(_blocked_by_hook(), fake_result())
+        await conn.send(dump(SessionRenew(ts=TS, id="req-r", chat=number)))
+        got = await recv_until(conn, Error)
+        assert got[-1].code == "session.not_logged"  # type: ignore[union-attr]
+        assert [m.outcome for m in got if isinstance(m, TurnFinished)] == ["error"]
+        assert notices(got, number) == ["New — logging, then ending this session", BLOCKED_WORDS, RENEW_NOT_LOGGED]
+        assert logging_server.registry.get(number).ended is None
+
+        # Log session, which never ended the session, says the same words and is not logged either.
+        factory.last.script(_blocked_by_hook(), fake_result())
+        got = await log_and_finish(conn, number)
+        assert notices(got, number) == ["Log session — running the log step", BLOCKED_WORDS, LOG_STEP_UNFINISHED]
+        assert [m.chat.logged_at for m in got if isinstance(m, SessionLogged)] == [None]
     finally:
         await conn.close()
 
