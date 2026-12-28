@@ -1,4 +1,7 @@
+import AppKit
+import Combine
 import Foundation
+import SwiftUI
 import XCTest
 
 @testable import Portico
@@ -67,7 +70,7 @@ final class BoardTests: XCTestCase {
         return summary
     }
 
-    private func isolatedSettings() -> Settings {
+    private func isolatedSettings() -> Portico.Settings {
         let name = "portico.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         addTeardownBlock { defaults.removePersistentDomain(forName: name) }
@@ -523,5 +526,42 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(BoardPresentation.step(from: "a", by: -1, in: order), "a")
         XCTAssertEqual(BoardPresentation.step(from: "gone", by: 1, in: order), "a", "a card that left gives its place to the first")
         XCTAssertNil(BoardPresentation.step(from: "a", by: 1, in: []))
+    }
+
+    // MARK: - v0.36.1
+
+    /// PORT-161: the views watch the model, and the choice is kept in the settings, a separate
+    /// object. Setting the view must announce a change on the model or nothing redraws.
+    @MainActor
+    func testSettingTheBoardViewAnnouncesAChangeOnTheModel() {
+        let (model, _) = model(tasks: [Self.busy])
+        var announced = 0
+        let watching = model.objectWillChange.sink { announced += 1 }
+        model.setBoardView(.agents)
+        watching.cancel()
+        XCTAssertGreaterThanOrEqual(announced, 1, "the Board redraws when the person picks Agents")
+        XCTAssertEqual(model.boardView, .agents)
+    }
+
+    /// PORT-162: where there is a Main session (the single presentation,
+    /// the one whose owner label is "Main") the note names it as a session;
+    /// elsewhere the words are unchanged.
+    func testTheFinishedNoteNamesTheMainSessionWhereThereIsOne() {
+        XCTAssertEqual(BoardPresentation.clearsNote(single: true), "Clears when you close the Main session")
+        XCTAssertEqual(BoardPresentation.clearsNote(single: false), "Clears when its session ends")
+        XCTAssertEqual(BoardPresentation.owner(Self.task("a"), single: true), "Main")
+    }
+
+    /// PORT-160: a card's changing text never changes the card's height.
+    @MainActor
+    func testACardsTextKeepsItsHeightAtOneRowOrTwo() {
+        func height(_ text: String) -> CGFloat {
+            NSHostingView(rootView: Text(text).font(.system(size: 12)).boardCardRows().frame(width: 180)).fittingSize.height
+        }
+        let short = height("Reading")
+        let long = height("Comparing five pricing pages against last quarter's published list")
+        let longer = height(String(repeating: "Comparing five pricing pages against the list. ", count: 6))
+        XCTAssertEqual(short, long, accuracy: 0.5, "one row of text takes the room of two")
+        XCTAssertEqual(long, longer, accuracy: 0.5, "text past two rows is cut, not given a third")
     }
 }

@@ -101,6 +101,10 @@ ATTENDED_ENV = "PORTICO_ATTENDED"
 # v0.18 (ruling 20): set to ``1`` in an engine's environment when ``[apps] enabled``;
 # the CLI then tells MCP servers it can show their ``ui://`` pages.
 APPS_HOST_ENV = "CLAUDE_CODE_MCP_APPS_HOST"
+# v0.36.1 (PORT-163): the conversation's number, the one the app shows for it (a thread has its
+# own), in the environment of that conversation's engine. A deployment that numbers its own
+# session logs reads it so that its number and the app's are the same.
+CHAT_ENV = "PORTICO_CHAT"
 # The SDK reads the CLI's stdout as JSON lines, 1 MiB at most by default; a look's base64 image is one line.
 CLI_MAX_BUFFER_BYTES = 32 * 2**20
 SHOW_TOOL_NAME = f"mcp__{SHOW_SERVER}__{SHOW_TOOL}"
@@ -1271,8 +1275,12 @@ def build_options(
     plugin_paths: list[str] | None = None,
     apps_host: bool = False,
     claude_settings: str | None = None,
+    chat: int | None = None,
 ) -> ClaudeAgentOptions:
     """The SDK options for one chat. Never sets ``verbatim_prompts``.
+
+    ``chat`` is the conversation's number; the engine's environment carries it
+    as ``PORTICO_CHAT`` (v0.36.1). A probe has none.
 
     ``permission_mode`` is the session's: ``default`` asks (``can_use_tool``)
     for every step the engine's rules do not already allow, ``acceptEdits``
@@ -1381,7 +1389,11 @@ def build_options(
         can_use_tool=build_can_use_tool(callbacks),
         include_partial_messages=True,
         max_buffer_size=CLI_MAX_BUFFER_BYTES,
-        env={ATTENDED_ENV: "1", **({APPS_HOST_ENV: "1"} if apps_host else {})},
+        env={
+            ATTENDED_ENV: "1",
+            **({APPS_HOST_ENV: "1"} if apps_host else {}),
+            **({CHAT_ENV: str(chat)} if chat else {}),
+        },
         hooks={
             "PreToolUse": pre_tool_use,
             "PreCompact": [HookMatcher(matcher=None, hooks=[build_compact_hook(callbacks)])],
@@ -1709,6 +1721,7 @@ class SDKEngine:
                 plugin_paths=plugin_paths,
                 apps_host=self.apps_host,
                 claude_settings=self.claude_settings,
+                chat=self.chat,
             )
         )
         await self._client.connect()

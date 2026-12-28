@@ -13,7 +13,7 @@ from pathlib import Path
 
 from portico_gateway.config import Config
 from portico_gateway.doctor import check_path
-from portico_gateway.engine import ATTENDED_ENV, build_options
+from portico_gateway.engine import ATTENDED_ENV, CHAT_ENV, build_options
 from portico_gateway.shellpath import apply_login_shell_path, login_shell_path, merged
 from tests.test_system_prompt import PlainCallbacks
 
@@ -99,6 +99,18 @@ def test_every_engine_for_a_chat_is_attended(tmp_path):
     options = build_options(tmp_path, None, ["project"], PlainCallbacks())
     assert options.env == {ATTENDED_ENV: "1"}
     assert os.environ.get(ATTENDED_ENV) is None  # the gateway's own environment is untouched
+
+
+def test_an_engine_is_told_its_chats_number(tmp_path):
+    """v0.36.1 (PORT-163): the agent can read the number the app shows for its conversation."""
+    options = build_options(tmp_path, None, ["project"], PlainCallbacks(), chat=196)
+    assert options.env == {ATTENDED_ENV: "1", CHAT_ENV: "196"}
+    assert CHAT_ENV == "PORTICO_CHAT"
+    assert os.environ.get(CHAT_ENV) is None
+
+
+def test_an_engine_for_no_chat_is_told_no_number(tmp_path):
+    assert CHAT_ENV not in build_options(tmp_path, None, ["project"], PlainCallbacks()).env
 
 
 def test_an_env_file_path_goes_first_and_survives_the_login_shell(tmp_path):

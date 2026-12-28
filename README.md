@@ -816,6 +816,12 @@ as automated (`CLAUDE_CODE_ENTRYPOINT=sdk-py`); a deployment whose start-up
 checks skip work when nobody is present can read `PORTICO_ATTENDED` to know
 someone is. Portico sets no Claude Code variable of its own.
 
+The same engines have `PORTICO_CHAT` set to their conversation's number,
+the one the app shows for it; a thread has its own number, not Main's. A
+deployment that keeps its own session logs can name a log by it
+(`echo "$PORTICO_CHAT"` from the agent's shell), so the log's number and
+the number the person sees are the same. It is absent outside the app.
+
 ## Showing the agent's work
 
 The agent shows files in the viewer, not in another app. The gateway
