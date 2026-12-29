@@ -344,3 +344,16 @@ def test_run_keeps_the_apps_source_hint(tmp_path: Path, monkeypatch: pytest.Monk
     with contextlib.redirect_stderr(io.StringIO()):
         assert main(["run", "--state", str(folder)]) == 1
     assert os.environ["PORTICO_HOME_SOURCE"] == "Info.plist"
+
+
+def test_a_log_line_begins_with_the_utc_time_to_the_millisecond():
+    """v0.36.4: the same form as the app's trace states its start in, whatever this machine's zone."""
+    import logging
+
+    from portico_gateway.__main__ import log_formatter
+
+    record = logging.LogRecord("portico_gateway.server", logging.INFO, __file__, 1, "chat %d: ready", (200,), None)
+    record.created = 0.75
+    record.msecs = 750.0
+    assert log_formatter().format(record) == "1970-01-01T00:00:00.750Z INFO portico_gateway.server: chat 200: ready"
+

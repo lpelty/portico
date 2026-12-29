@@ -62,6 +62,18 @@ final class InputTraceTests: XCTestCase {
         XCTAssertTrue(line.contains("hit=Cover<NSView"), line)
     }
 
+    private final class Hosting<Content>: NSView {}
+
+    func testAGenericViewIsNamedWithoutWhatItIsGenericOver() {
+        let (window, _) = window()
+        let host = Hosting<[String: (Int, Double)]>(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView?.addSubview(host)
+        let line = InputTrace.mouseLine(kind: "down", window: window, point: NSPoint(x: 30, y: 30), state: "")
+        XCTAssertTrue(line.contains("hit=Hosting<NSView<"), line)
+        XCTAssertFalse(line.contains("Dictionary"), line)
+        XCTAssertEqual(InputTrace.typeName("NSHostingView<ModifiedContent<AnyView, Modifier<Bool>>>"), "NSHostingView")
+    }
+
     func testAClickOutsideEveryViewSaysNothingWasHit() {
         let (window, _) = window()
         window.contentView = nil
@@ -101,7 +113,7 @@ final class InputTraceTests: XCTestCase {
     }
 
     func testTheTracesClockLineSaysWhenItsTimesCountFrom() {
-        XCTAssertEqual(ScrollTrace.clockLine(start: Date(timeIntervalSince1970: 0)), "0 clock start=1970-01-01T00:00:00Z")
+        XCTAssertEqual(ScrollTrace.clockLine(start: Date(timeIntervalSince1970: 0.75)), "0 clock start=1970-01-01T00:00:00.750Z")
     }
 
     private func model() throws -> AppModel {

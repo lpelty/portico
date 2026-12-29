@@ -46,9 +46,12 @@ enum ScrollTrace {
 
     static var isOpen: Bool { handle != nil }
 
-    /// The trace's first line each time its file is opened: the clock time of line time 0.
+    /// The trace's first line each time its file is opened: the clock time of line time 0,
+    /// in UTC to the millisecond, the form the gateway's log lines begin with.
     nonisolated static func clockLine(start: Date) -> String {
-        "0 clock start=\(ISO8601DateFormatter().string(from: start))"
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return "0 clock start=\(formatter.string(from: start))"
     }
 
     static func closeHandle() {

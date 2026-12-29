@@ -5,7 +5,9 @@ import Foundation
 /// while the diagnostics switch is on, one line in `trace.log` per press and
 /// release of the mouse and per key press, saying which view the press landed
 /// on, what holds the keyboard, and which other windows of the app sit over
-/// that point. With the model's lines (`turn`, `state`) beside them, a press
+/// that point. A release is missing where AppKit follows the mouse itself (a
+/// press on one of its controls, a window drag, a menu): it takes those events
+/// before a monitor sees them. With the model's lines (`turn`, `state`) beside them, a press
 /// that did nothing can be set against what the conversation was doing.
 /// It writes view and window class names, positions and flags: never a
 /// character typed, a title or any text on screen.
@@ -68,7 +70,15 @@ enum InputTrace {
 
     private static func name(_ object: AnyObject?) -> String {
         guard let object else { return "none" }
-        return String(describing: type(of: object))
+        return typeName(String(describing: type(of: object)))
+    }
+
+    /// A class's name without what it is generic over: a hosting view's name
+    /// carries its whole content type, with spaces and `<`, which the line's
+    /// `key=value` form and the chain's separator cannot hold.
+    nonisolated static func typeName(_ described: String) -> String {
+        let base = described.prefix { $0 != "<" }
+        return base.isEmpty ? "unnamed" : String(base).replacingOccurrences(of: " ", with: "")
     }
 
     /// The view hit and up to five of the views it sits in, innermost first.
@@ -83,7 +93,8 @@ enum InputTrace {
     }
 
     /// The app's other visible windows whose frame holds the point: each one's
-    /// class, level and whether it lets the mouse through.
+    /// class and level, with `!` after it when it takes the mouse itself
+    /// (a window that ignores the mouse lets a press through and has none).
     private static func others(over point: NSPoint, besides window: NSWindow) -> String {
         let found = NSApp.windows
             .filter { $0 !== window && $0.isVisible && $0.frame.contains(point) }

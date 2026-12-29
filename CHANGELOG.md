@@ -17,9 +17,10 @@
 - **No character typed is written**, and no text on screen.
 - **Times that can be compared.** The trace's file says the clock time
   its line times count from, and the gateway's log lines now begin with
-  the date and time.
+  the date and time, both in UTC to the millisecond.
 
-This release finds the fault; it does not fix it.
+This release adds the record a stuck window needs; it does not fix the
+fault, whose cause is not yet known.
 
 ## v0.36.3 (2026-12-28)
 
