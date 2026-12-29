@@ -38,10 +38,21 @@ enum ScrollTrace {
         }
         handle = try? FileHandle(forWritingTo: url)
         _ = try? handle?.seekToEnd()
+        // v0.36.4: every line's time counts from the app's start; this says when
+        // that was, so a line can be set beside the gateway's log.
+        handle?.write(Data((clockLine(start: start) + "\n").utf8))
         return handle
     }
 
     static var isOpen: Bool { handle != nil }
+
+    /// The trace's first line each time its file is opened: the clock time of line time 0,
+    /// in UTC to the millisecond, the form the gateway's log lines begin with.
+    nonisolated static func clockLine(start: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return "0 clock start=\(formatter.string(from: start))"
+    }
 
     static func closeHandle() {
         try? handle?.close()

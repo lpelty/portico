@@ -12,12 +12,29 @@ import argparse
 import asyncio
 import logging
 import sys
+import time
 from pathlib import Path
 
 from portico_gateway import REPO_ROOT, __version__
 from portico_gateway.messages import canonical_json, example_messages, example_variants, export_schema, to_json_obj
 
 PROTOCOL_DIR = REPO_ROOT / "protocol"
+
+
+def log_formatter() -> logging.Formatter:
+    """The log's line: the time first, in UTC to the millisecond (``2026-12-29T16:31:02.123Z``), the form the
+    app's diagnostics trace states its start in, so the two files can be set side by side (v0.36.4)."""
+    formatter = logging.Formatter(
+        "%(asctime)s.%(msecs)03dZ %(levelname)s %(name)s: %(message)s", datefmt="%Y-%m-%dT%H:%M:%S"
+    )
+    formatter.converter = time.gmtime
+    return formatter
+
+
+def _log_handler() -> logging.Handler:
+    handler = logging.StreamHandler()
+    handler.setFormatter(log_formatter())
+    return handler
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -27,7 +44,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     from portico_gateway.plugins import PluginError, load_plugins
     from portico_gateway.state import StateDir, StateError
 
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, handlers=[_log_handler()])
     try:
         state = StateDir(Path(args.state).expanduser() if args.state else None)
         _export_home(state, given=bool(args.state))

@@ -1387,6 +1387,7 @@ final class AppModel: ObservableObject {
                     chats[index].workSince = state.workSince
                 }
             }
+            ScrollTrace.note("state chat=\(state.chat) \(state.state.rawValue.replacingOccurrences(of: " ", with: "-"))")
             if state.state == .stopped { stopOpenWork(chat: state.chat) }
             // v0.35: work began: the nudge waits for the next return.
             if state.state != .idle, nudgeRaised == state.chat { nudgeRaised = nil }
@@ -1665,6 +1666,12 @@ final class AppModel: ObservableObject {
             }
             applyEvent(message, to: chat)
             noteSeq(of: message)
+            // v0.36.4: with the clicks in the trace, what the conversation was doing.
+            if case .turnStarted(let started) = message {
+                ScrollTrace.note("turn chat=\(chat) started turn=\(started.turn)")
+            } else if case .turnFinished(let finished) = message {
+                ScrollTrace.note("turn chat=\(chat) finished turn=\(finished.turn) outcome=\(finished.outcome.rawValue)")
+            }
             // A turn that ended in an error before the agent said or did
             // anything (its engine could not start) is not a reply (v0.7).
             if case .turnFinished(let finished) = message,
