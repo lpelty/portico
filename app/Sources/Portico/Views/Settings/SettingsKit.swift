@@ -66,14 +66,24 @@ struct SettingsSection<Content: View>: View {
 
 /// A grouped panel: the panel colour, radius 9, a `border-subtle` outline (AR1; ZF1b).
 struct SettingsPanel<Content: View>: View {
+    /// A long list's panel (v0.36.5): its rows are built as they near the screen.
+    var lazy = false
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(spacing: 0) { content }
+        rows
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: SettingsKit.panelRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: SettingsKit.panelRadius, style: .continuous)
                     .stroke(SettingsKit.panelOutline, lineWidth: 1))
+    }
+
+    @ViewBuilder private var rows: some View {
+        if lazy {
+            LazyVStack(spacing: 0) { content }
+        } else {
+            VStack(spacing: 0) { content }
+        }
     }
 }
 

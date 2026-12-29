@@ -486,12 +486,8 @@ struct PluginsTab: View {
             if rows.isEmpty {
                 quietLine(PluginsPresentation.noneMatch)
             } else {
-                SettingsPanel {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        if index > 0 { SettingsDivider() }
-                        browseRow(row)
-                    }
-                }
+                PluginBrowseList(rows: rows) { browseRow($0) }
+                    .equatable()
             }
         }
     }
@@ -549,6 +545,29 @@ struct PluginsTab: View {
             .scaledFont(11.5)
             .foregroundStyle(Theme.deny)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Browse's rows in one panel (v0.36.5, PORT-170). The marketplaces offer
+/// hundreds of plugins, so the stack is lazy: only the rows near what is on
+/// screen are built and laid out. In a plain stack every row was laid out
+/// again on each redraw of the Settings window, which measures its whole
+/// content, and the app crawled while Browse was open. The list is the same
+/// while its rows are (`.equatable()`), so a change elsewhere in the model
+/// does not rebuild it.
+struct PluginBrowseList<Row: View>: View, Equatable {
+    let rows: [PluginBrowseRowPresentation]
+    @ViewBuilder let row: (PluginBrowseRowPresentation) -> Row
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.rows == b.rows }
+
+    var body: some View {
+        SettingsPanel(lazy: true) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                if index > 0 { SettingsDivider() }
+                row(item)
+            }
+        }
     }
 }
 
