@@ -43,6 +43,7 @@ from .mcp_inventory import (  # noqa: F401 — strip_url_queries is used here an
     ServerEntry,
     claude_json_path,
     disabled_servers,
+    plugin_servers,
     read_servers,
     strip_url_queries,
 )
@@ -342,9 +343,20 @@ class McpSettings:
 
     async def servers(self, id: str | None = None) -> McpServers:
         live, status = await self._status()
-        return McpServers(ts=_now(), id=id, live=live, servers=self._rows(self._entries(), live, status))
+        declared = {} if live else await self._declared_plugin_servers()
+        return McpServers(ts=_now(), id=id, live=live, servers=self._rows(self._entries(), live, status, declared))
 
-    def _rows(self, entries: list[ServerEntry], live: bool, status: list[dict[str, Any]]) -> list[McpServerRow]:
+    async def _declared_plugin_servers(self) -> dict[str, dict]:
+        """The servers enabled plugins declare in their own files (v0.36.5): what is listed while no engine is live."""
+        try:
+            return await plugin_servers(self.cli, self.folder())
+        except Exception as e:  # the plugin rows are an extra: the list is sent without them
+            log.warning("could not read the plugins' servers: %s", type(e).__name__)
+            return {}
+
+    def _rows(
+        self, entries: list[ServerEntry], live: bool, status: list[dict[str, Any]], declared: Mapping[str, dict] | None = None
+    ) -> list[McpServerRow]:
         by_name = {s["name"]: s for s in status}
         known = {e.name for e in entries}
         rows = [self._row(e.name, e.scope, e.config, e.disabled, live, by_name.get(e.name)) for e in entries]
@@ -355,6 +367,10 @@ class McpSettings:
         for s in _plugin_entries(status, known):
             config = s.get("config") if isinstance(s.get("config"), dict) else {}
             rows.append(self._row(s["name"], "plugin", config, False, live, s))
+        # v0.36.5: with no live engine, the servers the enabled plugins declare (a live engine's answer replaces them).
+        for name, config in (declared or {}).items():
+            if name not in known:
+                rows.append(self._row(name, "plugin", config, False, live, None))
         rows.sort(key=lambda r: GROUP_ORDER.index(r.group))  # stable: each group keeps its order
         return rows
 
@@ -433,6 +449,8 @@ class McpSettings:
         if any(s["name"] == name for s in _account_entries(status, {e.name for e in entries})):
             return "account", entries, status
         if any(s["name"] == name for s in _plugin_entries(status, {e.name for e in entries})):
+            return "plugin", entries, status
+        if not status and name.startswith(PLUGIN_PREFIX) and name in await self._declared_plugin_servers():
             return "plugin", entries, status
         return None, entries, status
 
@@ -653,9 +671,9 @@ def _account_entries(status: list[dict[str, Any]], known: set[str]) -> list[dict
 def _plugin_entries(status: list[dict[str, Any]], known: set[str]) -> list[dict[str, Any]]:
     """Status entries for the servers plugins provide (v0.36.3): named ``plugin:<plugin>:<server>``, in no source.
 
-    Only a live engine knows them, so with none there are no such rows. One
-    whose status is none the rows can word (a plugin's server that was never
-    set up) is left out.
+    With no live engine the rows come from the plugins' own files instead
+    (``plugin_servers``, v0.36.5). One whose status is none the rows can word
+    (a plugin's server that was never set up) is left out.
     """
     return [
         s

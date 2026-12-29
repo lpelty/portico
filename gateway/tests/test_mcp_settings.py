@@ -78,7 +78,7 @@ class ScriptedCli:
         if gate is not None:
             await gate.wait()
         if key == ("plugin", "list"):
-            return CliResult(0, "[]", "")
+            return self.results.get(key, CliResult(0, "[]", ""))
         return self.results.get(key, CliResult(0, "", ""))
 
 
@@ -780,13 +780,113 @@ async def test_a_plugins_server_that_needs_a_sign_in_can_be_signed_in(
         await conn.close()
 
 
-async def test_with_no_live_engine_no_plugins_server_is_listed(server: GatewayServer, folder: Path) -> None:
+def install_plugins(tmp_path: Path, folder: Path, cli: ScriptedCli) -> None:
+    """Plugins on disk and the ``plugin list`` that names them (v0.36.5): each way a plugin declares a server."""
+    root = tmp_path / "plugins"
+
+    def plugin(name: str, files: dict[str, Any]) -> str:
+        home = root / name
+        for rel, content in files.items():
+            (home / rel).parent.mkdir(parents=True, exist_ok=True)
+            (home / rel).write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+        home.mkdir(parents=True, exist_ok=True)
+        return str(home)
+
+    chat = {"type": "http", "url": "https://chat.example/mcp"}
+    entries = [
+        {"id": "acme@m", "scope": "user", "enabled": True, "installPath": plugin("acme", {".mcp.json": {"mcpServers": {"chat": chat}}})},
+        {"id": "bare@m", "scope": "user", "enabled": True, "installPath": plugin("bare", {".mcp.json": {"bare": {"command": "b"}}})},
+        {
+            "id": "inline@m",
+            "scope": "synced",
+            "enabled": True,
+            "installPath": plugin("inline", {".claude-plugin/plugin.json": {"name": "inline", "mcpServers": {"one": {"command": "o"}}}}),
+        },
+        {
+            "id": "pointed@m",
+            "scope": "local",
+            "enabled": True,
+            "projectPath": str(folder),
+            "installPath": plugin(
+                "pointed",
+                {".claude-plugin/plugin.json": {"mcpServers": "./servers.json"}, "servers.json": {"mcpServers": {"two": {"type": "sse", "url": "https://two.example/"}}}},
+            ),
+        },
+        {"id": "off@m", "scope": "user", "enabled": False, "installPath": plugin("off", {".mcp.json": {"mcpServers": {"x": {"command": "x"}}}})},
+        {"id": "broken@m", "scope": "user", "enabled": True, "installPath": plugin("broken", {".mcp.json": "{not json"})},
+        {"id": "gone@m", "scope": "user", "enabled": True, "installPath": str(root / "gone")},
+        {"id": "plain@m", "scope": "user", "enabled": True, "installPath": plugin("plain", {})},
+        {
+            "id": "away@m",
+            "scope": "local",
+            "enabled": True,
+            "projectPath": str(tmp_path / "elsewhere"),
+            "installPath": plugin("away", {".mcp.json": {"mcpServers": {"y": {"command": "y"}}}}),
+        },
+        {
+            "id": "outside@m",
+            "scope": "user",
+            "enabled": True,
+            "installPath": plugin("outside", {".claude-plugin/plugin.json": {"mcpServers": "../acme/.mcp.json"}}),
+        },
+        # The same plugin twice (one entry per project it is local to): its server is listed once.
+        {"id": "acme@m", "scope": "user", "enabled": True, "installPath": str(root / "acme")},
+    ]
+    cli.results[("plugin", "list")] = CliResult(0, json.dumps(entries), "")
+
+
+async def test_with_no_live_engine_a_plugins_servers_are_listed_from_its_files(
+    server: GatewayServer, folder: Path, cli: ScriptedCli, tmp_path: Path
+) -> None:
+    """v0.36.5: before any chat runs, the servers enabled plugins declare are listed, and none is started."""
     seed(folder)
-    conn = await attach(server)
+    install_plugins(tmp_path, folder, cli)
+    conn = await attach_knowing_plugins(server)
+    try:
+        reply = await ask(conn, McpList(ts=TS, id="l-1"))
+        assert isinstance(reply, McpServers) and not reply.live
+        rows = [r for r in reply.servers if r.group == "plugin"]
+        assert [r.name for r in rows] == ["plugin:acme:chat", "plugin:bare:bare", "plugin:inline:one", "plugin:pointed:two"]
+        assert reply.servers[-1].group == "plugin", "plugins' servers come last"
+        assert [r.title for r in rows] == ["chat (acme)", "bare", "one (inline)", "two (pointed)"]
+        assert [r.transport for r in rows] == ["http", "stdio", "stdio", "sse"]
+        assert {(r.status, r.detail, r.tool_count) for r in rows} == {("unknown", "Starts with your next chat", None)}
+        assert not any(r.can_toggle or r.can_remove or r.can_sign_out for r in rows)
+        assert cli.mcp_calls() == [], "nothing is started or asked of a server to draw the list"
+        got = await ask(conn, McpToggle(ts=TS, id="x-1", name="plugin:acme:chat", enabled=False))
+        assert isinstance(got, Error) and got.message == "A plugin's server is turned off with its plugin, in Plugins", got
+        got = await ask(conn, McpRemove(ts=TS, id="x-2", name="plugin:acme:chat"))
+        assert isinstance(got, Error) and got.message == "A plugin's server is removed with its plugin, in Plugins", got
+    finally:
+        await conn.close()
+
+
+async def test_with_a_live_engine_a_plugins_servers_are_the_engines(
+    server: GatewayServer, folder: Path, cli: ScriptedCli, tmp_path: Path
+) -> None:
+    """v0.36.5: a running chat's engine says which plugin servers there are; the plugins' files are not added to it."""
+    seed(folder)
+    install_plugins(tmp_path, folder, cli)
+    conn = await attach_knowing_plugins(server)
+    try:
+        await live_engine(server, conn, folder, STATUS)
+        reply = await ask(conn, McpList(ts=TS, id="l-1"))
+        assert isinstance(reply, McpServers) and reply.live
+        assert [r.name for r in reply.servers if r.group == "plugin"] == ["plugin:acme:notes"]
+    finally:
+        await conn.close()
+
+
+async def test_plugins_that_cannot_be_listed_leave_the_group_empty(server: GatewayServer, folder: Path, cli: ScriptedCli) -> None:
+    """v0.36.5: a failed ``plugin list`` costs the plugin rows only; the other servers are still listed."""
+    seed(folder)
+    cli.results[("plugin", "list")] = CliResult(2, "", "boom")
+    conn = await attach_knowing_plugins(server)
     try:
         reply = await ask(conn, McpList(ts=TS, id="l-1"))
         assert isinstance(reply, McpServers) and not reply.live
         assert not [r for r in reply.servers if r.group == "plugin"]
+        assert "acme-tracker" in [r.name for r in reply.servers]
     finally:
         await conn.close()
 
