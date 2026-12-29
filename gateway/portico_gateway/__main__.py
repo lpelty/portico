@@ -27,7 +27,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     from portico_gateway.plugins import PluginError, load_plugins
     from portico_gateway.state import StateDir, StateError
 
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         state = StateDir(Path(args.state).expanduser() if args.state else None)
         _export_home(state, given=bool(args.state))

@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.36.4 (2026-12-29)
+
+**Diagnostics for a part of the window that stops answering** (PORT-167).
+
+- **The trace says where a press landed.** While diagnostics are on,
+  `trace.log` has a line for each press and release of the mouse and each
+  key press: the view the press landed on and the views it sits in (class
+  names), what held the keyboard, the app's other windows over that
+  point, whether a sheet or a modal window was up, and what the window
+  was showing. Until now a press that did nothing left no record: the
+  trace covered scrolling only.
+- **And what the conversation was doing.** A chat's state changes and
+  each turn's start and end are lines in the same file, so a press can be
+  set against a turn the agent began by itself.
+- **No character typed is written**, and no text on screen.
+- **Times that can be compared.** The trace's file says the clock time
+  its line times count from, and the gateway's log lines now begin with
+  the date and time.
+
+This release finds the fault; it does not fix it.
+
 ## v0.36.3 (2026-12-28)
 
 **A plugin's server can be signed in again** (PORT-166).
