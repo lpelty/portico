@@ -434,11 +434,11 @@ PLUGIN_MANIFEST = Path(".claude-plugin") / "plugin.json"
 
 
 def _declared(install: Path) -> dict[str, dict]:
-    """The servers the plugin at ``install`` declares: its ``.mcp.json``, then its manifest's ``mcpServers``.
+    """The servers the plugin at ``install`` names: its ``.mcp.json``, then its manifest's ``mcpServers``.
 
     Either file holds the map itself or under ``mcpServers``; the manifest may
     name another file of the plugin instead (a path that leaves the plugin's
-    folder is not read). Anything missing or unusable declares nothing.
+    folder is not read). Anything missing or unusable names nothing.
     """
 
     def from_file(path: Path) -> dict[str, dict]:
@@ -462,7 +462,7 @@ def _declared(install: Path) -> dict[str, dict]:
 
 
 async def plugin_servers(runner: CliRunner, folder: Path) -> dict[str, dict]:
-    """``plugin:<plugin>:<server>`` → its config, for each server an enabled plugin declares (v0.36.5).
+    """``plugin:<plugin>:<server>`` → its config, for each server an enabled plugin names (v0.36.5).
 
     Read from the plugins' own files, so nothing is started: what Settings
     lists before any engine runs in ``folder``. From ``claude plugin list

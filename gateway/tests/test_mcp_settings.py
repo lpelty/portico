@@ -781,7 +781,7 @@ async def test_a_plugins_server_that_needs_a_sign_in_can_be_signed_in(
 
 
 def install_plugins(tmp_path: Path, folder: Path, cli: ScriptedCli) -> None:
-    """Plugins on disk and the ``plugin list`` that names them (v0.36.5): each way a plugin declares a server."""
+    """Plugins on disk and the ``plugin list`` that names them (v0.36.5): each way a plugin names a server."""
     root = tmp_path / "plugins"
 
     def plugin(name: str, files: dict[str, Any]) -> str:
