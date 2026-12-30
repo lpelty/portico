@@ -2331,7 +2331,8 @@ auth="Authorization: Bearer $(cat ~/.portico/token)"
 The body is `{"jobs": [...]}`: every scheduled job the deployment wants
 shown, up to 200, each id once. It replaces the list the gateway holds,
 which is kept in the state directory (`schedule.json`) and so outlives the
-gateway. Answers `200` with `{"jobs": <how many>}`.
+gateway. The first one, an empty list included, is what makes the gateway
+send `board.schedule` at all. Answers `200` with `{"jobs": <how many>}`.
 
 | Field | | |
 |---|---|---|
@@ -2427,10 +2428,15 @@ conversation's card until `board.answer` puts it in one. On a conversation's
 task these fields are absent, and `can_answer` and `can_stop` are false.
 
 ### `board.schedule` — `BoardSchedule` *(gateway → app)*
-`jobs: [BoardJobRow]`: the scheduled work waiting to run, whole. Sent after
-`board.snapshot` (an empty list when nothing is scheduled) and whenever the
-list changes. It replaces what the app holds. A job with a run that has not
-finished is left out until that run finishes.
+`jobs: [BoardJobRow]`: the scheduled work waiting to run, whole. Sent only
+once a deployment has reported a schedule to the gateway: a `PUT
+/v1/board/schedule` in this launch, or a `schedule.json` kept from an
+earlier one. From then on it is sent after `board.snapshot` and whenever
+the list changes, and a reported schedule with nothing in it is sent as an
+empty list. A gateway no deployment has reported a schedule to sends none,
+and the app, which shows Scheduled only once a `board.schedule` has
+arrived, shows the Board without it. It replaces what the app holds. A job
+with a run that has not finished is left out until that run finishes.
 Soonest first, then the jobs with no `next_run`, by name. A job whose
 `next_run` has passed is still listed; the app says so.
 

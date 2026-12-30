@@ -551,7 +551,9 @@ portico-gateway board run end RUN done          # or: failed --reason "the site 
   (an ISO 8601 UTC time) or `when` (the schedule in words, "Weekdays 7:00
   AM"), or both. Each call replaces the whole list, so send it again whenever
   the schedule changes or a job's next time moves. A job is left out of the
-  list while a run of it is under way.
+  list while a run of it is under way. The Board has no Scheduled column
+  until the first schedule is sent; from then on it stays, also when the
+  list is empty.
 - **A run** is one process, and it is on the Board for as long as that
   process lives. `RUN` is an id the deployment makes up, different for each
   run. `start` names the process: without `--pid` it is the process that

@@ -287,6 +287,9 @@ class Schedule:
     def __init__(self, path: Path | None) -> None:
         self.path = path
         self._jobs: list[ScheduledJob] = []
+        # A deployment has reported a schedule: one was put in this launch, or an earlier
+        # launch kept one. Until then there is no schedule to show, which is not an empty one.
+        self.reported = False
 
     def jobs(self) -> list[ScheduledJob]:
         """Every job, in the order the deployment sent them."""
@@ -298,9 +301,10 @@ class Schedule:
         return sorted(left, key=lambda job: (job.next_run is None, job.next_run or "", job.name))
 
     def replace(self, jobs: list[ScheduledJob]) -> bool:
-        """The deployment sent its schedule again. True, and saved, when it differs from the one kept."""
-        if jobs == self._jobs:
+        """The deployment sent its schedule. True, and saved, when it is the first or differs from the one kept."""
+        if self.reported and jobs == self._jobs:
             return False
+        self.reported = True
         self._jobs = list(jobs)
         self.save()
         return True
@@ -308,6 +312,7 @@ class Schedule:
     def load(self) -> None:
         if self.path is None or not self.path.exists():
             return
+        self.reported = True
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             self._jobs = [ScheduledJob(**entry) for entry in raw["jobs"]] if raw.get("version") == self.VERSION else []

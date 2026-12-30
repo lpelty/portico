@@ -2009,8 +2009,10 @@ class GatewayServer:
         if self.config.board.enabled and BOARD_CAPABILITY in _capabilities(conn):
             # v0.36: the whole Board as it stands.
             await self._send(conn, self.board_snapshot())
-            # v0.38: and the scheduled work that is waiting (to an app with board.v2).
-            await self._send(conn, self.board_schedule())
+            # v0.38: and the scheduled work that is waiting (to an app with board.v2), once a
+            # deployment has reported a schedule: one that never does has none to show.
+            if self.schedule.reported:
+                await self._send(conn, self.board_schedule())
         # v0.4: every connection hears the services as they stand (an empty
         # list when the deployment lists none: the app has its own Gateway row).
         await self._send(conn, ServicesStatus(ts=_now(), services=self.services.snapshot()))
@@ -2267,7 +2269,9 @@ class GatewayServer:
         return BoardSchedule(ts=_now(), jobs=[BoardJobRow(**asdict(job)) for job in self.schedule.waiting(running)])
 
     async def _schedule_changed(self) -> None:
-        """Send the waiting jobs when they are not what was last sent."""
+        """Send the waiting jobs when they are not what was last sent. Nothing before a schedule was reported."""
+        if not self.schedule.reported:
+            return
         frame = self.board_schedule()
         if frame.jobs != self._schedule_sent:
             self._schedule_sent = frame.jobs

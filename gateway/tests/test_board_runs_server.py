@@ -586,9 +586,7 @@ def test_what_an_app_without_v2_is_not_sent() -> None:
 async def test_the_schedule_reaches_a_v2_app_and_hides_a_job_while_it_runs(server: GatewayServer) -> None:
     conn, first = await attach(server)
     try:
-        kinds = [type(m) for m in first]
-        assert kinds.index(BoardSchedule) == kinds.index(BoardSnapshot) + 1  # after the snapshot, empty or not
-        assert next(m for m in first if isinstance(m, BoardSchedule)).jobs == []
+        assert not any(isinstance(m, BoardSchedule) for m in first)  # nothing reported yet: no schedule is sent
         assert await http(server, "PUT", "/v1/board/schedule", JOBS) == (200, {"jobs": 2})
         sent = (await recv_until(conn, BoardSchedule))[-1]
         assert [(j.id, j.name, j.owner, j.next_run, j.when) for j in sent.jobs] == [
@@ -622,7 +620,51 @@ async def test_the_schedule_outlives_the_gateway(state_dir: StateDir) -> None:
     again = await start(StateDir(state_dir.path))
     conn, first = await attach(again)
     try:
+        kinds = [type(m) for m in first]
+        assert kinds.index(BoardSchedule) == kinds.index(BoardSnapshot) + 1  # right after the snapshot
         assert [j.name for j in next(m for m in first if isinstance(m, BoardSchedule)).jobs] == ["Inbox triage", "Weekly metrics"]
+    finally:
+        await conn.close()
+        await again.shutdown()
+
+
+async def test_no_schedule_is_sent_until_a_deployment_reports_one(state_dir: StateDir) -> None:
+    server = await start(state_dir)
+    conn, first = await attach(server)
+    try:
+        assert any(isinstance(m, BoardSnapshot) for m in first)
+        assert not any(isinstance(m, BoardSchedule) for m in first)
+        # A run with no schedule behind it starts and ends: still no schedule to tell of.
+        with process() as p:
+            await begin(server, p)
+            await task_frame(conn, lambda t: t.state == "working")
+            p.kill()
+            p.wait()
+            got: list = []
+            while not (isinstance(got[-1:] and got[-1], BoardTaskChanged) and finished(got[-1].task)):
+                got.append(await recv(conn))
+            assert not any(isinstance(m, BoardSchedule) for m in got)
+        assert not (state_dir.path / "schedule.json").exists()
+    finally:
+        await conn.close()
+        await server.shutdown()
+
+
+async def test_a_reported_schedule_that_is_empty_is_still_sent(state_dir: StateDir) -> None:
+    server = await start(state_dir)
+    conn, first = await attach(server)
+    try:
+        assert not any(isinstance(m, BoardSchedule) for m in first)
+        # The first report is an empty list: the deployment has a schedule, with nothing in it.
+        assert await http(server, "PUT", "/v1/board/schedule", {"jobs": []}) == (200, {"jobs": 0})
+        assert await schedule_frame(conn) == []
+    finally:
+        await conn.close()
+        await server.shutdown()
+    again = await start(StateDir(state_dir.path))
+    conn, first = await attach(again)
+    try:
+        assert next(m for m in first if isinstance(m, BoardSchedule)).jobs == []  # kept: the column stays
     finally:
         await conn.close()
         await again.shutdown()

@@ -40,6 +40,20 @@ def test_replace_keeps_the_list_and_says_whether_it_changed(tmp_path: Path) -> N
     assert s.replace([]) is True and s.jobs() == []
 
 
+def test_a_schedule_is_reported_once_one_was_sent_or_kept(tmp_path: Path) -> None:
+    path = tmp_path / "schedule.json"
+    s = Schedule(path)
+    s.load()
+    assert s.reported is False and not path.exists()
+    assert s.replace([]) is True  # the first report, though it is empty
+    assert s.reported is True and path.exists()
+    assert s.replace([]) is False
+    again = Schedule(path)
+    assert again.reported is False
+    again.load()
+    assert again.reported is True and again.jobs() == []
+
+
 def test_the_schedule_outlives_the_gateway(tmp_path: Path) -> None:
     path = tmp_path / "schedule.json"
     s = Schedule(path)

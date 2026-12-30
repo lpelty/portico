@@ -19,7 +19,8 @@ struct BoardState: Equatable {
     /// v0.38: the scheduled work waiting to run, in the gateway's order.
     private(set) var jobs: [BoardJobRow] = []
     /// A `board.schedule` has arrived on this connection. A gateway
-    /// without `board.v2` never sends one, and the Board has no Scheduled column.
+    /// without `board.v2`, or one no deployment has reported a schedule to,
+    /// never sends one, and the Board has no Scheduled column.
     private(set) var scheduleKnown = false
     /// v0.38: the runs that left the Board, newest first, as far back as was asked for.
     private(set) var earlier: [BoardEarlierRow] = []
