@@ -279,6 +279,9 @@ class Question(Strict):
     header: str
     options: list[Option]
     multi_select: bool = False
+    # v0.38: more about the question, shown beneath it. Only a run's question has one (the
+    # card ``board.answer`` puts in a conversation); it reaches only an app with ``board.v2``.
+    detail: str | None = None
 
 
 class FormField(Strict):
@@ -774,12 +777,13 @@ class BoardAnswer(Envelope):
 class BoardEarlier(Envelope):
     """v0.38 (``board.v2``): ask for one page of the runs that have left the Board, newest first.
 
-    ``before`` is the ``ended`` of the last row the app has; without it the
-    page starts at the newest. Answered by ``board.history`` with this ``id``.
+    ``cursor`` is the one the last ``board.history`` gave, sent back as it
+    came, for the page after that one; without it the page starts at the
+    newest. Answered by ``board.history`` with this ``id``.
     """
 
     type: Literal["board.earlier"] = "board.earlier"
-    before: str | None = None
+    cursor: str | None = Field(default=None, max_length=200)
 
 
 class IdleSettings(Envelope):
@@ -1590,12 +1594,17 @@ class BoardEarlierRow(Strict):
 class BoardHistory(Envelope):
     """v0.38 (``board.v2``): one page of earlier runs, newest first, in answer to ``board.earlier`` (with its ``id``).
 
-    ``more``: there are older ones; ask again with ``before`` the last row's ``ended``.
+    ``more``: there are older ones; ``cursor`` is then present, and
+    ``board.earlier`` with it asks for the page after this one. The cursor
+    is the gateway's own: an app sends it back and reads nothing from it
+    (two runs may have ended in the same second, so a time would not say
+    where a page ended).
     """
 
     type: Literal["board.history"] = "board.history"
     runs: list[BoardEarlierRow] = []
     more: bool = False
+    cursor: str | None = None
 
 
 # --- v0.38: what a deployment reports of its scheduled work and its runs (HTTP bodies) ---
@@ -2960,7 +2969,7 @@ def example_messages() -> dict[str, BaseModel]:
         IdleSettings(ts=_TS, id="req-idle", enabled=False),
         BoardStop(ts=_TS, id="req-stop", task="1:t:14", agent="a9b611506c4b343bd"),
         BoardAnswer(ts=_TS, id="req-answer", task="run-inbox-2026-12-23", where="thread"),
-        BoardEarlier(ts=_TS, id="req-earlier", before="2026-12-22T15:04:10Z"),
+        BoardEarlier(ts=_TS, id="req-earlier", cursor="2026-12-22T15:04:10Z run-digest-2026-12-22"),
         SpaceRefresh(ts=_TS, id="meeting-prep"),
         SpaceAct(ts=_TS, id="meeting-prep", action="mark-done", item="task-3"),
         SpaceRename(ts=_TS, id="meeting-prep", title="Prep for Priya"),
@@ -3162,6 +3171,7 @@ def example_messages() -> dict[str, BaseModel]:
                 ),
             ],
             more=True,
+            cursor="2026-12-21T16:00:12Z run-metrics-2026-12-21",
         ),
         ChatCompacted(ts=_TS, chat=1, seq=52, trigger="auto"),
         SessionRenewed(

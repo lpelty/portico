@@ -111,12 +111,48 @@ def test_earlier_pages_backwards() -> None:
     for i in range(50):
         e.add(entry(i))
     first = e.page(None, 20)
-    nxt = e.page(first[-1]["ended"], 20)
-    last = e.page(nxt[-1]["ended"], 20)
+    nxt = e.page(Earlier.cursor(first[-1]), 20)
+    last = e.page(Earlier.cursor(nxt[-1]), 20)
     assert len(first) == 20 and len(nxt) == 20 and len(last) == 10
     assert nxt[0]["ended"] < first[-1]["ended"]
     assert [x["id"] for x in first + nxt + last] == [f"run-r{i}" for i in reversed(range(50))]
-    assert e.page(last[-1]["ended"], 20) == []
+    assert e.page(Earlier.cursor(last[-1]), 20) == []
+
+
+def test_a_page_that_ends_among_runs_that_ended_together_skips_none() -> None:
+    e = Earlier(None)
+    same = entry(7)["ended"]
+    for i in range(5):  # five that ended in one second, and one on each side
+        e.add({**entry(7), "id": f"run-tie{i}"})
+    e.add(entry(9))
+    e.add(entry(3))
+    seen: list[str] = []
+    cursor: str | None = None
+    while True:
+        got = e.page(cursor, 2)
+        if not got:
+            break
+        seen += [x["id"] for x in got]
+        cursor = Earlier.cursor(got[-1])
+    assert seen == ["run-r9", "run-tie4", "run-tie3", "run-tie2", "run-tie1", "run-tie0", "run-r3"]
+    assert [x["ended"] for x in e.page(None, 10)][1:6] == [same] * 5
+
+
+def test_a_cursor_holds_its_place_while_the_list_changes() -> None:
+    e = Earlier(None)
+    for i in range(6):
+        e.add(entry(i))
+    first = e.page(None, 2)
+    e.add(entry(50))  # a run cleared since the first page was read
+    assert [x["id"] for x in e.page(Earlier.cursor(first[-1]), 2)] == ["run-r3", "run-r2"]
+
+
+def test_a_cursor_that_is_only_a_time_gives_what_ended_before_it() -> None:
+    e = Earlier(None)
+    for i in range(4):
+        e.add(entry(i))
+    assert [x["id"] for x in e.page(entry(2)["ended"], 10)] == ["run-r1", "run-r0"]
+    e.page("not a cursor at all", 10)  # never an error
 
 
 def test_the_same_end_added_twice_is_kept_once() -> None:

@@ -1432,20 +1432,8 @@
     },
     "BoardEarlier": {
       "additionalProperties": false,
-      "description": "v0.38 (``board.v2``): ask for one page of the runs that have left the Board, newest first.\n\n``before`` is the ``ended`` of the last row the app has; without it the\npage starts at the newest. Answered by ``board.history`` with this ``id``.",
+      "description": "v0.38 (``board.v2``): ask for one page of the runs that have left the Board, newest first.\n\n``cursor`` is the one the last ``board.history`` gave, sent back as it\ncame, for the page after that one; without it the page starts at the\nnewest. Answered by ``board.history`` with this ``id``.",
       "properties": {
-        "before": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Before"
-        },
         "chat": {
           "anyOf": [
             {
@@ -1457,6 +1445,19 @@
           ],
           "default": null,
           "title": "Chat"
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cursor"
         },
         "id": {
           "anyOf": [
@@ -1559,7 +1560,7 @@
     },
     "BoardHistory": {
       "additionalProperties": false,
-      "description": "v0.38 (``board.v2``): one page of earlier runs, newest first, in answer to ``board.earlier`` (with its ``id``).\n\n``more``: there are older ones; ask again with ``before`` the last row's ``ended``.",
+      "description": "v0.38 (``board.v2``): one page of earlier runs, newest first, in answer to ``board.earlier`` (with its ``id``).\n\n``more``: there are older ones; ``cursor`` is then present, and\n``board.earlier`` with it asks for the page after this one. The cursor\nis the gateway's own: an app sends it back and reads nothing from it\n(two runs may have ended in the same second, so a time would not say\nwhere a page ended).",
       "properties": {
         "chat": {
           "anyOf": [
@@ -1572,6 +1573,18 @@
           ],
           "default": null,
           "title": "Chat"
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cursor"
         },
         "id": {
           "anyOf": [
@@ -8329,6 +8342,18 @@
     "Question": {
       "additionalProperties": false,
       "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
         "header": {
           "title": "Header",
           "type": "string"

@@ -152,11 +152,12 @@ import logging
 import os
 import re
 import secrets
+import signal
 import time
 import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -244,12 +245,21 @@ from .messages import (
     SPEND_CAPABILITY,
     IDLE_CAPABILITY,
     BOARD_CAPABILITY,
+    BOARD2_CAPABILITY,
     MCP_PLUGINS_CAPABILITY,
     BoardCleared,
+    BoardEarlier,
+    BoardEarlierRow,
+    BoardHistory,
+    BoardJobRow,
+    BoardSchedule,
     BoardSnapshot,
     BoardStop,
     BoardTaskChanged,
     BoardTaskRow,
+    RunAsk,
+    RunReport,
+    ScheduleReport,
     THREADS_CAPABILITY,
     AgentCommand,
     Artifact,
@@ -393,7 +403,11 @@ from .plugins import Plugins, RenewContext
 from .search import Runner, clean_hits, run_command, search_files
 from .services import ServiceMonitor, command_restart, command_status, hook_restart, hook_status
 from .session_numbers import NEXT_NUMBER_TIMEOUT, shown_number
-from .board import Board, BoardFeed, CloseCause, BoardTask, row as board_row, stop_targets
+from .board import (
+    Board, BoardFeed, CloseCause, BoardTask, Earlier, RunEnded, RunUnknown, Schedule, ScheduledJob, is_run_id,
+    row as board_row, stop_targets,
+)
+from .runs import ProcessRef, alive as process_alive, identify as identify_process, signal_run
 from .state import PromptRecord, ProposalRecord, QuestionOutcome, ShareCardRecord, StateDir
 from .threads import (
     CLOSE_LOGGING,
@@ -450,6 +464,17 @@ HTTP_BODY_TIMEOUT = 10.0
 CLOSE_GOING_AWAY = 1001
 # v0.36: the Board's changes are sent together, this long after the first of them.
 BOARD_DELAY_SECONDS = 0.2
+# v0.38: how often the gateway looks at the process of each run a deployment reported, and how
+# long after Stop's SIGTERM a run that is still there is sent SIGKILL.
+RUN_WATCH_SECONDS = 2.0
+RUN_KILL_AFTER_SECONDS = 10.0
+# The most runs open at once; a first report past it is refused.
+RUN_LIMIT = 200
+# How many earlier runs one ``board.history`` carries.
+EARLIER_PAGE = 20
+# What a ``BoardTaskRow`` gained with ``board.v2``. An app that lists only ``board.v1`` is sent
+# its rows without these keys: exactly what v0.37 sent it.
+BOARD2_ROW_FIELDS = frozenset({"owner", "job", "when", "detail", "can_answer", "asked_in", "can_stop"})
 CLOSE_PROTOCOL_ERROR = 1002
 CLOSE_POLICY = 1008
 
@@ -694,6 +719,11 @@ def _capabilities(conn: ServerConnection) -> frozenset[str]:
     return getattr(conn, _CAPABILITIES_ATTR, frozenset())
 
 
+async def _never() -> bool:
+    """A run with no process on record is never alive."""
+    return False
+
+
 def _is_agent_frame(msg: Any) -> bool:
     """A v0.10 subagent or workflow frame, or a tool row from inside a subagent."""
     if getattr(msg, "type", None) in AGENT_FRAME_TYPES:
@@ -711,6 +741,28 @@ def _with_attachment_block(msg: UserText) -> UserText:
     return msg.model_copy(update={"text": with_attachments(msg.text, msg.attachments), "attachments": []})
 
 
+def _without_details(card: CardAsk) -> CardAsk:
+    """``card`` with no question's ``detail`` (v0.38): how an app without ``board.v2`` is sent it."""
+    if not card.questions or not any(q.detail for q in card.questions):
+        return card
+    return card.model_copy(update={"questions": [q.model_copy(update={"detail": None}) for q in card.questions]})
+
+
+def wire(msg: Any, capabilities: frozenset[str]) -> str:
+    """``msg`` (already through ``for_app``) as the text sent to an app with ``capabilities``.
+
+    A Board row for an app without ``board.v2`` leaves out the keys that
+    capability added (``BOARD2_ROW_FIELDS``), false ones included: such an
+    app gets exactly the keys v0.37 sent.
+    """
+    if BOARD2_CAPABILITY not in capabilities:
+        if isinstance(msg, BoardTaskChanged):
+            return msg.model_dump_json(exclude_none=True, exclude={"task": set(BOARD2_ROW_FIELDS)})
+        if isinstance(msg, BoardSnapshot):
+            return msg.model_dump_json(exclude_none=True, exclude={"tasks": {"__all__": set(BOARD2_ROW_FIELDS)}})
+    return dump(msg)
+
+
 def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
     """``msg`` as an app with ``capabilities`` may be sent it; ``None`` when it may not.
 
@@ -722,6 +774,10 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
     ``chat.queue`` and ``chat.queued`` go only to an app with ``queue.v1``.
     ``models`` goes only to an app with ``models.v1`` (v0.15).
     ``spend.summary`` goes only to an app with ``spend.v1`` (v0.30).
+    ``board.schedule`` and ``board.history`` go only to an app with ``board.v2`` (v0.38); an app
+    without it is sent no run (a task with no ``chat``), in a snapshot, as a ``board.task`` or
+    among a ``board.cleared``'s ids, and no question's ``detail``. ``wire`` then leaves the keys
+    ``board.v2`` added out of the rows it is sent.
     ``idle.state`` goes only to an app with ``idle.v1`` (v0.35).
     ``thread.proposal`` goes only to an app with ``threads.v1`` (v0.16).
     ``deployment.message`` goes only to an app with ``messages.deployment.v1`` (v0.22).
@@ -735,6 +791,23 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
         return None  # v0.30: an app that did not declare spend.v1 cannot decode spend.summary
     if isinstance(msg, (BoardSnapshot, BoardTaskChanged, BoardCleared)) and BOARD_CAPABILITY not in capabilities:
         return None  # v0.36: an app that did not declare board.v1 cannot decode the board's frames
+    if BOARD2_CAPABILITY not in capabilities:
+        # v0.38: an app from before runs is sent what v0.37 sent it, and nothing more.
+        if isinstance(msg, (BoardSchedule, BoardHistory)):
+            return None
+        if isinstance(msg, BoardTaskChanged) and msg.task.chat is None:
+            return None
+        if isinstance(msg, BoardSnapshot) and any(t.chat is None for t in msg.tasks):
+            msg = msg.model_copy(update={"tasks": [t for t in msg.tasks if t.chat is not None]})
+        if isinstance(msg, BoardCleared) and any(is_run_id(i) for i in msg.tasks):
+            kept = [i for i in msg.tasks if not is_run_id(i)]
+            if not kept:
+                return None  # only runs left: it never heard of them
+            msg = msg.model_copy(update={"tasks": kept})
+        if isinstance(msg, CardAsk):
+            msg = _without_details(msg)
+        elif isinstance(msg, ChatHistory) and any(isinstance(e, CardAsk) and e.questions and any(q.detail for q in e.questions) for e in msg.events):
+            msg = msg.model_copy(update={"events": [_without_details(e) if isinstance(e, CardAsk) else e for e in msg.events]})
     if isinstance(msg, DiagnosticsState) and DIAGNOSTICS_CAPABILITY not in capabilities:
         return None  # v0.37: an app that did not declare diagnostics.v1 cannot decode diagnostics.state
     if isinstance(msg, IdleState) and IDLE_CAPABILITY not in capabilities:
@@ -1286,9 +1359,26 @@ class GatewayServer:
         self._idle_told: bool | None = None
         # v0.36: the Board. Fed only by the events this gateway sends (``emit``); kept in the state
         # directory, and whatever a gateway before this one left open has ended with its engines.
-        self.board = Board(state.path / "board.json" if config.board.enabled else None)
+        # v0.38: a deployment's runs are on it too. Finished runs that left it are kept as
+        # "earlier", and the scheduled work the deployment last sent is kept beside them. With
+        # the Board off none of the three has a file, and nothing is written.
+        self.earlier = Earlier(state.path / "board-earlier.json" if config.board.enabled else None)
+        self.schedule = Schedule(state.path / "schedule.json" if config.board.enabled else None)
+        self.board = Board(state.path / "board.json" if config.board.enabled else None, earlier=self.earlier)
         if config.board.enabled:
             self.board.load(now=_now())
+            self.earlier.load()
+            self.schedule.load()
+        # How often each run's process is looked at, how long after Stop it is killed, and how
+        # many runs may be open: fields, so a test can shorten them.
+        self.run_watch = RUN_WATCH_SECONDS
+        self.run_kill_after = RUN_KILL_AFTER_SECONDS
+        self.run_limit = RUN_LIMIT
+        # run -> when Stop was pressed in this launch, on the monotonic clock. The board keeps
+        # the time of day (to the second, across a restart); this one counts the wait exactly.
+        self._run_stops: dict[str, float] = {}
+        # The waiting jobs as last sent to the app, so only a change is sent.
+        self._schedule_sent: list[BoardJobRow] | None = None
         self.board.thread_of = self._board_thread
         self.board_feed = BoardFeed(self.board)
         # Changes go out together, this long after the first of them.
@@ -1370,6 +1460,9 @@ class GatewayServer:
             ("GET", "/v1/status"): self._status,
             ("POST", "/v1/spend"): self._spend_post,
             ("GET", "/v1/spend"): self._spend_get,
+            ("PUT", "/v1/board/schedule"): self._board_schedule_put,
+            ("GET", "/v1/board/schedule"): self._board_schedule_get,
+            ("POST", "/v1/board/run"): self._board_run_post,
         }
         # v0.12: the agent's viewer tools. Until an app sends ``viewer.settings`` the
         # deployment's defaults apply; acts go only to apps that declared ``viewer.v1``.
@@ -1397,6 +1490,7 @@ class GatewayServer:
         self.register("spend.settings", self.on_spend_settings)
         self.register("idle.settings", self.on_idle_settings)
         self.register("board.stop", self.on_board_stop)
+        self.register("board.earlier", self.on_board_earlier)
         self.register("viewer.result", self.on_viewer_result)
         self.register("artifact.opened", self.on_artifact_opened)
         self.register("card.answer", self.on_card_answer)
@@ -1527,6 +1621,10 @@ class GatewayServer:
         """Bind loopback, write token and ledger, print the ready line; returns the port."""
         if self._server is not None:
             raise RuntimeError("already serving")
+        if self.config.board.enabled:
+            # v0.38: a run that went while no gateway was looking is finished before any app is
+            # sent the Board.
+            await self._check_runs()
         self.token = self.state.write_token()
         self._server = await serve(
             self._handle_app,
@@ -1566,6 +1664,8 @@ class GatewayServer:
         dmsg.messages_dir(self.state.path).mkdir(mode=0o700, exist_ok=True)
         self._spawn(self._watch_messages(), name="portico-deployment-messages")
         self._spawn(self._watch_idle(), name="portico-idle")
+        if self.config.board.enabled:
+            self._spawn(self._watch_runs(), name="portico-run-watch")
         if callable(getattr(self.engine_factory, "probe_models", None)):
             self._probe_task = self._spawn(self._probe_models(), name="portico-model-probe")
         if callable(getattr(self.engine_factory, "probe_context", None)):
@@ -1884,6 +1984,8 @@ class GatewayServer:
         if self.config.board.enabled and BOARD_CAPABILITY in _capabilities(conn):
             # v0.36: the whole Board as it stands.
             await self._send(conn, self.board_snapshot())
+            # v0.38: and the scheduled work that is waiting (to an app with board.v2).
+            await self._send(conn, self.board_schedule())
         # v0.4: every connection hears the services as they stand (an empty
         # list when the deployment lists none: the app has its own Gateway row).
         await self._send(conn, ServicesStatus(ts=_now(), services=self.services.snapshot()))
@@ -2064,8 +2166,14 @@ class GatewayServer:
             await self.broadcast(BoardCleared(ts=_now(), tasks=gone))
         for task in self.board.take_dirty():
             await self.broadcast(BoardTaskChanged(ts=_now(), task=self._board_row(task)))
+        if self.config.board.enabled:
+            await self._schedule_changed()  # v0.38: a run that began or ended changes which jobs are waiting
 
     def _board_row(self, task: BoardTask) -> BoardTaskRow:
+        if task.chat is None:
+            # v0.38: a run. No conversation owns it; its job's schedule is said in the deployment's words.
+            job = next((j for j in self.schedule.jobs() if j.id == task.job), None) if task.job else None
+            return board_row(task, schedule_words=job.when if job is not None else None)
         try:
             chat: Chat | None = self.registry.get(task.chat)
         except ProtocolError:
@@ -2084,6 +2192,9 @@ class GatewayServer:
         task = self.board.task(msg.task) if self.config.board.enabled else None
         if task is None or (msg.agent is not None and msg.agent not in task.agents):
             raise ProtocolError("board.unknown", "that work is no longer on the Board")
+        if task.chat is None:
+            await self._stop_run(task)  # v0.38: a run is a process, stopped by a signal
+            return
         targets = stop_targets(task, msg.agent)
         try:
             engine = self.registry.get(task.chat).engine
@@ -2107,6 +2218,207 @@ class GatewayServer:
             if len(targets) == 1:
                 raise ProtocolError("board.stop_failed", f"it could not be stopped: {why}")
             raise ProtocolError("board.stop_failed", f"{len(failed)} of {len(targets)} could not be stopped: {why}")
+
+    # --- runs and the schedule: what a deployment reports (v0.38) ----------------------
+
+    def _board_http(self, request: HttpRequest) -> None:
+        """What every Board route asks first: the token, then that the Board is on (404 when it is off)."""
+        self.require_token(request)
+        if not self.config.board.enabled:
+            raise HttpError(http.HTTPStatus.NOT_FOUND, "the Board is off in this deployment (board.enabled)")
+
+    @staticmethod
+    def _http_body(model: type[Any], request: HttpRequest) -> Any:
+        """The request's JSON as ``model``; 400 naming each field at fault when it does not fit."""
+        try:
+            return model.model_validate(request.json())
+        except ValidationError as e:
+            problems = "; ".join(f"{'.'.join(str(p) for p in err['loc']) or 'body'}: {err['msg']}" for err in e.errors())
+            raise HttpError(http.HTTPStatus.BAD_REQUEST, problems) from None
+
+    def board_schedule(self) -> BoardSchedule:
+        """The scheduled work that is waiting: every job the deployment sent, less those with a run that has not finished."""
+        running = {task.job for task in self.board.open_runs() if task.job}
+        return BoardSchedule(ts=_now(), jobs=[BoardJobRow(**asdict(job)) for job in self.schedule.waiting(running)])
+
+    async def _schedule_changed(self) -> None:
+        """Send the waiting jobs when they are not what was last sent."""
+        frame = self.board_schedule()
+        if frame.jobs != self._schedule_sent:
+            self._schedule_sent = frame.jobs
+            await self.broadcast(frame)
+
+    async def _board_schedule_put(self, request: HttpRequest) -> HttpResponse:
+        """``PUT /v1/board/schedule``: the deployment's scheduled work, whole; it replaces the list kept."""
+        self._board_http(request)
+        report = self._http_body(ScheduleReport, request)
+        jobs = [ScheduledJob(id=j.id, name=j.name, owner=j.owner, next_run=j.next_run, when=j.when) for j in report.jobs]
+        self.schedule.replace(jobs)
+        await self._schedule_changed()
+        return HttpResponse.json(http.HTTPStatus.OK, {"jobs": len(jobs)})
+
+    async def _board_schedule_get(self, request: HttpRequest) -> HttpResponse:
+        """``GET /v1/board/schedule``: the list as last accepted, in the order it was sent."""
+        self._board_http(request)
+        jobs = [{key: value for key, value in asdict(job).items() if value is not None} for job in self.schedule.jobs()]
+        return HttpResponse.json(http.HTTPStatus.OK, {"jobs": jobs})
+
+    async def _board_run_post(self, request: HttpRequest) -> HttpResponse:
+        """``POST /v1/board/run``: one report about one run. Labels only: the run's process decides every state.
+
+        The first report of a run names its process, which the gateway
+        identifies itself (the id and the start time it reads for it). Later
+        ones change the name, the owner and the line, say how the run is
+        about to end, or ask the person something. None of it moves the card.
+        """
+        self._board_http(request)
+        report: RunReport = self._http_body(RunReport, request)
+        run = report.run
+        ended = HttpError(http.HTTPStatus.CONFLICT, "that run has ended")
+        task = self.board.run_task(run)
+        if task is not None and task.state == "finished":
+            raise ended
+        try:
+            if task is None:
+                if report.pid is None or report.name is None or report.owner is None:
+                    raise HttpError(http.HTTPStatus.BAD_REQUEST, "pid, name and owner are required in a run's first report")
+                if report.pid == os.getpid():
+                    # Stop would signal the gateway itself.
+                    raise HttpError(http.HTTPStatus.BAD_REQUEST, "pid: that is the gateway's own process")
+                if len(self.board.open_runs()) >= self.run_limit:
+                    raise HttpError(
+                        http.HTTPStatus.BAD_REQUEST, f"{self.run_limit} runs are open already; no more are taken until one ends"
+                    )
+                ref = await asyncio.to_thread(identify_process, report.pid)
+                if ref is None:
+                    raise HttpError(http.HTTPStatus.CONFLICT, "no process with that id")
+                # Reported twice at once: the first to get here made the run, and this one's are labels.
+                task = self.board.run_started(
+                    run, name=report.name, owner=report.owner, process=ref, job=report.job, line=report.line, ts=_now()
+                )
+            else:
+                if report.name is not None or report.owner is not None:
+                    self.board.run_started(
+                        run, name=report.name or task.name, owner=report.owner or task.owner or "",
+                        process=ProcessRef(*task.process) if task.process else ProcessRef(0, ""), job=task.job,
+                        line=report.line, ts=_now(),
+                    )
+                elif report.line is not None:
+                    self.board.run_line(run, report.line)
+            if report.outcome is not None:
+                self.board.run_reported(run, report.outcome, report.reason)
+            if report.ask is not None:
+                await self._run_asked(run, report.ask)
+        except (RunEnded, RunUnknown):
+            raise ended from None
+        self._board_changed()
+        return HttpResponse.json(
+            http.HTTPStatus.OK,
+            {"run": run, "state": task.state, "stop_requested": self.board.run_stop_requested_at(run) is not None},
+        )
+
+    async def _run_asked(self, run: str, ask: RunAsk) -> None:
+        """The run asks the person something; a question it already has open, asked again, changes nothing."""
+        open_now = self.board.run_question(run)
+        if open_now is not None and open_now[0] == ask.id:
+            return
+        self.board.run_asked(run, ask.id, ask.title, ask.detail, ts=_now(), options=list(ask.options))
+
+    async def _watch_runs(self) -> None:
+        """Look at every open run's process, again and again: a run ends when the gateway sees its process gone."""
+        while True:
+            await asyncio.sleep(self.run_watch)
+            try:
+                await self._check_runs()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("board: looking at the runs' processes failed; trying again")
+
+    async def _check_runs(self) -> None:
+        """One look: a run whose process is gone has ended; one asked to stop long enough ago is killed."""
+        watched = [(task.run, ProcessRef(*task.process) if task.process else None) for task in self.board.open_runs()]
+        if not watched:
+            return
+        living = await asyncio.gather(
+            *(asyncio.to_thread(process_alive, ref) if ref is not None else _never() for _, ref in watched)
+        )
+        for (run, ref), alive in zip(watched, living):
+            if run is None:
+                continue
+            if not alive or ref is None:
+                await self._run_gone(run)
+            elif self._stop_overdue(run):
+                log.info("board: run %s is still there %.0fs after Stop; killing it", run, self.run_kill_after)
+                await asyncio.to_thread(signal_run, ref, signal.SIGKILL)
+        self._board_changed()
+
+    def _stop_overdue(self, run: str) -> bool:
+        """Whether the person asked to stop ``run`` at least ``run_kill_after`` ago."""
+        pressed = self._run_stops.get(run)
+        if pressed is not None:
+            return time.monotonic() - pressed >= self.run_kill_after
+        asked = self.board.run_stop_requested_at(run)  # asked of an earlier launch of the gateway
+        if asked is None:
+            return False
+        try:
+            then = datetime.strptime(asked, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        except ValueError:
+            return True
+        return (datetime.now(UTC) - then).total_seconds() >= self.run_kill_after
+
+    async def _run_gone(self, run: str) -> None:
+        """The gateway saw ``run``'s process gone: the run has ended, and what was kept for it is dropped."""
+        self.board.run_gone(run, ts=_now())
+        self._run_stops.pop(run, None)
+
+    async def _stop_run(self, task: BoardTask) -> None:
+        """Stop a run (``board.stop``): SIGTERM now, SIGKILL from the watch if it is still there later.
+
+        The person's asking is recorded first, so the end that follows is
+        theirs. The signal goes to the run's process group when the run leads
+        it, else to the one process; a later process that took the id is
+        never signalled, and a run already gone is finished at once.
+        """
+        if task.run is None or task.state == "finished":
+            raise ProtocolError("board.not_running", "nothing there is still running")
+        run = task.run
+        try:
+            self.board.run_stop_requested(run, ts=_now())
+        except (RunEnded, RunUnknown):
+            raise ProtocolError("board.not_running", "nothing there is still running") from None
+        self._run_stops.setdefault(run, time.monotonic())
+        ref = ProcessRef(*task.process) if task.process else None
+        if ref is not None and await asyncio.to_thread(signal_run, ref, signal.SIGTERM):
+            return
+        if ref is not None and await asyncio.to_thread(process_alive, ref):
+            # Still there and not ours to signal: whatever ends it later was not the person.
+            self.board.run_stop_withdrawn(run)
+            self._run_stops.pop(run, None)
+            raise ProtocolError("board.stop_failed", "it could not be stopped: the gateway may not signal that process")
+        await self._run_gone(run)
+        self._board_changed()
+
+    async def on_board_earlier(self, msg: BoardEarlier, conn: ServerConnection) -> None:
+        """One page of the runs that have left the Board, newest first (``board.history`` with the ``id``)."""
+        if not self.config.board.enabled:
+            raise ProtocolError("board.unknown", "this deployment has the Board off")
+        rows = self.earlier.page(msg.cursor, EARLIER_PAGE + 1)
+        more = len(rows) > EARLIER_PAGE
+        rows = rows[:EARLIER_PAGE]
+        await self._send(
+            conn,
+            BoardHistory(
+                ts=_now(), id=msg.id, more=more, cursor=Earlier.cursor(rows[-1]) if more else None,
+                runs=[
+                    BoardEarlierRow(
+                        id=r["id"], name=r["name"], owner=r.get("owner") or "", outcome=r["outcome"],
+                        reason=r.get("reason"), started=r["started"], ended=r["ended"],
+                    )
+                    for r in rows
+                ],
+            ),
+        )
 
     async def set_state(self, chat: Chat, word: ChatStateWord) -> ChatState:
         """Set the chat's state word, record it in the index, and emit ``chat.state``."""
@@ -4274,7 +4586,9 @@ class GatewayServer:
         # v0.36: the person's new session is where the Board's finished work clears. With one
         # conversation and its threads that is everything finished, whoever owned it (Main's own
         # work just ended with its engine and goes too); otherwise only this session's.
-        self.board.clear_finished(None if self.config.presentation == "single" else chat.number)
+        # v0.38: finished runs go with them either way. No conversation owns a run, so where
+        # there is no Main a session's renewal is the new start that takes them.
+        self.board.clear_finished(None if self.config.presentation == "single" else chat.number, runs=True)
         self._board_changed()
         if run is not None and not run.idle:
             await self._report_artifacts(chat, run)
@@ -5446,7 +5760,7 @@ class GatewayServer:
         if shown is None:
             return
         try:
-            await conn.send(dump(shown))
+            await conn.send(wire(shown, _capabilities(conn)))
         except ConnectionClosed:
             pass
 

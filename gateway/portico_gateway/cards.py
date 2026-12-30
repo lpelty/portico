@@ -275,6 +275,8 @@ def question_card(chat: int, questions: list[dict[str, Any]], tool_use_id: str |
                 header=str(q.get("header") or ""),
                 options=options,
                 multi_select=bool(q.get("multiSelect", q.get("multi_select", False))),
+                # v0.38: only the gateway's own card for a run's question gives one.
+                detail=q.get("detail") if isinstance(q.get("detail"), str) and q.get("detail") else None,
             )
         )
     title = next((q.header for q in mapped if q.header), None) or "A question"

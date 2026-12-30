@@ -961,7 +961,7 @@ def test_the_new_frames_parse_in_their_direction() -> None:
     answer = parse_client('{"type":"board.answer","ts":"%s","id":"req-1","task":"run-r1","where":"thread"}' % T0)
     assert isinstance(answer, BoardAnswer) and (answer.task, answer.where) == ("run-r1", "thread")
     earlier = parse_client('{"type":"board.earlier","ts":"%s"}' % T0)
-    assert isinstance(earlier, BoardEarlier) and earlier.before is None
+    assert isinstance(earlier, BoardEarlier) and earlier.cursor is None
     schedule = BoardSchedule(ts=T0, jobs=[BoardJobRow(id="inbox", name="Inbox triage", owner="Main", when="Weekdays 7:00 AM")])
     assert parse_server(dump(schedule)) == schedule
     history = BoardHistory(ts=T0, more=False, runs=[
@@ -970,3 +970,65 @@ def test_the_new_frames_parse_in_their_direction() -> None:
     assert parse_server(dump(history)) == history
     with pytest.raises(ValidationError):
         BoardAnswer(ts=T0, task="run-r1", where="elsewhere")  # type: ignore[arg-type]
+
+
+# --- v0.38: a stop that is kept, the answers a question offers, and a renewal where there is no Main ---
+
+
+def test_a_requested_stop_is_kept_with_its_time_and_read_back(tmp_path: Path) -> None:
+    b = run_board(tmp_path)
+    assert b.run_stop_requested_at("r1") is None
+    b.run_stop_requested("r1", ts=T1)
+    b.run_stop_requested("r1", ts=T2)  # pressed again: the first time stands
+    assert b.run_stop_requested_at("r1") == T1
+    assert only(b).state == "working"  # asking to stop moves nothing: the process is still there
+    reloaded = board(tmp_path)
+    reloaded.load(now=T3)
+    assert reloaded.run_stop_requested_at("r1") == T1
+    reloaded.run_gone("r1", ts=T3)  # stopped just before the restart: still the person's
+    assert only(reloaded).outcome == "stopped"
+
+
+def test_a_withdrawn_stop_leaves_the_end_to_what_the_run_said() -> None:
+    b = run_board()
+    b.run_stop_requested("r1", ts=T1)
+    b.run_stop_withdrawn("r1")
+    assert b.run_stop_requested_at("r1") is None
+    b.run_gone("r1", ts=T2)
+    assert only(b).outcome == "failed"
+
+
+def test_a_stop_of_a_run_that_ended_or_is_unknown_is_refused() -> None:
+    b = run_board()
+    with pytest.raises(RunUnknown):
+        b.run_stop_requested("nope", ts=T1)
+    b.run_gone("r1", ts=T1)
+    with pytest.raises(RunEnded):
+        b.run_stop_requested("r1", ts=T2)
+    assert b.run_stop_requested_at("nope") is None
+
+
+def test_a_questions_answers_are_kept_until_it_is_answered(tmp_path: Path) -> None:
+    b = run_board(tmp_path)
+    b.run_asked("r1", "a1", "Which list?", None, ts=T1, options=["Customers", "Leads"])
+    assert only(b).options == ["Customers", "Leads"] and b.run_question("r1") == ("a1", "Which list?")
+    reloaded = board(tmp_path)
+    reloaded.load(now=T3)
+    assert only(reloaded).options == ["Customers", "Leads"]
+    b.run_asked("r1", "a2", "Sure?", None, ts=T2)  # a second question, with none
+    assert only(b).options == [] and b.run_question("r1") == ("a2", "Sure?")
+    b.run_answered("r1", "a2")
+    assert only(b).options == [] and b.run_question("r1") is None
+
+
+def test_one_conversations_renewal_takes_finished_runs_only_when_asked() -> None:
+    b = run_board()
+    b.run_gone("r1", ts=T1)
+    b.run_started("r2", name="Still going", owner="Main", process=REF, job=None, line=None, ts=T0)
+    b.started(1, 3, "a1", "Chat 1's work", "agent", ts=T0)
+    b.finished(1, "a1", "done", ts=T1)
+    b.started(2, 1, "a2", "Chat 2's work", "agent", ts=T0)
+    b.finished(2, "a2", "done", ts=T1)
+    assert b.clear_finished(7) == []  # a conversation with nothing: its renewal alone takes no run
+    assert sorted(b.clear_finished(1, runs=True)) == ["1:t:3", "run-r1"]
+    assert sorted(t.id for t in b.tasks()) == ["2:t:1", "run-r2"]

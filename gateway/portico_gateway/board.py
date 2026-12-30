@@ -180,6 +180,12 @@ class BoardTask:
     # The open question's longer text, and the conversation it is being answered in (none: in no conversation yet).
     detail: str | None = None
     asked_in: int | None = None
+    # The answers the open question offers, as the run gave them (the person may always type another).
+    options: list[str] = field(default_factory=list)
+    # When the person asked to stop the run; none while they have not. Kept in the file: a run
+    # stopped just before the gateway restarts still ends as theirs, and the wait before the
+    # process is killed is counted from here.
+    stop_requested: str | None = None
 
     @property
     def state(self) -> TaskState:
@@ -321,6 +327,11 @@ class Earlier:
     never does: that is in the conversations' own history. Each entry is a
     plain dict with ``id``, ``name``, ``owner``, ``job``, ``outcome``,
     ``reason``, ``started`` and ``ended``.
+
+    The order is by ``ended``, then by ``id`` where two ended in the same
+    second, so every entry has one place and a page can end between two
+    that ended together. ``cursor`` names an entry's place; ``page`` gives
+    what comes after one.
     """
 
     VERSION = 1
@@ -335,13 +346,26 @@ class Earlier:
         same = (entry["id"], entry["ended"])
         self._runs = [kept for kept in self._runs if (kept["id"], kept["ended"]) != same]
         self._runs.append(dict(entry))
-        self._runs.sort(key=lambda kept: kept["ended"], reverse=True)
+        self._runs.sort(key=_place, reverse=True)
         del self._runs[self.keep :]
         self.save()
 
-    def page(self, before: str | None, limit: int) -> list[dict[str, Any]]:
-        """Up to ``limit`` entries, newest first: those that ended strictly before ``before``, or the newest with none."""
-        older = [kept for kept in self._runs if before is None or kept["ended"] < before]
+    @staticmethod
+    def cursor(entry: dict[str, Any]) -> str:
+        """The place of ``entry`` in the list, for ``page``: the next page starts after it."""
+        return f"{entry['ended']} {entry['id']}"
+
+    def page(self, after: str | None, limit: int) -> list[dict[str, Any]]:
+        """Up to ``limit`` entries, newest first: those past the place ``after`` (a ``cursor``), or the newest with none.
+
+        The place holds whatever was added or dropped since the cursor was
+        made. A cursor that is only a time gives what ended before it.
+        """
+        if after is None:
+            older = self._runs
+        else:
+            ended, _, entry_id = after.partition(" ")
+            older = [kept for kept in self._runs if _place(kept) < (ended, entry_id)]
         return [dict(kept) for kept in older[: max(limit, 0)]]
 
     def load(self) -> None:
@@ -350,7 +374,7 @@ class Earlier:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             runs = [dict(entry) for entry in raw["runs"]] if raw.get("version") == self.VERSION else []
-            runs.sort(key=lambda kept: kept["ended"], reverse=True)
+            runs.sort(key=_place, reverse=True)
         except Exception:
             log.exception("board: %s could not be read; starting with nothing earlier", self.path)
             return
@@ -359,6 +383,11 @@ class Earlier:
     def save(self) -> None:
         if self.path is not None:
             _write(self.path, json.dumps({"version": self.VERSION, "runs": self._runs}), "board")
+
+
+def _place(entry: dict[str, Any]) -> tuple[str, str]:
+    """Where an earlier run stands: by its end, then by its id among those that ended in the same second."""
+    return (str(entry["ended"]), str(entry["id"]))
 
 
 class Board:
@@ -399,6 +428,11 @@ class Board:
         out = [self._tasks[i] for i in self._dirty if i in self._tasks]
         self._dirty.clear()
         return out
+
+    def run_task(self, run: str) -> BoardTask | None:
+        """The task of the run a deployment calls ``run``, finished or not; none when the board has no such run."""
+        task = self._tasks.get(_run_id(run))
+        return task if task is not None and task.run is not None else None
 
     def open_runs(self) -> list[BoardTask]:
         """The runs that have not finished: the ones whose process the gateway still watches."""
@@ -611,7 +645,7 @@ class Board:
         agent = task.agents.get(task.id) if task is not None and task.run is not None else None
         if task is None or agent is None or not agent.open:
             return
-        if (None, agent.id) in self._person_stops:
+        if task.stop_requested is not None or (None, agent.id) in self._person_stops:
             outcome, reason = "stopped", None
         elif task.reported is not None:
             outcome, reason = task.reported, task.reported_reason
@@ -619,19 +653,58 @@ class Board:
             outcome, reason = "failed", RUN_SILENT_END
         self._person_stops.discard((None, agent.id))  # a later run with this id starts unmarked
         self._end(task, agent, outcome, reason, ts)  # type: ignore[arg-type]
-        task.detail, task.asked_in = None, None
+        task.detail, task.asked_in, task.options = None, None, []
         self._settle(task, ts)
         self._changed(task, save=True)
 
-    def run_asked(self, run: str, ask: str, title: str, detail: str | None, *, ts: str) -> None:
-        """The run asks the person something. One question is open per run: a second replaces the first."""
+    def run_stop_requested(self, run: str, *, ts: str) -> None:
+        """The person asked to stop the run, at ``ts``: when its process is gone, the end is theirs.
+
+        Kept in the file, unlike a stop of a conversation's work: the run's
+        process may outlive this gateway. The first request's time stands.
+        ``RunUnknown`` and ``RunEnded`` as for a report.
+        """
+        task = self._tasks[self._run_agent(run).id]
+        if task.stop_requested is None:
+            task.stop_requested = ts
+            self.save()
+
+    def run_stop_withdrawn(self, run: str) -> None:
+        """The run could not be signalled: whatever ends it later was not the person."""
+        task = self._tasks.get(_run_id(run))
+        if task is not None and task.run is not None and task.stop_requested is not None:
+            task.stop_requested = None
+            self._person_stops.discard((None, task.id))
+            self.save()
+
+    def run_stop_requested_at(self, run: str) -> str | None:
+        """When the person asked to stop ``run``; none when they have not, or the board has no such run."""
+        task = self._tasks.get(_run_id(run))
+        return task.stop_requested if task is not None and task.run is not None else None
+
+    def run_asked(
+        self, run: str, ask: str, title: str, detail: str | None, *, ts: str, options: list[str] | None = None
+    ) -> None:
+        """The run asks the person something. One question is open per run: a second replaces the first.
+
+        ``options`` are the answers it offers; they are kept with the question, to be shown when
+        the person says where they will answer it.
+        """
         agent = self._run_agent(run)
         task = self._tasks[agent.id]
         task.asks.clear()
         task.asks[ask] = (agent.id, _clip(title) or "")
         agent.state = "needs_you"
-        task.detail, task.asked_in = detail, None
+        task.detail, task.asked_in, task.options = detail, None, list(options or [])
         self._changed(task, save=True)
+
+    def run_question(self, run: str) -> tuple[str, str] | None:
+        """The run's open question as (its id, what is asked); none when it has none open."""
+        task = self._tasks.get(_run_id(run))
+        if task is None or task.run is None or not task.asks:
+            return None
+        ask, (_, title) = next(iter(task.asks.items()))
+        return ask, title
 
     def run_placed(self, run: str, chat: int | None) -> None:
         """The run's open question is being answered in ``chat``; none puts it back in no conversation."""
@@ -650,7 +723,7 @@ class Board:
         agent = task.agents.get(agent_id)
         if agent is not None and agent.state == "needs_you":
             agent.state = "working"
-        task.detail, task.asked_in = None, None
+        task.detail, task.asked_in, task.options = None, None, []
         self._changed(task, save=True)
 
     # --- the person's acts ----------------------------------------------------------
@@ -683,13 +756,19 @@ class Board:
         self._closing_why.pop(chat, None)
         self._person_stops = {key for key in self._person_stops if key[0] != chat}
 
-    def clear_finished(self, chat: int | None = None) -> list[str]:
+    def clear_finished(self, chat: int | None = None, *, runs: bool = False) -> list[str]:
         """Remove every finished task (the person's new Main session), or only ``chat``'s; the ids removed.
 
-        Every finished task takes finished runs with it (v0.38); one
-        conversation's does not, since no conversation owns a run.
+        Every finished task takes finished runs with it (v0.38). One
+        conversation's does not, since no conversation owns a run, unless
+        ``runs`` says so: where there is no Main, a session's renewal is
+        the person's new start, and the finished runs go with that
+        session's own finished work.
         """
-        gone = [t.id for t in self._tasks.values() if t.state == "finished" and (chat is None or t.chat == chat)]
+        gone = [
+            t.id for t in self._tasks.values()
+            if t.state == "finished" and (chat is None or t.chat == chat or (runs and t.chat is None))
+        ]
         for task_id in gone:
             task = self._tasks.pop(task_id)
             self._dirty.pop(task_id, None)
@@ -817,9 +896,17 @@ class Board:
             self.save()
 
 
+RUN_ID_PREFIX = "run-"
+
+
 def _run_id(run: str) -> str:
     """The id of ``run``'s task, and of the one agent on it. No conversation's task has this form."""
-    return "run-" + run
+    return RUN_ID_PREFIX + run
+
+
+def is_run_id(task_id: str) -> bool:
+    """Whether ``task_id`` is a run's task (a conversation's begins with its conversation's number)."""
+    return task_id.startswith(RUN_ID_PREFIX)
 
 
 def _earlier_entry(task: BoardTask) -> dict[str, Any]:

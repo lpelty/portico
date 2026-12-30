@@ -112,3 +112,46 @@ def test_signal_on_a_gone_process_is_false() -> None:
         p.kill()
         p.wait()
         assert runs.signal_run(ref, signal.SIGTERM) is False
+
+
+def test_an_exited_process_nobody_collected_is_gone() -> None:
+    # A child this test starts and does not wait on: it has exited, and its id and start time
+    # are still in the process table until the block's end collects it.
+    with started(["sleep", "30"]) as p:
+        ref = runs.identify(p.pid)
+        assert ref is not None and runs.alive(ref)
+        os.kill(p.pid, signal.SIGKILL)
+        deadline = time.monotonic() + 5
+        while runs.alive(ref) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert p.returncode is None  # never collected: the process table still has it
+        assert not runs.alive(ref)
+        assert runs.identify(p.pid) is None
+        assert runs.signal_run(ref, signal.SIGTERM) is False
+
+
+def test_a_process_that_does_not_lead_its_group_is_signalled_alone() -> None:
+    # The shell leads the group; the sleep it started in the background is only a member of it.
+    with subprocess.Popen(
+        ["sh", "-c", "sleep 30 & echo $!; sleep 30"], start_new_session=True, stdout=subprocess.PIPE
+    ) as p:
+        try:
+            assert p.stdout is not None
+            member = int(p.stdout.readline())
+            ref = runs.identify(member)
+            assert ref is not None
+            assert os.getpgid(member) == p.pid != member
+            assert not runs.group_is_safe(ref)
+            assert runs.signal_run(ref, signal.SIGTERM)
+            deadline = time.monotonic() + 5
+            while runs.alive(ref) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert not runs.alive(ref)
+            leader = runs.identify(p.pid)
+            assert leader is not None and runs.alive(leader)  # the rest of the group was left alone
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            p.wait()

@@ -30,12 +30,17 @@ class ProcessRef:
 
 
 def _started(pid: int) -> str | None:
-    """The start time ``ps`` prints for ``pid``; ``None`` when there is no such process or ``ps`` did not say."""
+    """The start time ``ps`` prints for ``pid``; ``None`` when no such process is running or ``ps`` did not say.
+
+    A process that has exited and waits for its parent to collect it (state
+    ``Z``) still has its id and its start time, and is not running: it is
+    gone, the same as one whose id is free.
+    """
     if pid <= 1:
         return None
     try:
         done = subprocess.run(
-            [shutil.which("ps") or "/bin/ps", "-o", "lstart=", "-p", str(pid)],
+            [shutil.which("ps") or "/bin/ps", "-o", "stat=", "-o", "lstart=", "-p", str(pid)],
             capture_output=True,
             text=True,
             timeout=PS_TIMEOUT_SECONDS,
@@ -46,38 +51,45 @@ def _started(pid: int) -> str | None:
         return None
     if done.returncode != 0:
         return None
-    return done.stdout.strip() or None
+    state, _, started = done.stdout.strip().partition(" ")
+    if state.startswith("Z"):
+        return None
+    return started.strip() or None
 
 
 def identify(pid: int) -> ProcessRef | None:
-    """The process that has ``pid`` now; ``None`` when there is none, or ``pid`` is 1 or less."""
+    """The process running as ``pid`` now; ``None`` when there is none (or only an exited one), or ``pid`` is 1 or less."""
     started = _started(pid)
     return ProcessRef(pid, started) if started is not None else None
 
 
 def alive(ref: ProcessRef) -> bool:
-    """Whether ``ref``'s process is still there: the id exists and started when ``ref`` says."""
+    """Whether ``ref``'s process is still running: the id exists, started when ``ref`` says, and has not exited."""
     return _started(ref.pid) == ref.started
 
 
 def group_is_safe(ref: ProcessRef, own_pid: int | None = None) -> bool:
-    """Whether signalling ``ref``'s whole process group would leave the caller alone.
+    """Whether signalling ``ref``'s whole process group reaches the run and what it started, and nothing else.
 
-    False when the process is the caller (``own_pid``, this process when not
-    given), when its group is the caller's own, and when its group cannot be
-    read.
+    True only when the process leads its group (the group's id is its own
+    id) and that group is not the caller's. A process that is one member of
+    somebody else's group (a job a shell started beside others, say) shares
+    it with processes that are not the run. False as well when the process
+    is the caller (``own_pid``, this process when not given) and when its
+    group cannot be read.
     """
     own = os.getpid() if own_pid is None else own_pid
     if ref.pid <= 1 or ref.pid == own:
         return False
     try:
-        return os.getpgid(ref.pid) != os.getpgid(own)
+        group = os.getpgid(ref.pid)
+        return group == ref.pid and group != os.getpgid(own)
     except OSError:
         return False
 
 
 def signal_run(ref: ProcessRef, sig: int) -> bool:
-    """Send ``sig`` to ``ref``'s process group, or to the one process when its group is not safe to signal.
+    """Send ``sig`` to ``ref``'s process group when the run leads it (``group_is_safe``), else to the one process.
 
     The process is checked again first, so a later process that took the id is
     never signalled. False when it was already gone, or could not be signalled.
@@ -86,7 +98,7 @@ def signal_run(ref: ProcessRef, sig: int) -> bool:
         return False
     try:
         if group_is_safe(ref):
-            os.killpg(os.getpgid(ref.pid), sig)
+            os.killpg(ref.pid, sig)
         else:
             os.kill(ref.pid, sig)
     except (ProcessLookupError, PermissionError):
