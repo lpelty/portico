@@ -151,18 +151,34 @@ final class ThreadLimitTests: XCTestCase {
         XCTAssertTrue(model.threads.atLimit)
         XCTAssertEqual(model.sidebarThreads.rows(now: Date()).map(\.slot), [0, 1, 2, 3])
         XCTAssertEqual(model.sidebarBarMarks().map(\.glyph), ["A", "1", "2", "3"])
+        // The sentences say how many are open, not the limit.
+        XCTAssertNil(model.threads.freeSlot)
+        XCTAssertFalse(model.sidebarBarNewThreadEnabled)
+        XCTAssertEqual(model.sidebarBarNewThreadHelp, "Three threads are open, which is the most. Close one to start another.")
+        XCTAssertEqual(NewThreadRow.limitSentence(open: model.threads.open.count), model.sidebarBarNewThreadHelp)
+        XCTAssertTrue(model.boardAnswerAtLimit)
+        XCTAssertEqual(model.proposalPresentation(for: Self.proposal()).kind, .atLimit)
+    }
+
+    /// One open in slot 3 under a limit of two: a thread may open, and it is Thread 1.
+    func testUnderALoweredLimitWithRoomTheNextThreadTakesTheLowestSlot() {
+        let (model, _) = model(limit: 2, open: 0)
+        model.apply(.chatList(ChatList(chats: [Self.main(), Self.thread(6, slot: 3)])))
+        XCTAssertFalse(model.threads.atLimit)
+        XCTAssertEqual(model.threads.freeSlot, 1)
+        XCTAssertEqual(model.proposalPresentation(for: Self.proposal()).title, "Start Thread 1")
     }
 
     // MARK: - the sentences
 
     func testEachSentenceNamesTheLimitItWasGiven() {
-        XCTAssertEqual(NewThreadRow.limitSentence(limit: 1), "A thread is open, which is the most. Close it to start another.")
-        XCTAssertEqual(NewThreadRow.limitSentence(limit: 2), "Two threads are open, which is the most. Close one to start another.")
-        XCTAssertEqual(NewThreadRow.limitSentence(limit: 3), "Three threads are open, which is the most. Close one to start another.")
+        XCTAssertEqual(NewThreadRow.limitSentence(open: 1), "A thread is open, which is the most. Close it to start another.")
+        XCTAssertEqual(NewThreadRow.limitSentence(open: 2), "Two threads are open, which is the most. Close one to start another.")
+        XCTAssertEqual(NewThreadRow.limitSentence(open: 3), "Three threads are open, which is the most. Close one to start another.")
         typealias P = BoardPresentation
-        XCTAssertEqual(P.answerAtLimit(limit: 1), "One thread is open. Answer in Main, or close a thread first.")
-        XCTAssertEqual(P.answerAtLimit(limit: 2), "Two threads are open. Answer in Main, or close a thread first.")
-        XCTAssertEqual(P.answerAtLimit(limit: 3), "Three threads are open. Answer in Main, or close a thread first.")
+        XCTAssertEqual(P.answerAtLimit(open: 1), "One thread is open. Answer in Main, or close a thread first.")
+        XCTAssertEqual(P.answerAtLimit(open: 2), "Two threads are open. Answer in Main, or close a thread first.")
+        XCTAssertEqual(P.answerAtLimit(open: 3), "Three threads are open. Answer in Main, or close a thread first.")
     }
 
     /// A limit of 0 turns threads off: the gateway lists no `threads.v1`, and no sentence about a limit is shown.

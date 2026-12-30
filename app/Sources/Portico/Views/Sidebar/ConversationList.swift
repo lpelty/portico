@@ -52,12 +52,12 @@ struct NewThreadRow: View {
 
     static let label = "New thread"
     static let help = "Start a new thread · Control-T"
-    /// The sentence over the limit list, for the deployment's limit: "Two threads are open, …",
-    /// "Three threads are open, …".
-    static func limitSentence(limit: Int) -> String {
-        limit == 1
+    /// The sentence over the limit list: how many are open ("Two threads are open, …",
+    /// "Three threads are open, …"), which is the limit, or more where it was lowered.
+    static func limitSentence(open: Int) -> String {
+        open == 1
             ? "A thread is open, which is the most. Close it to start another."
-            : "\(ThreadsPresentation.countWord(limit)) threads are open, which is the most. Close one to start another."
+            : "\(ThreadsPresentation.countWord(open)) threads are open, which is the most. Close one to start another."
     }
 
     var body: some View {
@@ -107,7 +107,7 @@ struct NewThreadLimitList: View {
     var body: some View {
         TimelineView(.everyMinute) { context in
             VStack(alignment: .leading, spacing: 10) {
-                Text(NewThreadRow.limitSentence(limit: model.threads.limit))
+                Text(NewThreadRow.limitSentence(open: model.threads.open.count))
                     .scaledFont(13)
                     .foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)

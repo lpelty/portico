@@ -241,7 +241,7 @@ final class NewThreadTests: XCTestCase {
         model.newThread()
         XCTAssertTrue(model.newThreadLimitShown, "the row stays clickable and offers the open threads")
         XCTAssertEqual(starts(sent), [], "nothing opens until one is closed")
-        XCTAssertEqual(NewThreadRow.limitSentence(limit: 2), "Two threads are open, which is the most. Close one to start another.")
+        XCTAssertEqual(NewThreadRow.limitSentence(open: 2), "Two threads are open, which is the most. Close one to start another.")
         let choices = model.threads.limitChoices(now: now)
         XCTAssertEqual(choices.map(\.label), ["Notes app login flow", "Onboarding copy"])
         XCTAssertEqual(choices.map(\.line), ["Thread 1 · working", "Thread 2 · needs you"])

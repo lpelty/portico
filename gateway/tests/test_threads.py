@@ -659,6 +659,59 @@ async def test_two_threads_open_before_the_limit_rose_stay_open_and_a_third_join
         await conn.close()
 
 
+def test_the_limit_counts_the_threads_that_are_open_not_their_slots(state_dir: StateDir, folder: Path) -> None:
+    registry = seed(state_dir, folder, threads=3)
+    assert registry.free_slot(3) is None and registry.free_slot(2) is None, "three open: no room under a limit of two"
+    registry.get(4).ended = TS
+    assert registry.free_slot(2) is None, "slots 2 and 3 held: two open, the limit is two"
+    assert registry.free_slot(3) == 1
+    registry.get(5).ended = TS
+    assert registry.free_slot(2) == 1, "only slot 3 held: one open under a limit of two, so the lowest slot"
+    registry.get(4).ended = None
+    assert registry.free_slot(3) == 2, "slots 1 and 3 held under a limit of three: the gap"
+
+
+async def test_a_lowered_limit_closes_nothing_and_opens_nothing_until_fewer_are_open(
+    state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
+) -> None:
+    # Three threads opened under a limit of three; the gateway starts again with a limit of two.
+    seed(state_dir, folder, threads=3).record_default_folder(str(folder.resolve()))
+    srv = await threads_server(state_dir, factory, servers, default_folder=str(folder), threads={"max": 2})
+    assert srv.startup_closes is None
+    assert [(t.number, t.thread.slot) for t in srv.registry.open_threads() if t.thread] == [(4, 1), (5, 2), (6, 3)]
+    main = srv.registry.get(3)
+    conn = await attach_threads(srv)
+
+    async def refused(id: str, count: str) -> None:
+        # Main's agent and the person are each told how many are open.
+        answer = await srv.propose_thread(main, BRIEF, [], f"tu-{id}")
+        assert answer == f"Proposed; {count} open, so the person picks one to close before it starts."
+        await recv_until(conn, ThreadProposal)
+        await conn.send(dump(ThreadStart(ts=TS, id=id, chat=3)))
+        err = (await recv_until(conn, Error))[-1]
+        assert isinstance(err, Error) and err.code == "thread.limit" and err.id == id
+        assert err.message == f"{count} open; close one to start another"
+
+    try:
+        await refused("req-1", "three threads are")
+        await srv.close_thread(srv.registry.get(4))
+        assert [t.thread.slot for t in srv.registry.open_threads() if t.thread] == [2, 3]
+        await refused("req-2", "two threads are")
+        assert len(srv.registry.open_threads()) == 2, "two open under a limit of two: slot 1 is free and nothing takes it"
+        await srv.close_thread(srv.registry.get(5))
+        answer = await srv.propose_thread(main, BRIEF, [], "tu-3")
+        assert answer == "Proposed as Thread 1; it opens if the person starts it."
+        await conn.send(dump(ThreadStart(ts=TS, id="req-3", chat=3)))
+        got: list[ServerMessage] = []
+        while not any(isinstance(m, ChatState) and m.id == "req-3" for m in got):
+            got.append(await recv(conn, timeout=10))
+        new = [m for m in got if isinstance(m, ChatState) and m.id == "req-3"][0]
+        assert srv.registry.get(new.chat).thread.slot == 1  # type: ignore[union-attr]
+        assert [t.thread.slot for t in srv.registry.open_threads() if t.thread] == [1, 3]
+    finally:
+        await conn.close()
+
+
 async def test_close_and_start_when_the_log_step_cannot_start(
     state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
 ) -> None:

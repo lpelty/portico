@@ -909,9 +909,9 @@ final class BoardTests: XCTestCase {
         XCTAssertNil(P.answerDefault(threadsOpen: 2, limit: 2, threadsOn: true), "the person chooses Main or closes a thread first")
         XCTAssertNil(P.answerDefault(threadsOpen: 3, limit: 2, threadsOn: true))
         XCTAssertEqual(P.answerTitle(nil, single: true), "Answer")
-        XCTAssertEqual(P.answerAtLimit(limit: 2), "Two threads are open. Answer in Main, or close a thread first.")
-        XCTAssertEqual(P.answerAtLimit(limit: 1), "One thread is open. Answer in Main, or close a thread first.")
-        XCTAssertEqual(P.answerAtLimit(limit: 12), "12 threads are open. Answer in Main, or close a thread first.")
+        XCTAssertEqual(P.answerAtLimit(open: 2), "Two threads are open. Answer in Main, or close a thread first.")
+        XCTAssertEqual(P.answerAtLimit(open: 1), "One thread is open. Answer in Main, or close a thread first.")
+        XCTAssertEqual(P.answerAtLimit(open: 12), "12 threads are open. Answer in Main, or close a thread first.")
         let (model, _) = runsModel(threads: 2)
         XCTAssertNil(model.boardAnswerDefault)
         XCTAssertTrue(model.boardAnswerAtLimit, "a first-class state, not an error (rule 14a)")
@@ -1150,6 +1150,10 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(
             offer(asking, open: 2),
             .choose(title: "Answer", choice: nil, menu: limited, note: "Two threads are open. Answer in Main, or close a thread first."))
+        // More open than a lowered limit allows: the card says how many are open.
+        XCTAssertEqual(
+            offer(asking, open: 3),
+            .choose(title: "Answer", choice: nil, menu: limited, note: "Three threads are open. Answer in Main, or close a thread first."))
         // No threads in this deployment: Main, and no menu to choose from.
         XCTAssertEqual(offer(asking, open: 0, threadsOn: false), .choose(title: "Answer in Main", choice: .main, menu: [], note: nil))
         XCTAssertEqual(

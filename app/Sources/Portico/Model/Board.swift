@@ -346,8 +346,8 @@ enum BoardPresentation {
     }
 
     /// Under the card's line at the thread limit: why there is no default.
-    static func answerAtLimit(limit: Int) -> String {
-        return "\(ThreadsPresentation.countWord(limit)) \(limit == 1 ? "thread is" : "threads are") open. Answer in \(mainName), or close a thread first."
+    static func answerAtLimit(open: Int) -> String {
+        return "\(ThreadsPresentation.countWord(open)) \(open == 1 ? "thread is" : "threads are") open. Answer in \(mainName), or close a thread first."
     }
 
     /// One row of the Answer menu. At the thread limit the new thread's
@@ -384,7 +384,7 @@ enum BoardPresentation {
         ]
         return .choose(
             title: answerTitle(choice, single: single), choice: choice, menu: menu,
-            note: choice == nil ? answerAtLimit(limit: limit) : nil)
+            note: choice == nil ? answerAtLimit(open: threadsOpen) : nil)
     }
 
     /// What a key does on a run's opened task: Return answers where the

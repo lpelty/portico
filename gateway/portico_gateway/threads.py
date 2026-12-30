@@ -51,18 +51,18 @@ BRIEF_NOT_SENT = "The brief wasn't sent"
 # Refusals (``error.message``) whose words the plan fixes.
 
 
-# The limit in words, for the sentences below; a number past these is written in digits.
+# A count in words, for the sentences below; a number past these is written in digits.
 _COUNT_WORDS = {2: "two", 3: "three"}
 
 
-def _open_count(limit: int) -> str:
-    """How many threads are open at the limit, in words: "a thread is", "two threads are", "three threads are"."""
-    return "a thread is" if limit == 1 else f"{_COUNT_WORDS.get(limit, str(limit))} threads are"
+def _open_count(open: int) -> str:
+    """How many threads are open, in words: "a thread is", "two threads are", "three threads are"."""
+    return "a thread is" if open == 1 else f"{_COUNT_WORDS.get(open, str(open))} threads are"
 
 
-def limit_message(limit: int) -> str:
-    """``thread.limit``'s message at ``[threads] max`` = ``limit``."""
-    return f"{_open_count(limit)} open; close {'it' if limit == 1 else 'one'} to start another"
+def limit_message(open: int) -> str:
+    """``thread.limit``'s message with ``open`` threads open (the limit, or more where it was lowered)."""
+    return f"{_open_count(open)} open; close {'it' if open == 1 else 'one'} to start another"
 # v0.28: what ``share_with_team`` answers (the tool marks a refusal ``is_error``).
 SHARE_REFUSAL_PREFIX = "Not offered: "
 SHARE_OFFERED = (
@@ -95,10 +95,10 @@ def thread_prompt(slot: int, brief: str = "brief") -> str:
     return (THREAD_PROMPT if brief.strip() else THREAD_PROMPT_PLAIN).format(n=slot)
 
 
-def proposed_text(slot: int | None, limit: int) -> str:
-    """What ``open_thread`` answers: the slot the thread would take, or (``None``) that the limit is reached."""
+def proposed_text(slot: int | None, open: int) -> str:
+    """What ``open_thread`` answers: the slot the thread would take, or (``None``) that the limit is reached with ``open`` open."""
     if slot is None:
-        return f"Proposed; {_open_count(limit)} open, so the person picks one to close before it starts."
+        return f"Proposed; {_open_count(open)} open, so the person picks one to close before it starts."
     return f"Proposed as {thread_label(slot)}; it opens if the person starts it."
 
 

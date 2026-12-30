@@ -636,9 +636,15 @@ class ChatRegistry:
         return sorted(live, key=lambda c: (c.thread.slot, c.number))  # type: ignore[union-attr]
 
     def free_slot(self, limit: int) -> int | None:
-        """The lowest slot of 1…``limit`` no open thread holds; ``None`` at the limit."""
+        """The lowest slot no open thread holds; ``None`` with ``limit`` threads open, or more.
+
+        The limit is on how many are open, not on which slots they hold: threads
+        opened under a higher limit stay open when it is lowered, and count.
+        """
         held = {c.thread.slot for c in self.open_threads() if c.thread is not None}
-        return next((slot for slot in range(1, limit + 1) if slot not in held), None)
+        if len(held) >= limit:
+            return None
+        return next(slot for slot in range(1, limit + 1) if slot not in held)
 
     # --- thread proposals (v0.16) ---------------------------------------------------
 

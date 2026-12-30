@@ -52,7 +52,7 @@ struct ThreadsPresentation: Equatable {
 
     /// The slot a thread started now would take: the lowest free one.
     var freeSlot: Int? {
-        guard limit > 0 else { return nil }
+        guard limit > 0, !atLimit else { return nil }
         let taken = Set(open.compactMap { $0.thread?.slot })
         return (1...limit).first { !taken.contains($0) }
     }
