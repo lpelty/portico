@@ -193,6 +193,10 @@ class SigninCards:
             table.pop(session, None)
         self._looked.discard(session)
 
+    def frames_for(self, chat: int) -> list[McpSignin]:
+        """The cards still open in ``chat``, as they stand now: what a replay of it puts back."""
+        return [self._frame(card) for card in self._cards.values() if card.chat == chat]
+
     def chat_of(self, card_id: str) -> int | None:
         card = self._cards.get(card_id)
         return card.chat if card is not None else None

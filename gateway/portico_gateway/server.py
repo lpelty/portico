@@ -155,7 +155,7 @@ import secrets
 import time
 import unicodedata
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -4006,29 +4006,51 @@ class GatewayServer:
         turns = sum(1 for e in events if isinstance(e, TurnStarted))
         if chat.turn == 0 and chat.number not in self._runs:
             chat.turn = turns
-        return self._with_notices(events, chat.events_since(None)[0]), False, list(chat.artifacts)
+        cards = self.signin_cards.frames_for(chat.number)
+        return self._with_notices(events, chat.events_since(None)[0], cards), False, list(chat.artifacts)
 
     @staticmethod
-    def _with_notices(events: list[ServerMessage], ring: list[ServerMessage]) -> list[ServerMessage]:
+    def _with_notices(
+        events: list[ServerMessage], ring: list[ServerMessage], cards: Sequence[McpSignin] = ()
+    ) -> list[ServerMessage]:
         """Transcript ``events`` with this launch's ``chat.notice`` lines from ``ring`` put back in.
 
         The transcript is the engine's and has no notices. Each goes after
         the ``turn.finished`` of the turn before it in the ring, else before
         the ``turn.started`` of the turn after it, else at the end. Unstamped,
         as the transcript's events are.
+
+        v0.37: the sign-in cards are the gateway's own too, and go back the
+        same way: each card once, as it last stood, where it first came, and
+        not one the person closed. ``cards``: the cards still open as they
+        stand now; one the ring no longer reaches goes at the end.
         """
         # (notice, turn it follows, turn it precedes), in ring order.
         notices: list[tuple[ServerMessage, int | None, int | None]] = []
         last_turn: int | None = None
+        open_now = {c.card: c for c in cards}
+        latest: dict[str, McpSignin] = {}
+        for e in ring:
+            if isinstance(e, McpSignin):
+                latest[e.card] = e
+        placed_cards: set[str] = set()
         for e in ring:
             if isinstance(e, ChatNotice) and e.kind == SIGNIN_CONTINUED_NOTICE:
                 continue  # the transcript marks its continues itself (``history_events``)
             if isinstance(e, ChatNotice):
                 notices.append((e.model_copy(update={"seq": None}), last_turn, None))
+            elif isinstance(e, McpSignin):
+                if e.card in placed_cards or latest[e.card].dismissed:
+                    continue
+                placed_cards.add(e.card)
+                card = open_now.get(e.card, latest[e.card])
+                notices.append((card.model_copy(update={"seq": None}), last_turn, None))
             elif isinstance(e, TurnStarted):
                 if last_turn is None:
                     notices = [(n, None, e.turn) for n, _, _ in notices]
                 last_turn = e.turn
+        # A card still open that the ring no longer holds: no turn to sit by, so the end.
+        notices.extend((c.model_copy(update={"seq": None}), None, None) for c in cards if c.card not in latest)
         if not notices:
             return events
         placed: set[int] = set()

@@ -34,6 +34,7 @@ from portico_gateway.messages import (
     McpSignIn,
     McpSignInCancel,
     McpSigninDismiss,
+    McpSigninServer,
     MessageSend,
     ServerMessage,
     ServicesStatus,
@@ -505,10 +506,62 @@ async def test_a_card_from_before_a_restart_is_not_in_the_conversation_the_new_g
         # The need is still there: the session's next engine start shows a card of this start.
         (fresh,) = signins(await turn(conn, factory.last, chat))
         assert fresh.card != old.card and rows(fresh) == [("acme-calendar", "needs_auth")]
-        # And that one can be dismissed for good.
+        # This chat is from before the restart, so opening it from the beginning replays the
+        # engine's transcript. The card of this start is put back into it, once, as it stands.
+        second.history_reader = lambda session_id, folder: TRANSCRIPT  # type: ignore[method-assign]
+        await conn.send(dump(ChatOpen(ts=TS, id="again", chat=chat)))
+        history, _ = await until(conn, ChatHistory)
+        assert [e.type for e in history.events if e.type in ("turn.started", "turn.finished")], "the transcript was replayed"
+        (kept,) = signins(list(history.events))
+        assert kept.card == fresh.card and rows(kept) == [("acme-calendar", "needs_auth")] and kept.seq is None
+        # And that one can be dismissed for good: the next replay is without it,
         await conn.send(dump(McpSigninDismiss(ts=TS, id="y", card=fresh.card)))
         gone, _ = await until(conn, McpSignin)
         assert gone.card == fresh.card and gone.dismissed
+        await conn.send(dump(ChatOpen(ts=TS, id="third", chat=chat)))
+        history, _ = await until(conn, ChatHistory)
+        assert signins(list(history.events)) == []
+        # and a later turn brings no new one.
+        assert signins(await turn(conn, factory.last, chat)) == []
     finally:
         await conn.close()
         await second.shutdown()
+
+
+TRANSCRIPT = [
+    {"type": "user", "message": {"role": "user", "content": "go"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}]}},
+]
+
+
+def card_frame(card: str, state: str = "needs_auth", *, seq: int | None = None, dismissed: bool = False) -> McpSignin:
+    return McpSignin(
+        ts=TS, seq=seq, chat=1, card=card, dismissed=dismissed,
+        servers=[McpSigninServer(name="acme-calendar", title="Acme Calendar", state=state)],  # type: ignore[arg-type]
+    )
+
+
+def test_a_replayed_transcript_gets_each_card_once_as_it_last_stood() -> None:
+    """Two frames of one card in the ring are one card in the replay, with the later rows."""
+    ring: list[ServerMessage] = [card_frame("a", seq=1), card_frame("a", "signing_in", seq=2)]
+    out = GatewayServer._with_notices([], ring)
+    assert [(f.card, rows(f), f.seq) for f in signins(out)] == [("a", [("acme-calendar", "signing_in")], None)]
+
+
+def test_a_replayed_transcript_leaves_out_a_card_the_person_closed() -> None:
+    ring: list[ServerMessage] = [card_frame("a", seq=1), card_frame("a", seq=2, dismissed=True)]
+    assert GatewayServer._with_notices([], ring) == []
+
+
+def test_a_card_the_ring_no_longer_holds_is_still_in_the_replay() -> None:
+    """A long conversation's ring drops its oldest events: an open card comes from the cards themselves."""
+    cards = SigninCards(lambda: TS)
+    (made,) = cards.observe(1, 1, [("acme-calendar", "Acme Calendar", "needs_auth")])
+    assert [f.card for f in cards.frames_for(1)] == [made.card] and cards.frames_for(2) == []
+    out = GatewayServer._with_notices([], [], cards.frames_for(1))
+    assert [(f.card, rows(f)) for f in signins(out)] == [(made.card, [("acme-calendar", "needs_auth")])]
+    # In the ring too: once, not twice.
+    out = GatewayServer._with_notices([], [made], cards.frames_for(1))
+    assert [f.card for f in signins(out)] == [made.card]
+    cards.dismissed(made.card)
+    assert cards.frames_for(1) == []
