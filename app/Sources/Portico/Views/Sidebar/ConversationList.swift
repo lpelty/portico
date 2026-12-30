@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The sidebar's CONVERSATIONS list (v0.16 §9.6, Pen AP4/AP5): Main,
-/// Thread 1, Thread 2 in a fixed order, all on the same left edge and
+/// The sidebar's CONVERSATIONS list (v0.16 §9.6, Pen AP4/AP5): Main, then
+/// the open threads by number in a fixed order, all on the same left edge and
 /// width, so nothing moves when you switch. The row you're in is the open
 /// card (`SessionCard`); the others are rows with their label, subtitle
 /// and a status (working spinner, amber Needs you, an accent dot and New
@@ -52,11 +52,12 @@ struct NewThreadRow: View {
 
     static let label = "New thread"
     static let help = "Start a new thread · Control-T"
-    static let limitSentence = "Two threads are open, which is the most. Close one to start another."
-
-    /// The sentence over the limit list, for the deployment's limit.
+    /// The sentence over the limit list, for the deployment's limit: "Two threads are open, …",
+    /// "Three threads are open, …".
     static func limitSentence(limit: Int) -> String {
-        limit == 1 ? "A thread is open, which is the most. Close it to start another." : limitSentence
+        limit == 1
+            ? "A thread is open, which is the most. Close it to start another."
+            : "\(ThreadsPresentation.countWord(limit)) threads are open, which is the most. Close one to start another."
     }
 
     var body: some View {

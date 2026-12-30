@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
-from .messages import APPS_CAPABILITY, BOARD_CAPABILITY, BOARD2_CAPABILITY, DIAGNOSTICS_CAPABILITY, MCP_SIGNIN_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, FILES_EDITED_CAPABILITY, FILES_EXTRA_CAPABILITY, HISTORY_TIMES_CAPABILITY, IDLE_CAPABILITY, SIGNIN_CAPABILITY, SPEND_CAPABILITY, MESSAGES_ATTACHMENTS_CAPABILITY, TASKS_CAPABILITY, THREADS_CAPABILITY, THREADS_NEW_CAPABILITY, RETITLE_CAPABILITY, Action, Brand, HelloServer, LabItem, PermissionMode, Person, Presentation, Root, TeamHello, ViewerDefaults, Voice, ELEVENLABS_LAB, READ_ALOUD_LAB
+from .messages import APPS_CAPABILITY, BOARD_CAPABILITY, BOARD2_CAPABILITY, DIAGNOSTICS_CAPABILITY, MCP_SIGNIN_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, FILES_EDITED_CAPABILITY, FILES_EXTRA_CAPABILITY, HISTORY_TIMES_CAPABILITY, IDLE_CAPABILITY, SIGNIN_CAPABILITY, SPEND_CAPABILITY, MESSAGES_ATTACHMENTS_CAPABILITY, TASKS_CAPABILITY, THREADS_CAPABILITY, THREADS_MAX_CEILING, THREADS_NEW_CAPABILITY, RETITLE_CAPABILITY, Action, Brand, HelloServer, LabItem, PermissionMode, Person, Presentation, Root, TeamHello, ViewerDefaults, Voice, ELEVENLABS_LAB, READ_ALOUD_LAB
 
 if TYPE_CHECKING:
     from .plugins import Plugins
@@ -420,7 +420,7 @@ class SpacesConfig(BaseModel):
 class ThreadsConfig(BaseModel):
     """``[threads]`` (v0.16): how many threads Main may have open beside it.
 
-    ``max`` is 0 to 2 (default 2); 0 turns threads off: Main's agent gets no
+    ``max`` is 0 to ``THREADS_MAX_CEILING`` (default 2); 0 turns threads off: Main's agent gets no
     ``open_thread`` tool and the gateway does not offer ``threads.v1``.
     Threads are single presentation only.
 
@@ -433,8 +433,15 @@ class ThreadsConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max: int = Field(2, ge=0, le=2)
+    max: int = 2
     messages: Literal["ask", "allow"] = "allow"
+
+    @field_validator("max")
+    @classmethod
+    def _max_in_range(cls, value: int) -> int:
+        if not 0 <= value <= THREADS_MAX_CEILING:
+            raise ValueError(f"must be 0 to {THREADS_MAX_CEILING}, not {value}")
+        return value
 
 
 class BoardConfig(BaseModel):

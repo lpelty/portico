@@ -347,9 +347,7 @@ enum BoardPresentation {
 
     /// Under the card's line at the thread limit: why there is no default.
     static func answerAtLimit(limit: Int) -> String {
-        let words = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
-        let number = (1...words.count).contains(limit) ? words[limit - 1] : "\(limit)"
-        return "\(number) \(limit == 1 ? "thread is" : "threads are") open. Answer in \(mainName), or close a thread first."
+        return "\(ThreadsPresentation.countWord(limit)) \(limit == 1 ? "thread is" : "threads are") open. Answer in \(mainName), or close a thread first."
     }
 
     /// One row of the Answer menu. At the thread limit the new thread's

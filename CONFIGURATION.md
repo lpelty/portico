@@ -607,7 +607,7 @@ A command run when the person chooses Capture app state; it may add files to $PO
 
 ### `threads.max`
 
-Threads open beside Main, 0 to 2; 0 turns threads off.
+Threads open beside Main, 0 to 3; 0 turns threads off.
 
 - **Type:** whole number · **Default:** `2`
 - **Example:** `max = 2`

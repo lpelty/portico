@@ -52,7 +52,7 @@ def folder(tmp_path: Path) -> Path:
 
 @pytest.fixture
 async def server(state_dir: StateDir, factory: EngineFactory) -> AsyncIterator[GatewayServer]:
-    """One Main with up to two threads beside it."""
+    """One Main with its threads beside it (the default limit, two)."""
     srv = await start(state_dir, factory, presentation="single")
     try:
         yield srv

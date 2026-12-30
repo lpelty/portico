@@ -51,9 +51,13 @@ BRIEF_NOT_SENT = "The brief wasn't sent"
 # Refusals (``error.message``) whose words the plan fixes.
 
 
+# The limit in words, for the sentences below; a number past these is written in digits.
+_COUNT_WORDS = {2: "two", 3: "three"}
+
+
 def _open_count(limit: int) -> str:
-    """How many threads are open at the limit, in words: "a thread is" or "two threads are"."""
-    return "a thread is" if limit == 1 else "two threads are"
+    """How many threads are open at the limit, in words: "a thread is", "two threads are", "three threads are"."""
+    return "a thread is" if limit == 1 else f"{_COUNT_WORDS.get(limit, str(limit))} threads are"
 
 
 def limit_message(limit: int) -> str:
@@ -82,7 +86,7 @@ def use_key(brief: object, files: object) -> tuple[str, tuple[str, ...]]:
 
 
 def thread_label(slot: int) -> str:
-    """"Thread 1", "Thread 2"."""
+    """"Thread 1", "Thread 2", "Thread 3"."""
     return f"Thread {slot}"
 
 
@@ -91,7 +95,7 @@ def thread_prompt(slot: int, brief: str = "brief") -> str:
     return (THREAD_PROMPT if brief.strip() else THREAD_PROMPT_PLAIN).format(n=slot)
 
 
-def proposed_text(slot: int | None, limit: int = 2) -> str:
+def proposed_text(slot: int | None, limit: int) -> str:
     """What ``open_thread`` answers: the slot the thread would take, or (``None``) that the limit is reached."""
     if slot is None:
         return f"Proposed; {_open_count(limit)} open, so the person picks one to close before it starts."

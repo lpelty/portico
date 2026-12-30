@@ -702,14 +702,15 @@ def test_default_spaces_folder_keeps_refresh_and_remove(tmp_path: Path) -> None:
 
 
 def test_threads_max_defaults_to_2_and_is_bounded(tmp_path: Path) -> None:
-    # v0.16: 0 turns threads off; more than two is not v0.16.
+    # v0.16: 0 turns threads off. v0.38.1 (PORT-178): up to three beside Main; the default stays two.
     assert Config().threads.max == 2
     path = tmp_path / "config.toml"
-    path.write_text("[threads]\nmax = 0\n")
-    assert load_config(path).threads.max == 0
-    for bad in ("-1", "3"):
+    for good in (0, 1, 2, 3):
+        path.write_text(f"[threads]\nmax = {good}\n")
+        assert load_config(path).threads.max == good
+    for bad in ("-1", "4", "12"):
         path.write_text(f"[threads]\nmax = {bad}\n")
-        with pytest.raises(ConfigError, match="threads.max"):
+        with pytest.raises(ConfigError, match=r"threads\.max: .*0 to 3"):
             load_config(path)
     path.write_text("[threads]\nmaximum = 1\n")
     with pytest.raises(ConfigError, match="threads.maximum"):

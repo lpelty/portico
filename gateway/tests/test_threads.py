@@ -57,7 +57,7 @@ from portico_gateway.plugins import Plugins
 from portico_gateway.server import RENEW_NOT_LOGGED, GatewayServer, MainChatCallbacks, for_app, with_attachments
 from portico_gateway.state import ProposalRecord, StateDir
 from portico_gateway.status import describe
-from portico_gateway.threads import MAIN_PROMPT, limit_message, proposed_text, thread_prompt
+from portico_gateway.threads import MAIN_PROMPT, limit_message, peer_label, peers_prompt, proposed_text, thread_prompt
 from tests.conftest import Block, Pause, fake_result, make_config
 from tests.test_server import attach, ws_url
 from tests.test_sessions import start_server
@@ -184,15 +184,18 @@ def test_capability_by_config(tmp_path: Path) -> None:
     path.write_text("[threads]\nmax = 1\n")
     assert load_config(path).threads.max == 1
     path.write_text("[threads]\nmax = 3\n")
+    assert load_config(path).threads.max == 3
+    path.write_text("[threads]\nmax = 4\n")
     with pytest.raises(ConfigError) as e:
         load_config(path)
-    assert "threads.max" in str(e.value)
+    assert "threads.max" in str(e.value) and "0 to 3" in str(e.value)
     assert "threads" in e.value.keys
 
 
 def test_hello_carries_threads_max() -> None:
     assert hello_for(make_config(presentation="single"), "e", "0.16.0").threads_max == 2
     assert hello_for(make_config(presentation="single", threads={"max": 1}), "e", "0.16.0").threads_max == 1
+    assert hello_for(make_config(presentation="single", threads={"max": 3}), "e", "0.16.0").threads_max == 3
     assert hello_for(make_config(presentation="single", threads={"max": 0}), "e", "0.16.0").threads_max is None
     assert hello_for(make_config(presentation="multiple"), "e", "0.16.0").threads_max is None
 
@@ -338,11 +341,14 @@ def thread_notices(frames: list[ServerMessage], chat: int) -> list[str]:
 
 
 def test_proposed_text() -> None:
-    assert proposed_text(1) == "Proposed as Thread 1; it opens if the person starts it."
-    assert proposed_text(None) == "Proposed; two threads are open, so the person picks one to close before it starts."
+    assert proposed_text(1, 2) == "Proposed as Thread 1; it opens if the person starts it."
+    assert proposed_text(None, 2) == "Proposed; two threads are open, so the person picks one to close before it starts."
     assert proposed_text(None, 1) == "Proposed; a thread is open, so the person picks one to close before it starts."
     assert limit_message(2) == "two threads are open; close one to start another"
     assert limit_message(1) == "a thread is open; close it to start another"
+    assert proposed_text(3, 3) == "Proposed as Thread 3; it opens if the person starts it."
+    assert proposed_text(None, 3) == "Proposed; three threads are open, so the person picks one to close before it starts."
+    assert limit_message(3) == "three threads are open; close one to start another"
     assert thread_prompt(2) == (
         "This is Thread 2, opened from the person's main conversation for the brief below. "
         "Work on it here; the person answers here."
@@ -356,12 +362,12 @@ async def test_the_tool_answers_and_refuses() -> None:
 
         async def on_open_thread(self, brief: str, files: list[str]) -> str:
             self.calls.append((brief, files))
-            return "Not proposed: gone.md isn't a file." if "gone.md" in files else proposed_text(1)
+            return "Not proposed: gone.md isn't a file." if "gone.md" in files else proposed_text(1, 2)
 
     owner = Owner()
     tool = build_thread_tool(owner)
     ok = await tool.handler({"brief": BRIEF, "files": ["pricing.html"]})
-    assert ok == {"content": [{"type": "text", "text": proposed_text(1)}]}
+    assert ok == {"content": [{"type": "text", "text": proposed_text(1, 2)}]}
     refused = await tool.handler({"brief": BRIEF, "files": ["gone.md"]})
     assert refused["is_error"] is True
     empty = await tool.handler({"brief": "  "})
@@ -571,6 +577,84 @@ async def test_limit_copy_at_max_1(
         err = await recv(conn)
         assert isinstance(err, Error) and err.code == "thread.limit" and err.id == "req-2"
         assert err.message == "a thread is open; close it to start another"
+    finally:
+        await conn.close()
+
+
+async def test_a_third_thread_opens_at_max_3_and_a_fourth_is_refused(
+    state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
+) -> None:
+    srv = await threads_server(state_dir, factory, servers, log_prompt=LOG, threads={"max": 3})
+    conn = await attach_threads(srv)
+    try:
+        main = await new_chat(conn, folder)
+        for n in (1, 2, 3):
+            answer, frame = await propose(srv, main, conn, use=f"tu-{n}")
+            assert answer == f"Proposed as Thread {n}; it opens if the person starts it."
+            await start_thread(conn, main, frame.proposal, id=f"req-{n}")
+        opened = srv.registry.open_threads()
+        assert [(t.thread.slot, t.thread.label) for t in opened if t.thread] == [
+            (1, "Thread 1"), (2, "Thread 2"), (3, "Thread 3"),
+        ]
+        # Main's agent and the person are each told the limit, with the config's number.
+        answer, frame = await propose(srv, main, conn, use="tu-4")
+        assert answer == "Proposed; three threads are open, so the person picks one to close before it starts."
+        await conn.send(dump(ThreadStart(ts=TS, id="req-4", chat=main, proposal=frame.proposal)))
+        err = await recv(conn)
+        assert isinstance(err, Error) and err.code == "thread.limit" and err.id == "req-4"
+        assert err.message == "three threads are open; close one to start another"
+        # One the person opens themselves is refused the same way.
+        await conn.send(dump(ThreadStart(ts=TS, id="req-5", chat=main)))
+        err = await recv(conn)
+        assert isinstance(err, Error) and err.code == "thread.limit" and err.id == "req-5"
+        assert err.message == "three threads are open; close one to start another"
+        assert len(srv.registry.open_threads()) == 3
+        # Closing the second frees its slot: the next thread is Thread 2 again.
+        await conn.send(dump(ThreadStart(ts=TS, id="req-6", chat=main, proposal=frame.proposal, close=opened[1].number)))
+        got = await recv_until(conn, ThreadProposal, timeout=10)
+        new = srv.registry.get(got[-1].thread)  # type: ignore[attr-defined]
+        assert new.thread is not None and new.thread.slot == 2 and new.thread.label == "Thread 2"
+        assert [t.thread.slot for t in srv.registry.open_threads() if t.thread] == [1, 2, 3]
+        await recv_until(conn, TurnFinished)
+    finally:
+        await conn.close()
+
+
+def test_each_conversation_is_told_every_slot_of_the_limit() -> None:
+    for limit, named in ((1, ["Thread 1"]), (2, ["Thread 1", "Thread 2"]), (3, ["Thread 1", "Thread 2", "Thread 3"])):
+        told = peers_prompt("acme", "ab12", None, limit)
+        assert [f"Thread {n}" for n in (1, 2, 3) if f"Thread {n} is acme-ab12-thread-{n}" in told] == named
+    in_three = peers_prompt("acme", "ab12", 3, 3)
+    assert "Your peer name is acme-ab12-thread-3." in in_three
+    assert "Thread 1 is acme-ab12-thread-1, Thread 2 is acme-ab12-thread-2" in in_three and "Thread 3 is" not in in_three
+    assert peer_label("acme-ab12-thread-3", "acme") == "Thread 3"
+
+
+async def test_three_threads_open_before_a_restart_stay_open(
+    state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
+) -> None:
+    seed(state_dir, folder, threads=3).record_default_folder(str(folder.resolve()))
+    srv = await threads_server(state_dir, factory, servers, default_folder=str(folder), threads={"max": 3})
+    assert srv.startup_closes is None
+    assert [(t.number, t.thread.slot) for t in srv.registry.open_threads() if t.thread] == [(4, 1), (5, 2), (6, 3)]
+    assert srv.registry.free_slot(3) is None
+
+
+async def test_two_threads_open_before_the_limit_rose_stay_open_and_a_third_joins_them(
+    state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
+) -> None:
+    # A state folder written while the limit was two, read by a gateway whose limit is three.
+    seed(state_dir, folder, threads=2).record_default_folder(str(folder.resolve()))
+    srv = await threads_server(state_dir, factory, servers, default_folder=str(folder), threads={"max": 3})
+    assert srv.startup_closes is None
+    assert [(t.number, t.thread.slot) for t in srv.registry.open_threads() if t.thread] == [(4, 1), (5, 2)]
+    conn = await attach_threads(srv)
+    try:
+        await conn.send(dump(ThreadStart(ts=TS, id="req-1", chat=3)))
+        got = await recv_until(conn, ChatState)
+        new = [m for m in got if isinstance(m, ChatState) and m.id == "req-1"][0]
+        assert srv.registry.get(new.chat).thread.slot == 3  # type: ignore[union-attr]
+        assert srv.registry.get(new.chat).thread.label == "Thread 3"  # type: ignore[union-attr]
     finally:
         await conn.close()
 
@@ -870,12 +954,13 @@ async def test_max_zero_closes_open_threads(
         await conn.close()
 
 
-def test_a_thread_slot_is_1_or_2() -> None:
+def test_a_thread_slot_is_1_to_3() -> None:
     from pydantic import ValidationError
 
-    for slot in (0, 3):
+    for slot in (0, 4):
         with pytest.raises(ValidationError):
-            ThreadInfo(label="Thread 3", slot=slot, parent=1, brief=BRIEF, opened_at=TS)
+            ThreadInfo(label="Thread 4", slot=slot, parent=1, brief=BRIEF, opened_at=TS)
+    assert ThreadInfo(label="Thread 3", slot=3, parent=1, brief=BRIEF, opened_at=TS).slot == 3
 
 
 # --- Task 2, fix round 1 ------------------------------------------------------------

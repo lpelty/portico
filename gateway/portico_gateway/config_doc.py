@@ -158,7 +158,7 @@ KEY_DOCS: dict[str, KeyDoc] = {
     "board.enabled": KeyDoc("False leaves the Board out: the app shows no trace of it.", "enabled = true", scope="either"),
     "board.view": KeyDoc('The Board view that opens first, `"tasks"` or `"agents"`; the app remembers the person\'s own choice after that.', 'view = "tasks"', scope="either"),
     # --- threads ----------------------------------------------------------------------
-    "threads.max": KeyDoc("Threads open beside Main, 0 to 2; 0 turns threads off.", "max = 2", scope="either"),
+    "threads.max": KeyDoc("Threads open beside Main, 0 to 3; 0 turns threads off.", "max = 2", scope="either"),
     "threads.messages": KeyDoc(
         '`"allow"`: a message Main or a thread sends (to another session, or to one of its own subagents) is sent without a card. `"ask"`: every one waits for the person\'s yes on a card.',
         'messages = "allow"', scope="either",

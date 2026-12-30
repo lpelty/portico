@@ -6,7 +6,7 @@ import SwiftUI
 /// History row (v0.15, AN2), which opens the ended sessions in a popover.
 ///
 /// With threads on (v0.16 §9.6, AP4/AP5) the section is CONVERSATIONS: one
-/// flat list, Main, Thread 1, Thread 2, where the row you're in is the
+/// flat list, Main and each open thread, where the row you're in is the
 /// open card. With threads off it is the shipped single-session card.
 struct SessionSidebar: View {
     @EnvironmentObject private var model: AppModel

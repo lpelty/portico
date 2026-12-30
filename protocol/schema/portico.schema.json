@@ -11999,7 +11999,7 @@
     },
     "ThreadInfo": {
       "additionalProperties": false,
-      "description": "What makes a chat a thread (v0.16): opened from Main (``parent``) for ``brief``.\n\n``label`` is \"Thread 1\" or \"Thread 2\"; ``slot`` is its number, the key\nthat switches to it (a closed thread's slot is used again); ``files``\nare the paths it started with; ``opened_at`` when it was started.\n``brief`` is empty for a thread the person opened themselves (v0.28):\nnothing was sent to it, and it takes nothing from Main.",
+      "description": "What makes a chat a thread (v0.16): opened from Main (``parent``) for ``brief``.\n\n``label`` is \"Thread 1\" to \"Thread 3\"; ``slot`` is its number, the key\nthat switches to it (a closed thread's slot is used again); ``files``\nare the paths it started with; ``opened_at`` when it was started.\n``brief`` is empty for a thread the person opened themselves (v0.28):\nnothing was sent to it, and it takes nothing from Main.",
       "properties": {
         "brief": {
           "title": "Brief",
@@ -12026,7 +12026,7 @@
           "type": "integer"
         },
         "slot": {
-          "maximum": 2,
+          "maximum": 3,
           "minimum": 1,
           "title": "Slot",
           "type": "integer"

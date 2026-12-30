@@ -20,8 +20,17 @@ struct ThreadsPresentation: Equatable {
     /// since (§9.3): their rows say New reply.
     let newReplies: Set<Int>
 
+    /// The limit of a gateway that sends no `threads_max` (an older one, where two was the most).
+    static let defaultLimit = 2
+
+    /// A count as a sentence's first word: "One", "Two", "Three"; digits past nine.
+    static func countWord(_ count: Int) -> String {
+        let words = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
+        return (1...words.count).contains(count) ? words[count - 1] : "\(count)"
+    }
+
     init(
-        chats: [ChatSummary], current: Int?, limit: Int = 2, waiting: Set<Int> = [],
+        chats: [ChatSummary], current: Int?, limit: Int = ThreadsPresentation.defaultLimit, waiting: Set<Int> = [],
         closeFailures: [Int: CloseFailure] = [:], newReplies: Set<Int> = []
     ) {
         self.chats = chats
@@ -56,7 +65,7 @@ struct ThreadsPresentation: Equatable {
         chats.first { $0.chat == current }?.thread
     }
 
-    /// The sidebar's list (§9.6): Main, then Thread 1, Thread 2, always in
+    /// The sidebar's list (§9.6): Main, then the open threads by number, always in
     /// that order, so nothing moves when you switch. The conversation in
     /// `current` is the open row, drawn as its card.
     /// v0.26 (PORT-19): Main's row reads "<agent name> (Main)" when the
@@ -126,7 +135,7 @@ struct ThreadsPresentation: Equatable {
     static let goToThread = "Go to thread"
 
     /// A conversation's key spelled out for a tooltip: "Control-0" for
-    /// Main, "Control-1", "Control-2" for the threads (§9.2).
+    /// Main, "Control-1" and up for the threads (§9.2).
     static func keyName(slot: Int) -> String { "Control-\(slot)" }
 
     /// The confirm before closing a thread mid-turn.
@@ -267,7 +276,7 @@ struct ThreadRowPresentation: Equatable, Identifiable {
     let keyName: String
     /// The thread's last close was refused: the row says why.
     var closeFailure: CloseFailure? = nil
-    /// 0 for Main, 1 and 2 for the threads: the slot a click switches to.
+    /// 0 for Main, 1 and up for the threads: the slot a click switches to.
     var slot: Int = 0
     /// The conversation you're in: this row is drawn as the open card.
     var isOpen: Bool = false
@@ -310,7 +319,7 @@ struct ProposalPresentation: Equatable {
     enum Kind: Equatable {
         /// Start thread / Not now.
         case offer
-        /// Both slots taken: pick one to close (Close and start / Not now).
+        /// Every slot taken: pick one to close (Close and start / Not now).
         case atLimit
         case started
         case notStarted
@@ -467,7 +476,7 @@ extension AppModel {
     /// Main and the threads as the window shows them now.
     var threads: ThreadsPresentation {
         ThreadsPresentation(
-            chats: chats, current: shownChat, limit: hello?.threadsMax ?? 2,
+            chats: chats, current: shownChat, limit: hello?.threadsMax ?? ThreadsPresentation.defaultLimit,
             waiting: Set(openCards.filter { !$0.value.isEmpty }.keys), closeFailures: closeFailures,
             newReplies: newThreadReplies)
     }
@@ -497,7 +506,7 @@ extension AppModel {
         open(chat: main)
     }
 
-    /// Control-0 Main, Control-1 Thread 1, Control-2 Thread 2: that conversation, out of the
+    /// Control-0 Main, Control-1 Thread 1 and so on for each thread: that conversation, out of the
     /// document view if it had the window. An empty slot does nothing.
     func switchToConversation(slot: Int) {
         let target: Int?

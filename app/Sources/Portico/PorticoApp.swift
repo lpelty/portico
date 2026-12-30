@@ -249,7 +249,7 @@ struct PorticoApp: App {
                     Button(space.title) { model.openSpaceAt(index + 1) }
                         .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
                 }
-                // v0.16 §2.4: Main and the open threads take ⌃0–⌃2 (⌘ is the spaces').
+                // v0.16 §2.4: Main and the open threads take ⌃0 and ⌃1 up to the limit (⌃3 at most; ⌘ is the spaces').
                 let conversations = ThreadMenuItem.items(
                     threads: model.threads, threadsOn: model.threadsOn, agentName: model.hello?.brand.agentName)
                 if !conversations.isEmpty {
