@@ -70,12 +70,30 @@ enum Diagnostics {
         recorders = [:]
     }
 
-    /// Polls the switch on the main actor; a second call does nothing.
+    /// v0.37: keep the folder under its limit. The trace past its own limit is set aside as
+    /// `trace.1.log` (replacing the one before), then the oldest recordings and captures go.
+    /// The recordings being written are kept. Returns what was removed.
+    @discardableResult
+    static func keepUnderLimit(limit: Int = DiagnosticsStore.limit, traceLimit: Int = DiagnosticsStore.traceLimit) -> [URL] {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        let trace = (try? tracePath.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        if trace > traceLimit {
+            ScrollTrace.closeHandle()
+            DiagnosticsStore.rotateTrace(in: directory, limit: traceLimit)
+        }
+        return DiagnosticsStore.enforce(limit: limit, in: directory, keeping: Set(recorders.values.map(\.url)))
+    }
+
+    /// Polls the switch on the main actor; a second call does nothing. Every twentieth poll
+    /// (about a minute) also keeps the folder under its limit.
     static func start(pollEvery seconds: TimeInterval = 3) {
         guard poll == nil else { return }
         poll = Task { @MainActor in
+            var polls = 0
             while !Task.isCancelled {
                 refresh()
+                if polls % 20 == 0 { keepUnderLimit() }
+                polls += 1
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             }
         }

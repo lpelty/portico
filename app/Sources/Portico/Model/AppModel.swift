@@ -569,6 +569,14 @@ final class AppModel: ObservableObject {
     @Published var modelMenuRequests = 0
     /// Settings → MCP servers: the gateway's list and what is in flight.
     @Published var mcpServers = McpServersState()
+    /// v0.37: the diagnostics switch and record as the gateway last said; `nil` before it has.
+    @Published var diagnostics: DiagnosticsState?
+    /// Save a copy: the zip made while Settings is open, a copy in the making, and a failure's words.
+    @Published var diagnosticsSaved: URL?
+    @Published var diagnosticsSaving = false
+    @Published var diagnosticsSaveFailed: String?
+    /// When this run last captured the app's state.
+    @Published var lastCaptureAt: Date?
     /// Remove… asked first (ruling 11); `nil` when nothing is being asked.
     @Published var mcpRemoving: McpRemoveConfirmation?
     /// The Add sheet's request out, by id; `nil` when none.
@@ -1321,6 +1329,12 @@ final class AppModel: ObservableObject {
             if !hello.capabilities.contains(IdleState.capability) {
                 idleState = nil
             }
+            // v0.37: the switch as it stands, for the Help menu's tick before Settings is opened.
+            if hello.capabilities.contains(DiagnosticsState.capability) {
+                send(.diagnosticsGet(DiagnosticsGet(id: Self.requestId())))
+            } else {
+                diagnostics = nil
+            }
             // v0.36: a gateway without the Board has none, and the Board is not a place to be.
             if !hello.capabilities.contains(BoardSnapshot.capability) {
                 board = BoardState()
@@ -1642,6 +1656,9 @@ final class AppModel: ObservableObject {
 
         case .mcpServers(let list):
             applyMcpServers(list)
+
+        case .diagnosticsState(let state):
+            applyDiagnostics(state)
 
         case .pluginsState(let state):
             applyPluginsState(state)
@@ -2059,7 +2076,7 @@ final class AppModel: ObservableObject {
 
         case .hello, .chatList, .chatState, .chatHistory, .chatLive, .filesList, .filesRoots, .statusSet, .error,
             .contextUsage, .spendSummary, .idleState, .boardSnapshot, .boardTask, .boardCleared, .sessionRenewed, .filesResults, .configStale, .updateAvailable, .updateChecked, .sessionLogged, .servicesStatus,
-            .chatQueued, .chatQueue, .chatCommands, .viewerAct, .spacesList, .models, .threadProposal, .appCallResult, .mcpServers,
+            .chatQueued, .chatQueue, .chatCommands, .viewerAct, .spacesList, .models, .threadProposal, .appCallResult, .mcpServers, .diagnosticsState,
             .pluginsState, .pluginsDetails, .pluginsOptions, .deploymentMessage, .signinWait, .teamState, .teamResult, .teamShareDraft, .teamShareCard:
             break
         }

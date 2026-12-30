@@ -257,6 +257,19 @@ struct PorticoApp: App {
                     }
                 }
             }
+            // v0.37 (PORT-169): a menu and its shortcut still work when part of the window does not.
+            CommandGroup(after: .help) {
+                if model.diagnosticsOffered {
+                    Toggle(DiagnosticsPresentation.menuRecord, isOn: Binding(
+                        get: { model.diagnosticsRecording }, set: { model.setDiagnostics($0) }))
+                        .disabled(!model.diagnosticsReachable)
+                }
+                Button(DiagnosticsPresentation.menuCapture) { model.captureAppState() }
+                    .keyboardShortcut("d", modifiers: [.control, .option, .command])
+                if model.diagnosticsOffered {
+                    Button(DiagnosticsPresentation.menuSettings) { model.openSettings(at: .gateway) }
+                }
+            }
             CommandGroup(replacing: .appInfo) {
                 Button("About \(model.brand.name)") {
                     model.brand.showAboutPanel(version: Self.version)
