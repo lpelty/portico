@@ -232,6 +232,10 @@ class Chat:
         # command's empty turn or a log step does not count. Not persisted: a
         # chat with a session comes back ``restored`` and is never titled.
         self.sent_turn = False
+        # v0.38: the person answered a run's question here (``board.answer``). The conversation
+        # holds that question and its answer, so a thread is no longer one nothing was sent to.
+        # Not persisted: the record of it is a notice of this launch.
+        self.answered_run = False
         # v0.28: what a name is written from on request (``chat.retitle``): the
         # first message of this launch, the newest one and the newest reply's
         # start. Not persisted: after a restart it fills with the next turn.

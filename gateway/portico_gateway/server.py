@@ -734,6 +734,13 @@ def _answer_text(answer: CardAnswer) -> str | None:
     return text.strip() or None
 
 
+def run_answer_notice(card: CardAsk, said: str) -> str:
+    """The line a conversation keeps once a run's question was answered in it: who asked what, and the answer."""
+    asked = card.questions[0] if card.questions else None
+    name = (asked.header if asked is not None else None) or card.title or "Scheduled work"
+    return f"{name} asked: {asked.question if asked is not None else ''}\nYou answered: {said}"
+
+
 async def _never() -> bool:
     """A run with no process on record is never alive."""
     return False
@@ -2474,10 +2481,14 @@ class GatewayServer:
             # Nobody else puts the conversation back: no turn of its own was waiting on this card.
             turn = self._runs.get(chat.number)
             await self.set_state(chat, "working" if turn is not None and not turn.idle else "idle")
+        said = _answer_text(answer)
+        if said is not None and chat.ended is None and card.questions:
+            # The conversation keeps what was asked and what the person said: the card itself
+            # leaves no row (no tool asked it), and the answer goes to the run, not to the agent.
+            await self.emit(chat, ChatNotice(ts=_now(), chat=chat.number, text=run_answer_notice(card, said)))
         question = self.board.run_question(run)
         if withdrawn or question is None or question[0] != ask:
             return
-        said = _answer_text(answer)
         if said is None:
             self.board.run_placed(run, None)
         else:
@@ -4380,6 +4391,10 @@ class GatewayServer:
             f" scope={msg.scope}" if msg.scope else "")
         card = next((c for c in self.cards.open_cards(chat) if c.id == msg.id), None)
         self.cards.answer(chat.number, msg.id, msg)
+        if (chat.number, msg.id) in self._run_cards.values() and _answer_text(msg) is not None:
+            # v0.38: a run's question was answered here. Said before anything is awaited, so a
+            # ``thread.discard`` right behind this answer already finds the thread used.
+            chat.answered_run = True
         closing = CardAnswered(ts=_now(), chat=chat.number, id=msg.id)
         if card is not None and card.kind == "permission":
             # One permission unit (v0.3): the closing says what was decided,
@@ -5082,10 +5097,11 @@ class GatewayServer:
         """v0.28: take away an open thread nothing was sent to; no log step, nothing in History.
 
         ``thread.used`` once something was sent (a title, a turn or an engine
-        session says so): that thread closes with ``thread.close``.
+        session says so), or once a run's question was answered in it (v0.38):
+        that thread closes with ``thread.close``.
         """
         chat = self._open_thread(msg.chat)
-        if chat.sent_turn or chat.title is not None or chat.session_id is not None or self._busy(chat):
+        if chat.sent_turn or chat.title is not None or chat.session_id is not None or self._busy(chat) or chat.answered_run:
             raise ProtocolError("thread.used", USED_MESSAGE)
         await self._end_signin(chat)
         await self.cards.cancel_all(chat, "thread discarded", self.emit)

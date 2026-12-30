@@ -18,7 +18,7 @@ from websockets.asyncio.client import ClientConnection
 
 from portico_gateway.messages import (
     BoardAnswer, BoardSnapshot, BoardStop, BoardTaskChanged, BoardTaskRow, CardAnswer, CardAsk, CardCancel, ChatList,
-    ChatState, Error, MessageSend, SessionRenew, SessionRenewed, ThreadClose, ThreadStart, dump,
+    ChatNotice, ChatState, Error, MessageSend, SessionRenew, SessionRenewed, ThreadClose, ThreadDiscard, ThreadStart, dump,
 )
 from portico_gateway.server import GatewayServer
 from portico_gateway.state import StateDir
@@ -212,6 +212,55 @@ async def test_an_answer_the_person_typed_is_handed_over_as_typed(server: Gatewa
             await give(conn, card, "The one from March, not the newest")
             await eventually(lambda: row(server).state == "working")
             assert (await poll(server))["answer"] == "The one from March, not the newest"
+    finally:
+        await conn.close()
+
+
+async def test_the_conversation_keeps_a_record_of_the_question_and_the_answer(server: GatewayServer, folder: Path) -> None:
+    conn = await attach(server)
+    try:
+        with process() as p:
+            main = await asking(server, conn, folder, p)
+            card = await answer_in(conn, "main")
+            await give(conn, card, "Done")
+            notice = (await recv_until(conn, ChatNotice))[-1]
+            assert notice.chat == main and notice.seq is not None  # stamped: a replay of the conversation has it
+            assert notice.text == f"Inbox triage asked: {ASK['title']}\nYou answered: Done"
+    finally:
+        await conn.close()
+
+
+async def test_a_thread_that_answered_a_runs_question_is_not_discarded(server: GatewayServer, folder: Path) -> None:
+    conn = await attach(server)
+    try:
+        with process() as p:
+            await asking(server, conn, folder, p)
+            card = await answer_in(conn, "thread")
+            [thread] = server.registry.open_threads()
+            # The answer and the person leaving the thread, one right after the other.
+            await give(conn, card, "Done")
+            await conn.send(dump(ThreadDiscard(ts=TS, id="gone", chat=thread.number)))
+            assert (await refused(conn, "gone")).code == "thread.used"
+            assert server.registry.open_threads() == [thread]
+            await eventually(lambda: row(server).state == "working")
+            assert (await poll(server))["answer"] == "Done"
+    finally:
+        await conn.close()
+
+
+async def test_a_thread_whose_question_was_not_answered_can_still_be_discarded(server: GatewayServer, folder: Path) -> None:
+    conn = await attach(server)
+    try:
+        with process() as p:
+            await asking(server, conn, folder, p)
+            card = await answer_in(conn, "thread")
+            [thread] = server.registry.open_threads()
+            await conn.send(dump(CardAnswer(ts=TS, chat=card.chat, id=card.id, answer={"declined": "dismissed"})))
+            await eventually(lambda: row(server).can_answer)  # the question is back on the Board
+            await conn.send(dump(ThreadDiscard(ts=TS, id="gone", chat=thread.number)))
+            await eventually(lambda: server.registry.open_threads() == [])
+            got = await drain(conn, 0.2)
+            assert not any(isinstance(m, ChatNotice) for m in got)
     finally:
         await conn.close()
 

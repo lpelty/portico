@@ -2092,8 +2092,8 @@ row with the name.
 `chat` (the thread), `id`. Takes away an open thread nothing was sent to:
 it leaves the list and its slot, no log step runs and nothing is written
 to History. Answered with `chat.list`. Errors: `thread.not_open`,
-`thread.used` (something was sent to it, or a turn is running: it closes
-with `thread.close`).
+`thread.used` (something was sent to it, a turn is running, or v0.38 a
+run's question was answered in it: it closes with `thread.close`).
 
 ### `thread.dismiss` — `ThreadDismiss` *(app → gateway)*
 `chat` (Main's), `proposal`, `id`. "Not now": the proposal becomes
@@ -2456,7 +2456,13 @@ run offered (the person may always type another). The row then says
 `id`, then `chat.list`, as for a thread the person opened; the thread is
 empty but for the card, and stays open after it is answered. The person's
 answer on the card goes back to the run and the row returns to `working`;
-no model turn is spent and the conversation's agent is not involved. If
+no model turn is spent and the conversation's agent is not involved. The
+conversation keeps a record: a `chat.notice` whose text is the run's name,
+` asked: `, the question, a line break, `You answered: ` and the answer as
+it is handed to the run. From that answer on the thread is one something
+was sent to: `thread.discard` is refused with `thread.used`, and it closes
+with `thread.close`. The notice is of this gateway launch, as any notice
+is. If
 the card closes any other way before it is answered (the person dismissed
 or skipped it, its thread closed, Main was renewed, nobody was attached
 for the card's hold), the row says `can_answer` again and the run keeps

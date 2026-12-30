@@ -1083,6 +1083,34 @@ final class BoardTests: XCTestCase {
         XCTAssertFalse(model.isUnusedThread(chat: 4), "switching away must not take the run's question with it")
     }
 
+    private func threadAskedByARun() -> AppModel {
+        let (model, _) = runsModel(threads: 0)
+        var thread = Self.chat(4, slot: 1)
+        thread.title = nil
+        model.apply(.chatList(ChatList(chats: [Self.chat(3), thread])))
+        let question = Question(question: "Needs you to sign in", header: "Weekly metrics", options: [], multiSelect: false)
+        model.apply(.cardAsk(CardAsk(chat: 4, id: "card-run", kind: .question, title: "Weekly metrics", questions: [question])))
+        return model
+    }
+
+    func testAThreadThatAnsweredARunsQuestionIsKept() {
+        let model = threadAskedByARun()
+        model.answerCard(CardAnswer(chat: 4, id: "card-run", answer: ["answers": .object(["Needs you to sign in": .string("Done")])]))
+        XCTAssertEqual(model.openCards[4] ?? [], [])
+        XCTAssertFalse(model.isUnusedThread(chat: 4), "answered, and the gateway's record of it has not arrived yet")
+        // The gateway's record of the question and the answer is a line in the conversation.
+        model.apply(.cardAnswered(CardAnswered(chat: 4, id: "card-run")))
+        model.apply(.chatNotice(ChatNotice(chat: 4, text: "Weekly metrics asked: Needs you to sign in\nYou answered: Done")))
+        XCTAssertFalse(model.isUnusedThread(chat: 4))
+        XCTAssertEqual(model.transcripts[4]?.count, 1, "the thread holds what was asked and answered")
+    }
+
+    func testAThreadWhoseQuestionWasDismissedIsStillUnused() {
+        let model = threadAskedByARun()
+        model.answerCard(CardAnswer(chat: 4, id: "card-run", answer: ["declined": .string("dismissed")]))
+        XCTAssertTrue(model.isUnusedThread(chat: 4), "nothing was said in it: it goes when the person leaves it")
+    }
+
     // MARK: - v0.38 (PORT-151, PORT-152): what is drawn (DA2a, DA3, DA5)
 
     func testNarrowSectionsOrderAndWhatIsFolded() {

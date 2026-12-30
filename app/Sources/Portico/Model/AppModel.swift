@@ -299,6 +299,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var autoStartGateway: Bool = true
     /// Per chat, cards that were answered or cancelled: id → why (`answered`, or the cancel reason).
     @Published private(set) var closedCards: [Int: [String: String]] = [:]
+    /// v0.38: the conversations in which the person answered a question no
+    /// tool asked (a run's, put there by `board.answer`). Its card leaves no
+    /// row; the gateway's line recording it follows. Such a thread is not unused.
+    private(set) var answeredOwnQuestion: Set<Int> = []
     /// Per chat, whether `chat.live` has arrived since the last `chat.open`.
     @Published private(set) var live: Set<Int> = []
     /// The socket's state, for the status strip.
@@ -2242,6 +2246,9 @@ final class AppModel: ObservableObject {
         guard let card = openCards[answer.chat]?.first(where: { $0.id == answer.id }) else { return }
         send(.cardAnswer(answer))
         closeCard(chat: answer.chat, id: answer.id, why: Self.answeredMarker)
+        if card.kind == .question, card.toolUseId == nil, answer.answer["answers"] != nil {
+            answeredOwnQuestion.insert(answer.chat)
+        }
         // The row shows the answer at once; the gateway's `card.answered`
         // (and the tool's finish) confirm it.
         if card.kind == .permission, let toolUseId = card.toolUseId, let decision = Self.decision(for: answer) {
@@ -3270,6 +3277,7 @@ final class AppModel: ObservableObject {
         queued[chat] = nil
         transcripts[chat] = nil
         openCards[chat] = nil
+        answeredOwnQuestion.remove(chat)
         artifacts[chat] = nil
         current[chat] = nil
         viewerHistory[chat] = nil
@@ -3399,9 +3407,10 @@ extension AppModel {
     /// brief, nothing in its conversation, nothing typed or attached.
     func isUnusedThread(chat: Int) -> Bool {
         guard let summary = summary(of: chat), let info = summary.thread, summary.ended == nil else { return false }
-        // v0.38: a thread opened to answer a run's question holds its card and nothing else yet.
+        // v0.38: a thread opened to answer a run's question holds its card and nothing else yet;
+        // once answered there, it holds that question and its answer.
         return info.brief.isEmpty && ThreadName.name(summary) == nil && summary.state != .working
-            && (openCards[chat] ?? []).isEmpty
+            && (openCards[chat] ?? []).isEmpty && !answeredOwnQuestion.contains(chat)
             && (transcripts[chat] ?? []).isEmpty && draft(for: chat).isEmpty && (draftAttachments[chat] ?? []).isEmpty
             && !isSending(chat: chat)
     }
