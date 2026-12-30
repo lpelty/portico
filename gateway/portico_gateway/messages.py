@@ -60,6 +60,9 @@ BOARD_CAPABILITY = "board.v1"
 MCP_PLUGINS_CAPABILITY = "mcp.plugins.v1"
 # v0.37: Settings turns diagnostics on and off, deletes the record and adds to a capture.
 DIAGNOSTICS_CAPABILITY = "diagnostics.v1"
+# v0.37: the gateway emits ``mcp.signin`` (a card in the conversation when a server needs a
+# sign-in) to an app that lists it, and takes ``mcp.signin_dismiss`` and ``mcp.sign_in_cancel``.
+MCP_SIGNIN_CAPABILITY = "mcp.signin.v1"
 
 # v0.22: the capability an app lists when it can dock a message from the
 # deployment (``deployment.message``) above the message box. Only such an app
@@ -554,6 +557,20 @@ class McpSignIn(Envelope):
 
     type: Literal["mcp.sign_in"] = "mcp.sign_in"
     name: str
+
+
+class McpSignInCancel(Envelope):
+    """v0.37: stop a sign-in that is waiting on the browser. Answered with ``mcp.servers``."""
+
+    type: Literal["mcp.sign_in_cancel"] = "mcp.sign_in_cancel"
+    name: str
+
+
+class McpSigninDismiss(Envelope):
+    """v0.37: the person dismissed the sign-in card ``card``. Answered by the card's last ``mcp.signin``."""
+
+    type: Literal["mcp.signin_dismiss"] = "mcp.signin_dismiss"
+    card: str
 
 
 class McpSignOut(Envelope):
@@ -1958,6 +1975,33 @@ class McpServerRow(Strict):
     can_sign_out: bool
 
 
+class McpSigninServer(Strict):
+    """One server on a sign-in card."""
+
+    name: str
+    title: str
+    state: Literal["needs_auth", "signing_in", "signed_in", "failed"]
+
+
+class McpSignin(Envelope):
+    """v0.37 (``mcp.signin.v1``): a card in the conversation saying servers need a sign-in.
+
+    A stamped event of ``chat``. Sent again, whole, with the same ``card``
+    whenever a row changes; the app replaces the card it holds. ``more``:
+    servers that need a sign-in beyond the rows. ``after_tool``: the tool
+    call that failed for want of it; the card sits under that call.
+    ``dismissed``: the person closed it; the app removes it.
+    """
+
+    type: Literal["mcp.signin"] = "mcp.signin"
+    chat: int
+    card: str
+    servers: list[McpSigninServer]
+    more: int = 0
+    after_tool: str | None = None
+    dismissed: bool = False
+
+
 class DiagnosticsState(Envelope):
     """v0.37 (``diagnostics.v1``): the diagnostics switch and the record, as Settings shows them.
 
@@ -2253,6 +2297,7 @@ HistoryEvent = Annotated[
         StatusSet,
         ChatCompacted,
         ChatNotice,
+        McpSignin,
         AgentStarted,
         AgentProgress,
         AgentFinished,
@@ -2382,6 +2427,8 @@ CLIENT_TYPES: tuple[type[Envelope], ...] = (
     McpRemove,
     McpAdd,
     McpSignIn,
+    McpSignInCancel,
+    McpSigninDismiss,
     McpSignOut,
     McpToolPolicy,
     PluginsList,
@@ -2464,6 +2511,7 @@ SERVER_TYPES: tuple[type[Envelope], ...] = (
     ThreadProposal,
     TeamShareCard,
     DiagnosticsState,
+    McpSignin,
     McpServers,
     PluginsState,
     PluginsDetails,
@@ -2644,6 +2692,8 @@ def example_messages() -> dict[str, BaseModel]:
         McpRemove(ts=_TS, id="req-23", name="acme-tracker"),
         McpAdd(ts=_TS, id="req-24", name="acme-tracker", transport="http", url="https://mcp.acme.example/", where="user"),
         McpSignIn(ts=_TS, id="req-25", name="acme-calendar"),
+        McpSignInCancel(ts=_TS, id="req-64", name="acme-calendar"),
+        McpSigninDismiss(ts=_TS, id="req-65", card="signin-1"),
         McpSignOut(ts=_TS, id="req-26", name="acme-tracker"),
         McpToolPolicy(ts=_TS, id="req-27", server="acme-tracker", tool="update_task", policy="allow"),
         PluginsList(ts=_TS, id="req-30", available=True),
@@ -3008,6 +3058,18 @@ def example_messages() -> dict[str, BaseModel]:
             files=[f"{_FOLDER}/pricing.html"],
             state="started",
             thread=15,
+        ),
+        McpSignin(
+            ts=_TS,
+            chat=1,
+            seq=54,
+            card="signin-1",
+            servers=[
+                McpSigninServer(name="acme-calendar", title="Acme Calendar", state="needs_auth"),
+                McpSigninServer(name="acme-crm", title="Acme CRM", state="signed_in"),
+                McpSigninServer(name="acme-drive", title="Acme Drive", state="signing_in"),
+            ],
+            more=2,
         ),
         DiagnosticsState(
             ts=_TS,

@@ -216,7 +216,8 @@ from .images import ATTACHMENT_HEADER, NOT_IMAGE_NOTICE_KIND, image_blocks
 from .lifecycle import CommandFailed, run_lifecycle_command
 from .lifecycle import run_command as run_shell_command
 from .mcp_inventory import CliRunner, SubprocessCli, plugin_paths_for_engine, servers_for_engine
-from .mcp_settings import McpSettings, ToolPolicy, strip_url_queries
+from .mcp_settings import McpSettings, ToolPolicy, normalise_server, strip_url_queries
+from .mcp_signin import SigninCards
 from .plugin_settings import PluginSettings
 from .messages import (
     SIGNIN_CAPABILITY,
@@ -304,7 +305,11 @@ from .messages import (
     McpServers,
     McpReconnect,
     McpRemove,
+    MCP_SIGNIN_CAPABILITY,
     McpSignIn,
+    McpSignin,
+    McpSignInCancel,
+    McpSigninDismiss,
     McpSignOut,
     McpToggle,
     McpToolPolicy,
@@ -751,6 +756,12 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
         return None  # v0.12: an app that did not declare spaces.v1 cannot decode spaces.list
     if isinstance(msg, DeploymentMessage) and DEPLOYMENT_MESSAGE_CAPABILITY not in capabilities:
         return None  # v0.22: an app that cannot dock a message from the deployment is sent none
+    if MCP_SIGNIN_CAPABILITY not in capabilities:
+        # v0.37: an app that did not list mcp.signin.v1 cannot decode the card, live or in a history.
+        if isinstance(msg, McpSignin):
+            return None
+        if isinstance(msg, ChatHistory) and any(isinstance(e, McpSignin) for e in msg.events):
+            msg = msg.model_copy(update={"events": [e for e in msg.events if not isinstance(e, McpSignin)]})
     if isinstance(msg, SigninWait) and SIGNIN_CAPABILITY not in capabilities:
         return None  # v0.25: an app without signin.v1 shows no sign-in card
     if isinstance(msg, Models) and MODELS_CAPABILITY not in capabilities:
@@ -1453,7 +1464,13 @@ class GatewayServer:
             spawn=self._spawn,
             config_lock=self.claude_config_lock,
             reconnected=self.apps.engine_reconnected,
+            sign_in_changed=self._sign_in_changed,
         )
+        # v0.37: the cards saying a server needs a sign-in (``mcp.signin.v1``).
+        self.signin_cards = SigninCards(_now)
+        # How long, and how often, a session's first look waits for servers still connecting.
+        self.signin_settle = 2.0
+        self.signin_settle_tries = 5
         # v0.18 §3: plugins in Settings (``plugins.v1``).
         self.plugin_settings = PluginSettings(folder=self._probe_folder, cli=self.cli, lock=self.claude_config_lock)
         for type_name, handler in (
@@ -1467,6 +1484,8 @@ class GatewayServer:
             ("mcp.remove", self.on_mcp_remove),
             ("mcp.add", self.on_mcp_add),
             ("mcp.sign_in", self.on_mcp_sign_in),
+            ("mcp.sign_in_cancel", self.on_mcp_sign_in_cancel),
+            ("mcp.signin_dismiss", self.on_mcp_signin_dismiss),
             ("mcp.sign_out", self.on_mcp_sign_out),
             ("mcp.tool_policy", self.on_mcp_tool_policy),
             ("plugins.list", self.on_plugins_list),
@@ -2252,6 +2271,8 @@ class GatewayServer:
         self.registry.persist()
         await self._report_commands(chat, engine)
         await self._report_models(chat, engine)
+        # v0.37: its own task, so a slow server never holds a start.
+        self._spawn(self._signin_look(chat, engine, settle=True), name=f"portico-signin-{chat.number}")
         return engine
 
     async def _record_prompt(self, chat: Chat, chosen: SessionPrompt, final: Any, resuming: bool) -> None:
@@ -2586,9 +2607,13 @@ class GatewayServer:
             log.warning("chat %d: engine event for turn %s during turn %d; dropped", chat.number, turn, run.turn)
             return
         if not isinstance(event, TurnFinished):
+            failed_tool: str | None = None
             if isinstance(event, ToolStarted):
                 chat.started_tools[event.tool_use_id] = (event.tool, chat.mode)
             elif isinstance(event, ToolFinished):
+                started = chat.started_tools.get(event.tool_use_id)
+                if not event.ok and started is not None and started[0].startswith("mcp__"):
+                    failed_tool = started[0]
                 event = self._with_permission(chat, event)
             if run is not None:
                 if isinstance(event, ToolStarted):
@@ -2604,6 +2629,12 @@ class GatewayServer:
             if isinstance(event, ToolStarted):
                 self.apps.tool_started(chat, event)
             if isinstance(event, ToolFinished):
+                if failed_tool is not None and chat.engine is not None:
+                    # v0.37: a server's tool failed; if the server needs a sign-in, the card goes under the call.
+                    self._spawn(
+                        self._signin_look(chat, chat.engine, after_tool=event.tool_use_id, tool=failed_tool),
+                        name=f"portico-signin-{chat.number}",
+                    )
                 await self.apps.tool_finished(chat, event)
                 write = self._loose_writes.pop((chat.number, event.tool_use_id), None)
                 if write is not None and event.ok:
@@ -2639,6 +2670,8 @@ class GatewayServer:
         # Its own task: the engine is asked from inside its own event stream.
         if chat.engine is not None:
             self._spawn(self._report_context(chat, chat.engine), name=f"portico-context-{chat.number}")
+            # v0.37: a server that came to need a sign-in during the turn gets its card.
+            self._spawn(self._signin_look(chat, chat.engine), name=f"portico-signin-{chat.number}")
         if run.outcome == "done" and run.message is not None:
             # v0.28: the newest finished exchange, and the first one of this launch.
             first = chat.name_basis[0] if chat.name_basis else run.message
@@ -3440,6 +3473,65 @@ class GatewayServer:
     async def on_mcp_sign_in(self, msg: McpSignIn, conn: ServerConnection) -> None:
         await self._send(conn, await self.mcp_settings.sign_in(msg.name, msg.id))
 
+    async def on_mcp_sign_in_cancel(self, msg: McpSignInCancel, conn: ServerConnection) -> None:
+        await self._send(conn, await self.mcp_settings.cancel_sign_in(msg.name, msg.id))
+
+    async def on_mcp_signin_dismiss(self, msg: McpSigninDismiss, conn: ServerConnection) -> None:
+        await self._emit_signin(self.signin_cards.dismissed(msg.card))
+
+    # --- v0.37: the card when a server needs a sign-in ------------------------------
+
+    @staticmethod
+    def _signin_session(chat: Chat) -> int:
+        """Main and its threads are one session: a server's card shows once among them."""
+        return chat.thread.parent if chat.thread is not None else chat.number
+
+    async def _emit_signin(self, frames: list[McpSignin]) -> None:
+        for frame in frames:
+            try:
+                chat = self.registry.get(frame.chat)
+            except ProtocolError:
+                continue  # the chat is gone, and its card with it
+            await self.emit(chat, frame)
+
+    async def _sign_in_changed(self, name: str, state: str) -> None:
+        await self._emit_signin(self.signin_cards.changed(name, state))
+
+    async def _signin_look(
+        self, chat: Chat, engine: Engine, *, settle: bool = False, after_tool: str | None = None, tool: str | None = None
+    ) -> None:
+        """Ask ``engine`` which servers need a sign-in and emit the cards that follow.
+
+        ``settle``: a start's look waits a little while servers are still
+        connecting, so the ones that need a sign-in share one card. ``tool``
+        (with ``after_tool``): the server tool that has just failed. Never
+        raises: a card is never why a start or a turn fails.
+        """
+        try:
+            rows = await self.mcp_settings.rows_of(engine)
+            tries = self.signin_settle_tries if settle else 0
+            while rows is not None and tries > 0 and any(r.status == "pending" for r in rows):
+                tries -= 1
+                await asyncio.sleep(self.signin_settle)
+                if chat.engine is not engine:
+                    return
+                rows = await self.mcp_settings.rows_of(engine)
+            if rows is None or chat.engine is not engine or chat.ended is not None:
+                return
+            failed_server = None
+            if tool is not None:
+                for row in rows:
+                    if tool.startswith(f"mcp__{normalise_server(row.name)}__"):
+                        failed_server = row.name
+                        break
+            observed = [(r.name, r.title, r.status) for r in rows]
+            frames = self.signin_cards.observe(
+                self._signin_session(chat), chat.number, observed, after_tool=after_tool, failed_server=failed_server
+            )
+            await self._emit_signin(frames)
+        except Exception:
+            log.exception("chat %d: the sign-in card could not be worked out", chat.number)
+
     async def on_mcp_sign_out(self, msg: McpSignOut, conn: ServerConnection) -> None:
         self._spawn_mcp(msg, conn, self.mcp_settings.sign_out(msg.name, msg.id))
 
@@ -4166,6 +4258,7 @@ class GatewayServer:
             await self._report_artifacts(chat, run)
             await self.emit(chat, TurnFinished(ts=_now(), chat=chat.number, turn=run.turn, outcome="stopped"))
         chat.ended = _now()
+        self.signin_cards.session_ended(chat.number)  # v0.37: a session's cards end with it
         chat.logged = logged
         await self.set_state(chat, "stopped")
         # v0.16 (ruling 7): its pending proposals end with it, kept as "Not started"; threads stay open.
@@ -4565,6 +4658,7 @@ class GatewayServer:
             await self.emit(chat, TurnFinished(ts=_now(), chat=chat.number, turn=run.turn, outcome="stopped"))
         await self._return_queued(chat)
         chat.ended = _now()
+        self.signin_cards.session_ended(chat.number)  # v0.37: a session's cards end with it
         chat.logged = logged
         state = chat.set_state("stopped")
         self.registry.persist()

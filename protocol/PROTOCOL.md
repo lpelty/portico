@@ -1618,6 +1618,47 @@ can_toggle, can_remove, can_sign_out}`. `detail` is the status line:
 `account` is set only when the status carries one; it is never invented.
 `can_sign_out` is true when it is set, or for a connected http/sse server.
 
+### The sign-in card *(v0.37, `mcp.signin.v1`)*
+
+When a server that is turned on needs a sign-in, the gateway says so in
+the conversation. It sends `mcp.signin` only to an app whose `hello`
+listed `mcp.signin.v1`, and lists the capability itself when it takes the
+two requests below.
+
+The reference gateway asks a chat's engine for its servers' status when
+the engine starts (waiting a few seconds while servers are still
+connecting), after each turn, and when a tool of a server
+(`mcp__<server>__<tool>`) fails. A server has one card per session, where
+Main and its threads are one session. Several servers found at a
+session's first look share one card. A server turned off never has one.
+
+#### `mcp.signin` — `McpSignin`
+A stamped event of `chat` (it has a `seq` and is in `chat.history`).
+`card` (the card's id); `servers: [{name, title, state}]`, at most three,
+`state` one of `needs_auth`, `signing_in`, `signed_in`, `failed`; `more`
+(how many further servers need a sign-in, not listed); `after_tool?`
+(the `tool_use_id` of the call that failed for want of the sign-in: the
+card belongs directly under that call); `dismissed` (default `false`).
+
+It is sent again, whole, with the same `card` whenever a row changes: the
+app replaces the card it holds and does not add a second. With
+`dismissed: true` the app removes the card. Once every row is
+`signed_in` the card changes no more.
+
+The buttons on the card are existing requests: Sign in and Try again
+send `mcp.sign_in`.
+
+#### `mcp.sign_in_cancel` — `McpSignInCancel` *(app → gateway)*
+`name`, `id`. Stops a sign-in that is waiting on the browser; the card's
+row returns to `needs_auth`. Answered with `mcp.servers`. With no sign-in
+in flight it changes nothing.
+
+#### `mcp.signin_dismiss` — `McpSigninDismiss` *(app → gateway)*
+`card`, `id`. The person closed the card. Answered by `mcp.signin` for
+that card with `dismissed: true`. The server gets no further card in the
+session, except once, under a tool call that fails for want of its
+sign-in. An unknown `card` is ignored.
+
 ## Plugins *(v0.18)*
 
 Settings' Plugins tab lists the plugins installed for the agent and what

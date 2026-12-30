@@ -2329,6 +2329,7 @@
                 "chat.notice": "#/$defs/ChatNotice",
                 "chat.state": "#/$defs/ChatState",
                 "error": "#/$defs/Error",
+                "mcp.signin": "#/$defs/McpSignin",
                 "status.set": "#/$defs/StatusSet",
                 "text.delta": "#/$defs/TextDelta",
                 "tool.finished": "#/$defs/ToolFinished",
@@ -2384,6 +2385,9 @@
               },
               {
                 "$ref": "#/$defs/ChatNotice"
+              },
+              {
+                "$ref": "#/$defs/McpSignin"
               },
               {
                 "$ref": "#/$defs/AgentStarted"
@@ -3567,6 +3571,12 @@
         },
         {
           "$ref": "#/$defs/McpSignIn"
+        },
+        {
+          "$ref": "#/$defs/McpSignInCancel"
+        },
+        {
+          "$ref": "#/$defs/McpSigninDismiss"
         },
         {
           "$ref": "#/$defs/McpSignOut"
@@ -6012,6 +6022,68 @@
       "title": "McpSignIn",
       "type": "object"
     },
+    "McpSignInCancel": {
+      "additionalProperties": false,
+      "description": "v0.37: stop a sign-in that is waiting on the browser. Answered with ``mcp.servers``.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "mcp.sign_in_cancel",
+          "default": "mcp.sign_in_cancel",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "name"
+      ],
+      "title": "McpSignInCancel",
+      "type": "object"
+    },
     "McpSignOut": {
       "additionalProperties": false,
       "description": "v0.18: sign out of a server (``claude mcp logout``).",
@@ -6072,6 +6144,184 @@
         "name"
       ],
       "title": "McpSignOut",
+      "type": "object"
+    },
+    "McpSignin": {
+      "additionalProperties": false,
+      "description": "v0.37 (``mcp.signin.v1``): a card in the conversation saying servers need a sign-in.\n\nA stamped event of ``chat``. Sent again, whole, with the same ``card``\nwhenever a row changes; the app replaces the card it holds. ``more``:\nservers that need a sign-in beyond the rows. ``after_tool``: the tool\ncall that failed for want of it; the card sits under that call.\n``dismissed``: the person closed it; the app removes it.",
+      "properties": {
+        "after_tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "After Tool"
+        },
+        "card": {
+          "title": "Card",
+          "type": "string"
+        },
+        "chat": {
+          "title": "Chat",
+          "type": "integer"
+        },
+        "dismissed": {
+          "default": false,
+          "title": "Dismissed",
+          "type": "boolean"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "more": {
+          "default": 0,
+          "title": "More",
+          "type": "integer"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "servers": {
+          "items": {
+            "$ref": "#/$defs/McpSigninServer"
+          },
+          "title": "Servers",
+          "type": "array"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "mcp.signin",
+          "default": "mcp.signin",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat",
+        "ts",
+        "card",
+        "servers"
+      ],
+      "title": "McpSignin",
+      "type": "object"
+    },
+    "McpSigninDismiss": {
+      "additionalProperties": false,
+      "description": "v0.37: the person dismissed the sign-in card ``card``. Answered by the card's last ``mcp.signin``.",
+      "properties": {
+        "card": {
+          "title": "Card",
+          "type": "string"
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "mcp.signin_dismiss",
+          "default": "mcp.signin_dismiss",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "card"
+      ],
+      "title": "McpSigninDismiss",
+      "type": "object"
+    },
+    "McpSigninServer": {
+      "additionalProperties": false,
+      "description": "One server on a sign-in card.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "needs_auth",
+            "signing_in",
+            "signed_in",
+            "failed"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "state"
+      ],
+      "title": "McpSigninServer",
       "type": "object"
     },
     "McpToggle": {
@@ -7816,6 +8066,9 @@
         },
         {
           "$ref": "#/$defs/DiagnosticsState"
+        },
+        {
+          "$ref": "#/$defs/McpSignin"
         },
         {
           "$ref": "#/$defs/McpServers"

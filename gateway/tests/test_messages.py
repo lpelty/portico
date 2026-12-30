@@ -117,9 +117,12 @@ EXPECTED_KEYS = {
     "client.mcp.remove",
     "client.mcp.add",
     "client.mcp.sign_in",
+    "client.mcp.sign_in_cancel",
+    "client.mcp.signin_dismiss",
     "client.mcp.sign_out",
     "client.mcp.tool_policy",
     "server.diagnostics.state",
+    "server.mcp.signin",
     "server.mcp.servers",
     "client.plugins.list",
     "client.plugins.set_enabled",
@@ -190,7 +193,8 @@ def test_every_type_has_schema_def_and_example():
     # v0.35's idle.settings, idle.state; v0.35.2's update.check, update.checked
     # v0.36's board.stop, board.snapshot, board.task, board.cleared
     # v0.37's diagnostics.get, diagnostics.set, diagnostics.delete, diagnostics.capture, diagnostics.state
-    assert len(ex) == 140
+    # v0.37's mcp.sign_in_cancel, mcp.signin_dismiss, mcp.signin
+    assert len(ex) == 143
     assert set(ex) == EXPECTED_KEYS
 
 

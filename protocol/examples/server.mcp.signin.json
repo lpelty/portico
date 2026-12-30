@@ -1,0 +1,26 @@
+{
+  "card": "signin-1",
+  "chat": 1,
+  "dismissed": false,
+  "more": 2,
+  "seq": 54,
+  "servers": [
+    {
+      "name": "acme-calendar",
+      "state": "needs_auth",
+      "title": "Acme Calendar"
+    },
+    {
+      "name": "acme-crm",
+      "state": "signed_in",
+      "title": "Acme CRM"
+    },
+    {
+      "name": "acme-drive",
+      "state": "signing_in",
+      "title": "Acme Drive"
+    }
+  ],
+  "ts": "2026-10-27T12:00:00Z",
+  "type": "mcp.signin"
+}
