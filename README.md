@@ -318,17 +318,22 @@ want) instead of filling the composer.
 
 ### Session numbers
 
-Sessions are numbered by Portico's own counter, and a number is never
-handed out twice. The welcome names the number the next session will have
+Portico files every chat under its own counter, and that number is never
+handed out twice. The welcome names the number the next session will show
 ("Session 17"). A deployment that numbers its sessions itself sets
 `[sessions] next_number` to a command whose stdout is that number (one
 whole number above zero; stderr is ignored). The gateway runs it with
 `/bin/sh -c` when a new session starts (the first one, and each New), and
 once when it starts with no live session, for the welcome's title; so the
 command should read the number, not reserve it. It is given two seconds.
-If it fails, times out, prints anything else, or prints a number Portico
-has already passed, Portico uses its own counter and logs one line saying
-why. After a deployment's number, Portico's counter carries on from it.
+
+From v0.37 the session shows the number the command printed, whatever
+Portico's counter says: also a number below the counter, and one another
+session already shows. The number is taken when the session starts and
+does not change. A thread shows its Main session's number and the command
+is not run for it. If the command fails, times out or prints anything
+else, the session shows Portico's own number and one line in the log says
+why. Two sessions that show the same number stay two sessions everywhere.
 
 After every turn, and at start for a session that has no reading, the
 gateway reports how full the agent's context is (`context.usage`); when the agent summarizes earlier conversation to make
@@ -837,8 +842,8 @@ as automated (`CLAUDE_CODE_ENTRYPOINT=sdk-py`); a deployment whose start-up
 checks skip work when nobody is present can read `PORTICO_ATTENDED` to know
 someone is. Portico sets no Claude Code variable of its own.
 
-The same engines have `PORTICO_CHAT` set to their conversation's number,
-the one the app shows for it; a thread has its own number, not Main's. A
+The same engines have `PORTICO_CHAT` set to the number the app shows for
+their session; from v0.37 a thread has its Main session's number. A
 deployment that keeps its own session logs can name a log by it
 (`echo "$PORTICO_CHAT"` from the agent's shell), so the log's number and
 the number the person sees are the same. It is absent outside the app.

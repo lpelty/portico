@@ -140,7 +140,7 @@
 #   path = "~/projects"    ## required
 
 # [sessions]
-## A command whose output is the next session's number.
+## A command whose output is the number the next session shows.
 ## e.g. next_number = "my-tool next-session"  (not set by default)
 ## True fixes "Works in" to the deployment's folder.
 # lock_folder = false

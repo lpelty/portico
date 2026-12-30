@@ -2514,6 +2514,18 @@
           "default": null,
           "title": "Next Chat"
         },
+        "next_session": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Next Session"
+        },
         "seq": {
           "anyOf": [
             {
@@ -3293,6 +3305,18 @@
           ],
           "default": null,
           "title": "Parent"
+        },
+        "session_number": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Number"
         },
         "state": {
           "enum": [
@@ -5403,7 +5427,8 @@
             "local",
             "shipped",
             "core",
-            "account"
+            "account",
+            "plugin"
           ],
           "title": "Group",
           "type": "string"

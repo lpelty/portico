@@ -265,6 +265,9 @@ class Engine(Protocol):
     """
 
     chat: int
+    # v0.37: the number the session shows, which ``PORTICO_CHAT`` carries; the owner sets it
+    # before ``start``. ``None`` is ``chat``.
+    chat_shown: int | None
     turn: int
     session_id: str | None
     # How the engine decides on tool use; the owner sets it before ``start``
@@ -1680,6 +1683,7 @@ class SDKEngine:
 
     def __init__(self, chat: int = 0, init_timeout: float = 5.0) -> None:
         self.chat = chat
+        self.chat_shown: int | None = None
         self.turn = 0
         self.session_id: str | None = None
         self.permission_mode: PermissionMode = "default"
@@ -1744,7 +1748,7 @@ class SDKEngine:
                 plugin_paths=plugin_paths,
                 apps_host=self.apps_host,
                 claude_settings=self.claude_settings,
-                chat=self.chat,
+                chat=self.chat_shown or self.chat,
             )
         )
         await self._client.connect()

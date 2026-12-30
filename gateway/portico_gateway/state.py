@@ -124,6 +124,8 @@ class ChatRecord(BaseModel):
     ended: str | None = None
     logged: bool | None = None
     parent: int | None = None
+    # v0.37: the number the session shows, when the deployment gave one; ``chat`` stays its identity.
+    session_number: int | None = None
     compactions: int = 0
     context_percent: float | None = None
     # v0.35: where summarizing happens, on the same scale; and whether that scale is

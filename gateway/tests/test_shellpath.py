@@ -109,6 +109,17 @@ def test_an_engine_is_told_its_chats_number(tmp_path):
     assert os.environ.get(CHAT_ENV) is None
 
 
+def test_an_engine_is_told_the_number_its_session_shows():
+    """v0.37 (PORT-172): ``PORTICO_CHAT`` is the number shown, which the deployment's log takes."""
+    import inspect
+
+    from portico_gateway.engine import SDKEngine
+
+    engine = SDKEngine(chat=199)
+    assert engine.chat_shown is None
+    assert "chat=self.chat_shown or self.chat" in inspect.getsource(SDKEngine.start)
+
+
 def test_an_engine_for_no_chat_is_told_no_number(tmp_path):
     assert CHAT_ENV not in build_options(tmp_path, None, ["project"], PlainCallbacks()).env
 

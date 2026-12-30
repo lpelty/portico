@@ -273,7 +273,8 @@ async def test_preview_next_number_ignores_threads(
     )
     servers.append(srv)
     assert ran.exists(), "only a thread is live: the welcome's number is asked"
-    assert srv.chat_list().next_chat == 40
+    listing = srv.chat_list()
+    assert (listing.next_chat, listing.next_session) == (5, 40), "v0.37: the number shown, beside the identity"
 
 
 async def test_follow_default_folder_moves_main_not_a_thread(
@@ -446,17 +447,18 @@ async def test_start_opens_a_thread(
     conn = await attach_threads(srv)
     try:
         main = await new_chat(conn, folder)
-        assert main == 3
+        assert main == 1 and srv.registry.get(main).shown == 3
         await conn.send(dump(SessionMode(ts=TS, id="req-m", chat=main, mode="acceptEdits")))
         assert isinstance(await recv(conn), ChatState)
         _, frame = await propose(srv, main, conn, ["pricing.html"])
         counter.write_text("14")
         got = await start_thread(conn, main, frame.proposal, id="req-s")
         state, listing, started = got[0], got[1], got[2]
-        assert isinstance(state, ChatState) and state.state == "idle" and state.id == "req-s" and state.chat == 14
-        assert isinstance(listing, ChatList) and 14 in [c.chat for c in listing.chats]
-        assert isinstance(started, ThreadProposal) and started.state == "started" and started.thread == 14
-        thread = srv.registry.get(14)
+        assert isinstance(state, ChatState) and state.state == "idle" and state.id == "req-s" and state.chat == 2
+        assert isinstance(listing, ChatList) and 2 in [c.chat for c in listing.chats]
+        assert isinstance(started, ThreadProposal) and started.state == "started" and started.thread == 2
+        thread = srv.registry.get(2)
+        assert thread.shown == 3, "v0.37: a thread shows its Main's number and asks the deployment for none"
         assert thread.thread is not None
         assert thread.thread.label == "Thread 1" and thread.thread.slot == 1 and thread.thread.parent == main
         assert thread.thread.brief == BRIEF and thread.thread.files == [str(folder / "pricing.html")]
@@ -466,9 +468,9 @@ async def test_start_opens_a_thread(
         sends = [arg for call, arg in engine.calls if call == "send"]
         assert sends[0] == with_attachments(BRIEF, [str(folder / "pricing.html")])
         assert srv.registry.proposal(frame.proposal).state == "started"
-        assert srv.registry.proposal(frame.proposal).thread == 14
+        assert srv.registry.proposal(frame.proposal).thread == 2
         assert srv.registry.main() is srv.registry.get(main), "starting a thread never changes Main"
-        assert [m.turn for m in got if isinstance(m, TurnFinished) and m.chat == 14] == [1]
+        assert [m.turn for m in got if isinstance(m, TurnFinished) and m.chat == 2] == [1]
     finally:
         await conn.close()
 

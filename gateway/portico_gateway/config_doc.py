@@ -147,7 +147,7 @@ KEY_DOCS: dict[str, KeyDoc] = {
     "roots[].name": KeyDoc("The folder's name in the pane.", 'name = "projects"', scope="either"),
     "roots[].path": KeyDoc("An absolute path; a leading ~ is expanded.", 'path = "~/projects"', scope="either"),
     # --- sessions ---------------------------------------------------------------------
-    "sessions.next_number": KeyDoc("A command whose output is the next session's number.", 'next_number = "my-tool next-session"'),
+    "sessions.next_number": KeyDoc("A command whose output is the number the next session shows.", 'next_number = "my-tool next-session"'),
     "sessions.lock_folder": KeyDoc('True fixes "Works in" to the deployment\'s folder.', "lock_folder = false"),
     # --- board ------------------------------------------------------------------------
     "board.enabled": KeyDoc("False leaves the Board out: the app shows no trace of it.", "enabled = true", scope="either"),

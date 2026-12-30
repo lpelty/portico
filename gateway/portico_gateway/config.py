@@ -302,11 +302,12 @@ class FilesConfig(BaseModel):
 class SessionsConfig(BaseModel):
     """``[sessions]`` (v0.11): how sessions are numbered.
 
-    ``next_number`` is a command (``/bin/sh -c``) whose stdout is the next
-    session's number, run when a new session starts (and, for the
+    ``next_number`` is a command (``/bin/sh -c``) whose stdout is the number
+    the next session shows, run when a new session starts (and, for the
     welcome's title, when the gateway starts with no live session),
-    bounded by two seconds. A failure, or anything but a whole number at or
-    above Portico's own next number, falls back to Portico's counter.
+    bounded by two seconds. v0.37: the number is shown whatever Portico's
+    own counter says; a failure, or anything but a whole number above zero,
+    leaves the session showing Portico's own number.
     """
 
     model_config = ConfigDict(extra="forbid")

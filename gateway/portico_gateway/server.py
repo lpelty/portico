@@ -379,7 +379,7 @@ from .messages import (
 from .plugins import Plugins, RenewContext
 from .search import Runner, clean_hits, run_command, search_files
 from .services import ServiceMonitor, command_restart, command_status, hook_restart, hook_status
-from .session_numbers import NEXT_NUMBER_TIMEOUT, next_session_number
+from .session_numbers import NEXT_NUMBER_TIMEOUT, shown_number
 from .board import Board, BoardFeed, CloseCause, BoardTask, row as board_row, stop_targets
 from .state import PromptRecord, ProposalRecord, QuestionOutcome, ShareCardRecord, StateDir
 from .threads import (
@@ -2085,21 +2085,20 @@ class GatewayServer:
 
     def chat_list(self) -> ChatList:
         """The chats, and (v0.11) the number the next new session will have."""
-        return ChatList(ts=_now(), chats=self.registry.summaries(), next_chat=self.next_chat_number())
+        return ChatList(
+            ts=_now(), chats=self.registry.summaries(),
+            next_chat=self.registry.next_number, next_session=self._next_number_preview,
+        )
 
     # --- session numbers (v0.11, item 55) ---------------------------------------
 
-    def next_chat_number(self) -> int:
-        """The next session's number as the welcome shows it: the deployment's, read at start, unless already passed."""
-        own = self.registry.next_number
-        preview = self._next_number_preview
-        return preview if preview is not None and preview >= own else own
+    async def _new_session_number(self) -> int | None:
+        """The number a session starting now shows (v0.37): the deployment's ``[sessions] next_number``, else none (its own).
 
-    async def _new_session_number(self) -> int:
-        """The number a session starting now gets: the deployment's ``[sessions] next_number``, else Portico's."""
-        return await next_session_number(
-            self.config.sessions.next_number, self.registry.next_number, self.next_number_timeout
-        )
+        Asking uses up the number the welcome was shown at start: the next one is not known until asked again.
+        """
+        self._next_number_preview = None
+        return await shown_number(self.config.sessions.next_number, self.next_number_timeout)
 
     # --- the live session follows default_folder (v0.11, item 54) ---------------
 
@@ -2125,7 +2124,9 @@ class GatewayServer:
         changed = recorded is None or Path(recorded) != folder
         live = self.registry.main()
         if changed and live is not None and _resolved(live.folder) != folder:
-            following = self.registry.create(folder, parent=live.number, number=await self._new_session_number())
+            following = self.registry.create(
+                folder, parent=live.number, session_number=await self._new_session_number()
+            )
             live.ended = _now()
             live.logged = None
             await self.set_state(live, "stopped")
@@ -2134,7 +2135,7 @@ class GatewayServer:
             await self._dismiss_pending(live)
             self._close_at_start += self.registry.open_threads()
             await self.notice(
-                live, f"Session ended · the deployment's folder changed · continues in Session {following.number}"
+                live, f"Session ended · the deployment's folder changed · continues in Session {following.shown}"
             )
             await self.set_state(following, "idle")
             await self.notice(
@@ -2164,7 +2165,7 @@ class GatewayServer:
             return
         if self.registry.main() is not None:
             return
-        self._next_number_preview = await self._new_session_number()
+        self._next_number_preview = await shown_number(self.config.sessions.next_number, self.next_number_timeout)
 
     # --- engines --------------------------------------------------------------
 
@@ -2189,6 +2190,7 @@ class GatewayServer:
         chat.claude_login = signin_mod.claude_login(self.engine_environ)
         engine = self.engine_factory()
         engine.chat = chat.number
+        engine.chat_shown = chat.shown
         engine.permission_mode = chat.mode or self.config.permission_mode
         chosen = session_prompt(
             self.config.system_prompt,
@@ -2430,7 +2432,7 @@ class GatewayServer:
         """
         chat = self.registry.get(msg.chat)
         if chat.ended is not None:
-            raise ProtocolError("session.ended", f"session {chat.number} has ended")
+            raise ProtocolError("session.ended", f"session {chat.shown} has ended")
         if self._busy(chat) and not self._only_idle(chat):
             raise ProtocolError("chat.busy", "Change the model after this reply")
         value = None if msg.value in (None, "default") else msg.value
@@ -3758,11 +3760,11 @@ class GatewayServer:
             if main is not None:
                 raise ProtocolError(
                     "session.live",
-                    f"this deployment keeps one session at a time and session {main.number} is live; "
+                    f"this deployment keeps one session at a time and session {main.shown} is live; "
                     "end it with session.renew to start the next",
                 )
         await self._preflight()
-        chat = self.registry.create(folder, number=await self._new_session_number())
+        chat = self.registry.create(folder, session_number=await self._new_session_number())
         try:
             await self._start_engine(chat)
         except Exception as e:
@@ -4031,7 +4033,7 @@ class GatewayServer:
         if chat.thread is not None:
             raise ProtocolError("thread.renew", RENEW_MESSAGE)
         if chat.ended is not None:
-            raise ProtocolError("session.ended", f"session {chat.number} has already ended")
+            raise ProtocolError("session.ended", f"session {chat.shown} has already ended")
         self._check_can_send(chat, waits_for_idle=True)
         self._renewing.add(chat.number)
         self._spawn(self._renew_task(chat, msg, conn), name=f"portico-renew-{chat.number}")
@@ -4099,14 +4101,16 @@ class GatewayServer:
         await self.set_state(chat, "stopped")
         # v0.16 (ruling 7): its pending proposals end with it, kept as "Not started"; threads stay open.
         await self._dismiss_pending(chat)
-        following = self.registry.create(chat.folder, parent=chat.number, number=await self._new_session_number())
+        following = self.registry.create(
+            chat.folder, parent=chat.number, session_number=await self._new_session_number()
+        )
         # v0.11: what the person queued during the log step and is still held
         # was meant for the agent: it goes in the session that follows.
         held = self._queues.pop(chat.number, None)
         if held:
             self._queues[following.number] = held
             await self.broadcast(self._queue_frame(chat))
-        await self.notice(chat, f"Session ended · continues in Session {following.number}")
+        await self.notice(chat, f"Session ended · continues in Session {following.shown}")
         await self.set_state(following, "idle")
         if self.registry.models:
             # v0.15: the next session's menu, before its engine starts.
@@ -4182,7 +4186,7 @@ class GatewayServer:
         """
         chat = self.registry.get(msg.chat)
         if chat.ended is not None:
-            raise ProtocolError("session.ended", f"session {chat.number} has ended; log the session that followed it")
+            raise ProtocolError("session.ended", f"session {chat.shown} has ended; log the session that followed it")
         if not self.has_log_step():
             raise ProtocolError("session.cannot_log", "this deployment has no log step (no log_prompt, no plug-in on_renew)")
         self._check_can_send(chat, waits_for_idle=True)
@@ -4274,7 +4278,7 @@ class GatewayServer:
         except KeyError:
             raise ProtocolError("thread.proposal_unknown", f"no thread proposal {id} here") from None
         if record.chat != chat.number:
-            raise ProtocolError("thread.proposal_unknown", f"no thread proposal {id} in session {chat.number}")
+            raise ProtocolError("thread.proposal_unknown", f"no thread proposal {id} in session {chat.shown}")
         if record.state != "pending" or id in self._starting:
             raise ProtocolError("thread.proposal_resolved", f"thread proposal {id} was already {record.state}")
         return record
@@ -4373,7 +4377,8 @@ class GatewayServer:
             label=thread_label(slot), slot=slot, parent=main.number, brief=record.brief if record else "",
             files=list(record.files) if record else [], opened_at=_now(),
         )
-        thread = self.registry.create(main.folder, parent=main.number, number=await self._new_session_number(), thread=info)
+        # v0.37: a thread shows its Main's number and uses up none of the deployment's.
+        thread = self.registry.create(main.folder, parent=main.number, thread=info, session_number=main.shown)
         thread.mode = main.mode
         state = thread.set_state("idle")
         self.registry.persist()
@@ -4734,7 +4739,7 @@ class GatewayServer:
         """
         chat = self.registry.get(msg.chat)
         if chat.ended is not None:
-            raise ProtocolError("session.ended", f"session {chat.number} has ended")
+            raise ProtocolError("session.ended", f"session {chat.shown} has ended")
         if chat.engine is not None:
             await chat.engine.set_permission_mode(msg.mode)
         chat.mode = msg.mode
@@ -5126,7 +5131,7 @@ class GatewayServer:
     def _check_can_send(self, chat: Chat, waits_for_idle: bool = False) -> None:
         """Refuse what cannot go now; ``waits_for_idle`` (a log step, New) is not refused for an idle summary (v0.35)."""
         if chat.ended is not None:
-            raise ProtocolError("session.ended", f"session {chat.number} has ended; send to the session that followed it")
+            raise ProtocolError("session.ended", f"session {chat.shown} has ended; send to the session that followed it")
         if self._busy(chat) and not (waits_for_idle and self._only_idle(chat)):
             raise ProtocolError("chat.busy", f"a turn is already running in chat {chat.number}")
 

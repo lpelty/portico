@@ -576,7 +576,7 @@ An absolute path; a leading ~ is expanded.
 
 ### `sessions.next_number`
 
-A command whose output is the next session's number.
+A command whose output is the number the next session shows.
 
 - **Type:** text (optional) · **Default:** `not set`
 - **Example:** `next_number = "my-tool next-session"`

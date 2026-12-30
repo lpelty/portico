@@ -205,6 +205,10 @@ class ChatSummary(Strict):
     ended: str | None = None
     logged: bool | None = None
     parent: int | None = None
+    # v0.37: the number to show for this session, when it is not ``chat``: the deployment's
+    # ``[sessions] next_number`` as printed when the session started, or for a thread its
+    # parent's. Two chats may show one number; ``chat`` alone addresses a chat.
+    session_number: int | None = None
     compactions: int = 0
     # v0.35: a share of the model's whole context window (before, of the room left
     # before the next summary); ``context_compact_percent`` is where summarizing
@@ -1012,6 +1016,9 @@ class ChatList(Envelope):
     # v0.11: the number the next new session will have, so the welcome
     # names it ("Session 42") before it exists. Absent from an older gateway.
     next_chat: int | None = None
+    # v0.37: the number the next new session will show, when the deployment gave one at
+    # start; ``next_chat`` is then only the identity it will get.
+    next_session: int | None = None
 
 
 class ChatState(Envelope):

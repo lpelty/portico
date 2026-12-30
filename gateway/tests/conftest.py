@@ -160,6 +160,7 @@ class FakeEngine:
 
     def __init__(self, chat: int = 0, session_id: str = "fake-session", late_session: bool = False) -> None:
         self.chat = chat
+        self.chat_shown: int | None = None
         self.turn = 0
         self.session_id: str | None = None
         self.permission_mode = "default"
