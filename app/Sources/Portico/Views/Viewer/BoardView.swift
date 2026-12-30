@@ -354,7 +354,8 @@ private struct BoardMark: View {
         case .working: Theme.working
         case .done: Theme.working
         case .failed: Theme.deny
-        case .stopped, .ended: Theme.text3
+        case .stopped: Theme.text3
+        case .ended: Theme.text2  // the secondary text colour, never red (rule 38)
         }
     }
 }
@@ -569,7 +570,7 @@ private struct BoardTaskCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(task.name). \(BoardPresentation.line(task)). \(model.boardOwner(task))")
+            .accessibilityLabel("\(task.name). \(BoardPresentation.line(task, brand: model.brand.name)). \(model.boardOwner(task))")
             .accessibilityHint("Opens the task")
             goToConversation
         }
@@ -592,7 +593,7 @@ private struct BoardTaskCard: View {
     private var line: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             BoardMark(mark: mark)
-            Text(BoardPresentation.line(task))
+            Text(BoardPresentation.line(task, brand: model.brand.name))
                 .scaledFont(12)
                 .foregroundStyle(mark == .needsYou ? Theme.wait : mark == .failed ? Theme.deny : Theme.text2)
                 .boardCardRows()
@@ -713,7 +714,7 @@ private struct BoardTaskPage: View {
             Text(task.name).scaledFont(20, weight: .semibold).foregroundStyle(Theme.text)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 BoardMark(mark: BoardPresentation.mark(task))
-                Text(BoardPresentation.stateLine(task)).scaledFont(13).foregroundStyle(Theme.text2)
+                Text(BoardPresentation.stateLine(task, brand: model.brand.name)).scaledFont(13).foregroundStyle(Theme.text2)
             }
             Text(BoardPresentation.metaLine(task, owner: model.boardOwner(task), now: now))
                 .scaledFont(12)
@@ -838,7 +839,7 @@ private struct BoardAgentLine: View {
 
     private var spoken: String {
         var parts = [agent.description, BoardPresentation.kind(agent)]
-        if let detail = BoardPresentation.detail(agent) { parts.append(detail) }
+        if let detail = BoardPresentation.detail(agent, brand: model.brand.name) { parts.append(detail) }
         if let time = BoardPresentation.time(agent, now: now) { parts.append(time) }
         return parts.joined(separator: ", ")
     }
@@ -854,7 +855,7 @@ private struct BoardAgentLine: View {
 
     @ViewBuilder
     private var detail: some View {
-        if let words = BoardPresentation.detail(agent), !words.isEmpty {
+        if let words = BoardPresentation.detail(agent, brand: model.brand.name), !words.isEmpty {
             Text(words)
                 .scaledFont(12)
                 .foregroundStyle(agent.state == .failed ? Theme.deny : Theme.text3)

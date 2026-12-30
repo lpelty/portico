@@ -76,6 +76,9 @@ TaskState = Literal["needs_you", "working", "finished"]
 Outcome = Literal["done", "failed", "stopped", "ended"]
 # Why a conversation's engine is being closed: the person's doing, or not.
 CloseCause = Literal["stopped", "ended"]
+# v0.37: why work ``ended`` without the person, where the gateway saw why: it was stopping or
+# had restarted (``restart``), or the conversation's engine went away by itself (``engine``).
+EndedWhy = Literal["restart", "engine"]
 
 OPEN: frozenset[str] = frozenset({"working", "needs_you"})
 # A failed agent's reason and an ask's title, in a few words.
@@ -108,6 +111,8 @@ class BoardAgent:
     workflow_id: str | None = None
     # A failed agent's reason, in a few words.
     reason: str | None = None
+    # v0.37: why it ``ended``, where that was seen (``EndedWhy``); none for every other end.
+    ended_why: str | None = None
 
     @property
     def open(self) -> bool:
@@ -133,6 +138,8 @@ class BoardTask:
     ended: str | None = None
     # The agent whose step was reported last.
     last_stepped: str | None = None
+    # v0.37: why the workflow ``ended``, as on an agent.
+    workflow_why: str | None = None
 
     @property
     def state(self) -> TaskState:
@@ -152,6 +159,19 @@ class BoardTask:
             if outcome in ends:
                 return outcome  # type: ignore[return-value]
         return "done"
+
+    @property
+    def ended_why(self) -> str | None:
+        """Why a task whose outcome is ``ended`` ended, where that was seen: a restart before a lost engine."""
+        if self.outcome != "ended":
+            return None
+        seen = {a.ended_why for a in self.agents.values() if a.state == "ended"}
+        if self.workflow_outcome == "ended":
+            seen.add(self.workflow_why)
+        for why in ("restart", "engine"):
+            if why in seen:
+                return why
+        return None
 
     @property
     def line(self) -> str | None:
@@ -195,6 +215,8 @@ class Board:
         self._turns: dict[tuple[int, int], str] = {}
         self._person_stops: set[tuple[int, str]] = set()  # (chat, agent or workflow id) the person asked to stop
         self._closing: dict[int, CloseCause] = {}
+        # v0.37: why each closing engine is closing, when the gateway knows (``EndedWhy``).
+        self._closing_why: dict[int, str | None] = {}
         self._dirty: dict[str, None] = {}
         self._gone: list[str] = []
 
@@ -252,16 +274,18 @@ class Board:
         self._workflows[(chat, workflow_id)] = task.id
         self._changed(task, save=True)
 
-    def workflow_finished(self, chat: int, workflow_id: str, outcome: str, *, ts: str) -> None:
+    def workflow_finished(self, chat: int, workflow_id: str, outcome: str, *, ts: str, why: str | None = None) -> None:
         task = self._tasks.get(self._workflows.get((chat, workflow_id), ""))
         if task is None or not task.workflow_open:
             return
         final = self._outcome(chat, outcome, workflow_id, None)
+        said = self._why(chat, final, why)
         for agent in task.agents.values():
             if agent.open and agent.workflow_id == workflow_id:
-                self._end(task, agent, final, None, ts)
+                self._end(task, agent, final, None, ts, said)
         task.workflow_open = False
         task.workflow_outcome = final
+        task.workflow_why = said
         self._settle(task, ts)
         self._changed(task, save=True)
 
@@ -326,14 +350,18 @@ class Board:
         task.agents[agent_id].model = model
         self._changed(task, save=False)
 
-    def finished(self, chat: int, agent_id: str, outcome: str, *, ts: str, summary: str | None = None) -> None:
+    def finished(
+        self, chat: int, agent_id: str, outcome: str, *, ts: str, summary: str | None = None, why: str | None = None
+    ) -> None:
+        """An agent ended. ``why``: what the caller saw of an end without the person (``EndedWhy``)."""
         task = self.task_of(chat, agent_id)
         if task is None:
             return
         agent = task.agents[agent_id]
         if not agent.open:
             return  # the first end stands
-        self._end(task, agent, self._outcome(chat, outcome, agent_id, agent), summary, ts)
+        final = self._outcome(chat, outcome, agent_id, agent)
+        self._end(task, agent, final, summary, ts, self._why(chat, final, why))
         self._settle(task, ts)
         self._changed(task, save=True)
 
@@ -374,12 +402,17 @@ class Board:
         """The engine refused to stop these: whatever ends them later was not the person."""
         self._person_stops.difference_update((chat, i) for i in ids)
 
-    def closing(self, chat: int, cause: CloseCause) -> None:
-        """``chat``'s engine is about to be closed; until ``closed``, its ``stopped`` ends are ``cause``."""
+    def closing(self, chat: int, cause: CloseCause, why: str | None = None) -> None:
+        """``chat``'s engine is about to be closed; until ``closed``, its ``stopped`` ends are ``cause``.
+
+        ``why`` (v0.37): with ``ended``, why the gateway is closing it, when that is a restart.
+        """
         self._closing[chat] = cause
+        self._closing_why[chat] = why
 
     def closed(self, chat: int) -> None:
         self._closing.pop(chat, None)
+        self._closing_why.pop(chat, None)
         self._person_stops = {key for key in self._person_stops if key[0] != chat}
 
     def clear_finished(self, chat: int | None = None) -> list[str]:
@@ -416,9 +449,9 @@ class Board:
             task.asks.clear()
             for agent in task.agents.values():
                 if agent.open:
-                    agent.state, agent.ended, changed = "ended", now, True
+                    agent.state, agent.ended, agent.ended_why, changed = "ended", now, "restart", True
             if task.workflow_open:
-                task.workflow_open, task.workflow_outcome, changed = False, "ended", True
+                task.workflow_open, task.workflow_outcome, task.workflow_why, changed = False, "ended", "restart", True
             if task.ended is None:
                 task.ended, changed = now, True
             self._tasks[task.id] = task
@@ -458,6 +491,14 @@ class Board:
             seen = task.agents.get(seen.parent)
         return "stopped" if any((chat, owner) in self._person_stops for owner in owners) else "ended"
 
+    def _why(self, chat: int, final: str, seen: str | None) -> str | None:
+        """Why an end that came out ``ended`` happened: the closing gateway's reason, else what the caller saw."""
+        if final != "ended":
+            return None
+        if chat in self._closing:
+            return self._closing_why.get(chat)
+        return seen
+
     def _new_id(self, base: str) -> str:
         """``base``, or ``base.2``, ``base.3``… when a task kept from an earlier launch already has it."""
         task_id, n = base, 1
@@ -466,8 +507,11 @@ class Board:
             task_id = f"{base}.{n}"
         return task_id
 
-    def _end(self, task: BoardTask, agent: BoardAgent, outcome: Outcome, summary: str | None, ts: str) -> None:
+    def _end(
+        self, task: BoardTask, agent: BoardAgent, outcome: Outcome, summary: str | None, ts: str, why: str | None = None
+    ) -> None:
         agent.state, agent.ended = outcome, ts
+        agent.ended_why = why if outcome == "ended" else None
         agent.reason = _clip(summary) if outcome == "failed" else None
         for card_id in [c for c, (asker, _) in task.asks.items() if asker == agent.id]:
             del task.asks[card_id]
@@ -529,11 +573,11 @@ class BoardFeed:
             if details is not None:
                 board.model(chat, event.id, details.detail(event.id)[0])
         elif isinstance(event, AgentFinished):
-            board.finished(chat, event.id, event.outcome, ts=event.ts, summary=event.summary)
+            board.finished(chat, event.id, event.outcome, ts=event.ts, summary=event.summary, why=self._lost(details))
         elif isinstance(event, WorkflowStarted):
             board.workflow_started(chat, event.turn, event.id, event.name, ts=event.ts)
         elif isinstance(event, WorkflowFinished):
-            board.workflow_finished(chat, event.id, event.outcome, ts=event.ts)
+            board.workflow_finished(chat, event.id, event.outcome, ts=event.ts, why=self._lost(details))
         elif isinstance(event, ToolStarted):
             if event.agent_id:
                 owners = self._call_owner.setdefault(chat, {})
@@ -555,6 +599,11 @@ class BoardFeed:
             for call in [c for c, card in waiting.items() if card.id == event.id]:
                 del waiting[call]
             board.answered(chat, event.id or "")
+
+    @staticmethod
+    def _lost(details: AgentDetails | None) -> str | None:
+        """``engine`` when these ends come from an engine that went away by itself (v0.37)."""
+        return "engine" if getattr(details, "engine_lost", False) else None
 
     def closed(self, chat: int) -> None:
         """``chat``'s engine is gone: forget what was kept for it."""
@@ -597,6 +646,7 @@ def row(task: BoardTask, *, owner_closed: bool = False, engine_alive: bool = Tru
         owner_closed=owner_closed,
         outcome=task.outcome,
         ended=task.ended,
+        ended_why=task.ended_why,  # type: ignore[arg-type]
         line=task.line,
         asks=list(task.asks),
         counts=task.counts(),
@@ -606,6 +656,7 @@ def row(task: BoardTask, *, owner_closed: bool = False, engine_alive: bool = Tru
                 id=a.id, kind=a.kind, description=a.description, state=a.state, started=a.started, ended=a.ended,
                 agent_type=a.agent_type, step=a.step if a.open else None, model=a.model, parent=a.parent,
                 reason=a.reason, can_stop=engine_alive and stoppable(a),
+                ended_why=a.ended_why if a.state == "ended" else None,  # type: ignore[arg-type]
             )
             for a in task.agents.values()
         ],

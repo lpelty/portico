@@ -32,22 +32,23 @@ final class BoardTests: XCTestCase {
 
     private static func agent(
         _ id: String, _ state: BoardAgentRow.State = .working, kind: BoardAgentRow.Kind = .agent, model: String? = nil,
-        reason: String? = nil, step: String? = nil, ended: String? = nil
+        reason: String? = nil, step: String? = nil, ended: String? = nil, endedWhy: BoardAgentRow.EndedWhy? = nil
     ) -> BoardAgentRow {
         let open = state == .working || state == .needsYou
         return BoardAgentRow(
             id: id, kind: kind, description: "Agent \(id)", state: state, started: t0, ended: ended, step: step,
-            model: model, reason: reason, canStop: open)
+            model: model, reason: reason, canStop: open, endedWhy: endedWhy)
     }
 
     private static func task(
         _ id: String, _ state: BoardTaskRow.State = .working, chat: Int = 3, thread: Int? = nil, ownerClosed: Bool = false,
         outcome: BoardTaskRow.Outcome? = nil, started: String = t0, ended: String? = nil, line: String? = nil,
-        agents: [BoardAgentRow] = []
+        agents: [BoardAgentRow] = [], endedWhy: BoardAgentRow.EndedWhy? = nil
     ) -> BoardTaskRow {
         BoardTaskRow(
             id: id, chat: chat, name: "Task \(id)", state: state, started: started, thread: thread, ownerClosed: ownerClosed,
-            outcome: outcome, ended: ended, line: line, asks: state == .needsYou ? ["card-1"] : [], agents: agents)
+            outcome: outcome, ended: ended, line: line, asks: state == .needsYou ? ["card-1"] : [], agents: agents,
+            endedWhy: endedWhy)
     }
 
     private static func hello(board: Bool = true, single: Bool = true) -> HelloServer {
@@ -265,7 +266,7 @@ final class BoardTests: XCTestCase {
             line(Self.task("a", .finished, outcome: .failed, ended: at, line: "the source site was down")),
             "Failed 9:14 AM: the source site was down")
         XCTAssertEqual(line(Self.task("a", .finished, outcome: .stopped, ended: at)), "Stopped by you 9:14 AM")
-        XCTAssertEqual(line(Self.task("a", .finished, outcome: .ended, ended: at)), "Ended early 9:14 AM")
+        XCTAssertEqual(line(Self.task("a", .finished, outcome: .ended, ended: at)), "Interrupted 9:14 AM")
         // Failed, stopped by the person and ended without them are three marks (rule 39).
         let marks = [BoardTaskRow.Outcome.done, .failed, .stopped, .ended].map {
             BoardPresentation.mark(Self.task("a", .finished, outcome: $0)).symbol
@@ -309,8 +310,8 @@ final class BoardTests: XCTestCase {
 
     func testTheOpenedTaskGroupsItsAgentsByStateTroubleFirst() {
         let groups = BoardPresentation.groups(Self.busy)
-        XCTAssertEqual(groups.map(\.group.title), ["Need you", "Failed", "Working", "Stopped by you", "Ended early", "Finished"])
-        XCTAssertEqual(groups.map { $0.agents.map(\.id) }, [["n1"], ["f1"], ["w1", "w2", "w3", "w4"], ["s1"], ["e1"], ["d1"]])
+        XCTAssertEqual(groups.map(\.group.title), ["Need you", "Failed", "Interrupted", "Working", "Stopped by you", "Finished"])
+        XCTAssertEqual(groups.map { $0.agents.map(\.id) }, [["n1"], ["f1"], ["e1"], ["w1", "w2", "w3", "w4"], ["s1"], ["d1"]])
         XCTAssertEqual(groups.reduce(0) { $0 + $1.agents.count }, Self.busy.agents.count, "every agent is listed once")
         XCTAssertTrue(BoardPresentation.Group.finished.startsFolded)
         XCTAssertFalse(BoardPresentation.Group.stopped.startsFolded, "Stopped by you starts open: it is how a stop is seen to work")
@@ -319,7 +320,7 @@ final class BoardTests: XCTestCase {
 
     func testTheCountTilesMatchTheRowsAndStoppedShowsOnlyOnceSomethingWasStopped() {
         let tiles = BoardPresentation.tiles(Self.busy)
-        XCTAssertEqual(tiles.map(\.group), [.needsYou, .working, .finished, .failed, .stopped, .ended])
+        XCTAssertEqual(tiles.map(\.group), [.needsYou, .working, .finished, .failed, .ended, .stopped])
         XCTAssertEqual(tiles.map(\.count), [1, 4, 1, 1, 1, 1])
         let calm = BoardPresentation.tiles(Self.task("a", agents: [Self.agent("w1")]))
         XCTAssertEqual(calm.map(\.group), [.needsYou, .working, .finished, .failed], "no Stopped tile until the person stops something")
@@ -607,5 +608,57 @@ final class BoardTests: XCTestCase {
         XCTAssertFalse(P.sectionFolded(.finished, folded: [.finished], count: 0), "Finished starts folded, but empty its line shows")
         XCTAssertTrue(P.sectionFolded(.finished, folded: [.finished], count: 4))
         XCTAssertFalse(P.sectionFolded(.working, folded: [.finished], count: 4))
+    }
+
+    // MARK: v0.37 (PORT-176): Interrupted, and why
+
+    func testInterruptedWorkSaysWhyWhereTheGatewaySawIt() {
+        typealias P = BoardPresentation
+        let at = "2026-12-23T10:12:00Z"
+        func line(_ why: BoardAgentRow.EndedWhy?) -> String {
+            P.line(
+                Self.task("a", .finished, outcome: .ended, ended: at, endedWhy: why),
+                calendar: Self.utc, locale: Self.us)
+        }
+        XCTAssertEqual(line(.restart), "Interrupted 10:12 AM: Portico restarted")
+        XCTAssertEqual(line(.engine), "Interrupted 10:12 AM: its conversation quit unexpectedly")
+        XCTAssertEqual(line(nil), "Interrupted 10:12 AM", "a reason nobody saw is not made up")
+        XCTAssertEqual(P.detail(Self.agent("e", .ended, endedWhy: .restart), brand: "Acme"), "Acme restarted")
+        XCTAssertEqual(
+            P.line(Self.task("a", .finished, outcome: .ended, ended: at, endedWhy: .restart), brand: "Acme", calendar: Self.utc, locale: Self.us),
+            "Interrupted 10:12 AM: Acme restarted", "the app's name is the deployment's")
+        XCTAssertNil(P.detail(Self.agent("e", .ended)))
+        XCTAssertEqual(P.agentCardTitle(Self.agent("e", .ended)), "Agent e: interrupted")
+    }
+
+    func testTheReasonIsReadFromTheGatewayAndAnOlderOrNewerGatewayIsNoReason() throws {
+        func task(_ extra: String) throws -> BoardTaskRow {
+            let json = """
+                {"id": "t", "chat": 1, "name": "N", "state": "finished", "started": "2026-12-23T10:00:00Z",
+                 "outcome": "ended"\(extra),
+                 "agents": [{"id": "a", "kind": "agent", "description": "d", "state": "ended",
+                             "started": "2026-12-23T10:00:00Z"\(extra)}]}
+                """
+            return try JSONDecoder().decode(BoardTaskRow.self, from: Data(json.utf8))
+        }
+        let restart = try task(#", "ended_why": "restart""#)
+        XCTAssertEqual(restart.endedWhy, .restart)
+        XCTAssertEqual(restart.agents.first?.endedWhy, .restart)
+        XCTAssertEqual(try task(#", "ended_why": "engine""#).endedWhy, .engine)
+        XCTAssertNil(try task("").endedWhy, "a gateway from before the reason")
+        let unknown = try task(#", "ended_why": "meteor""#)
+        XCTAssertNil(unknown.endedWhy, "a reason this build does not know is no reason, and the task still reads")
+        XCTAssertNil(unknown.agents.first?.endedWhy)
+    }
+
+    func testInterruptedHasItsOwnMarkGroupAndTileAfterFailed() {
+        typealias P = BoardPresentation
+        XCTAssertEqual(P.Mark.ended.symbol, "powerplug")
+        XCTAssertNotEqual(P.Mark.ended.symbol, P.Mark.failed.symbol)
+        XCTAssertNotEqual(P.Mark.ended.symbol, P.Mark.stopped.symbol, "never the person's own stop")
+        XCTAssertEqual(P.tiles(Self.busy).map(\.group.title), ["Need you", "Working", "Finished", "Failed", "Interrupted", "Stopped by you"])
+        let none = Self.task("t", agents: [Self.agent("w", .working)])
+        XCTAssertFalse(P.tiles(none).contains { $0.group == .ended }, "shown only when there is one")
+        XCTAssertEqual(P.Group.ended.moreWord, "interrupted")
     }
 }

@@ -1594,7 +1594,7 @@ class GatewayServer:
         for chat in self.registry.chats():
             await self._end_signin(chat, tell=False)
             await self.cards.cancel_all(chat, "gateway stopping", self.emit)
-            await self._close_engine(chat)
+            await self._close_engine(chat, board_why="restart")  # v0.37: the Board says why this work ended
         if server is not None:
             # ``Server.close`` already ran once above and is idempotent, so it
             # cannot be asked to close connections now: a connection that was
@@ -1650,7 +1650,7 @@ class GatewayServer:
             run = self._runs.get(chat.number)
             await self._end_signin(chat)
             await self.cards.cancel_all(chat, reason, self.emit)
-            await self._close_engine(chat)
+            await self._close_engine(chat, board_why="restart")  # v0.37: the gateway is being stopped
             if run is not None and not run.idle:
                 if run.sent:
                     chat.note_turn_done()
@@ -2513,7 +2513,7 @@ class GatewayServer:
             chat.session_id = session
             self.registry.persist()
 
-    async def _close_engine(self, chat: Chat, board_cause: CloseCause = "ended") -> None:
+    async def _close_engine(self, chat: Chat, board_cause: CloseCause = "ended", board_why: str | None = None) -> None:
         """Interrupt and close the chat's engine; any turn in flight is forgotten (the caller reports it).
 
         v0.36: on the Board the work that ends with it is ``board_cause``:
@@ -2535,7 +2535,7 @@ class GatewayServer:
         if engine is None:
             self.board_feed.closed(chat.number)
             return
-        self.board.closing(chat.number, board_cause)
+        self.board.closing(chat.number, board_cause, board_why)
         try:
             if run is not None:
                 await engine.interrupt()

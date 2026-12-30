@@ -1188,6 +1188,22 @@
           "default": null,
           "title": "Ended"
         },
+        "ended_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "restart",
+                "engine"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ended Why"
+        },
         "id": {
           "title": "Id",
           "type": "string"
@@ -1594,6 +1610,22 @@
           ],
           "default": null,
           "title": "Ended"
+        },
+        "ended_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "restart",
+                "engine"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ended Why"
         },
         "id": {
           "title": "Id",

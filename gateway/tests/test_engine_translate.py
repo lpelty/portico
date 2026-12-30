@@ -719,6 +719,33 @@ async def test_pump_ending_ends_the_open_background_work_before_the_turn(tmp_pat
     assert [e for e in cb.events if isinstance(e, (WorkflowFinished, AgentFinished))] == ended, "closing adds nothing"
 
 
+async def test_work_lost_with_the_engine_is_marked_as_the_engine_going_away(tmp_path: Path, sdk_client: Any) -> None:
+    """v0.37 (PORT-176): while the lost work's ends are reported the tracker says the engine went away; a close does not."""
+    from .test_agents import recorded
+
+    class Marking(RecordingCallbacks):
+        engine: Any = None
+        lost: list[bool] = []
+
+        async def on_event(self, event: Any) -> None:
+            await super().on_event(event)
+            if isinstance(event, (WorkflowFinished, AgentFinished)) and event.outcome == "stopped":
+                self.lost.append(self.engine.agents.engine_lost)
+
+    cb = Marking()
+    cb.lost = []
+    eng, client = await _started_engine(tmp_path, cb)
+    cb.engine = eng
+    messages = recorded("workflow")
+    first_result = next(i for i, m in enumerate(messages) if isinstance(m, ResultMessage))
+    client.script = [*messages[: first_result + 1], _END]
+    await eng.send("run it")
+    await _until(lambda: eng._pump is not None and eng._pump.done())
+    assert cb.lost and all(cb.lost), "every end reported for the lost engine carries the mark"
+    assert eng.agents.engine_lost is False, "and the mark is taken off again"
+    await eng.close()
+
+
 def test_build_options_lifts_the_cli_buffer_for_image_results(tmp_path: Path) -> None:
     cb = RecordingCallbacks()
     options = build_options(folder=tmp_path, resume=None, setting_sources=["project"], callbacks=cb)

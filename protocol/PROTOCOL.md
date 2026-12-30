@@ -2180,6 +2180,16 @@ thread. Every other end that is not `done` or `failed` is `ended`: the
 conversation's engine closed or went away, the gateway restarted, or the
 engine stopped the work by itself.
 
+*(v0.37)* An `ended` task, and each `ended` agent on it, may say why in
+`ended_why`, where the gateway saw the reason: `restart` (the gateway was
+being stopped, or had restarted with the work still open) or `engine`
+(the conversation's engine went away by itself). It is absent for every
+other end, and for an `ended` one whose reason was not seen (the engine
+stopped the work by itself; the gateway closed the engine for another
+reason; a list kept by an earlier version). On a task with both, `restart`
+is named. An app words it; an app that does not know the field shows the
+end as before.
+
 Finished tasks stay until the person begins a new Main session
 (`session.renew` on Main): then every finished task leaves at once
 (`board.cleared`), whoever owned it, and Main's own running work, which ends

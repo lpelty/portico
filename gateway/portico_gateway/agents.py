@@ -314,6 +314,10 @@ class AgentTracker:
         """Whether a subagent, workflow or background command is still going (v0.35)."""
         return any(not a.finished for a in self._agents.values()) or any(not w.finished for w in self._workflows.values())
 
+    # v0.37: set by the engine when its pump ended by itself, before it ends what was open:
+    # the Board then says those ends were the conversation quitting, not anyone's stop.
+    engine_lost = False
+
     def close_all(self, chat: int, ts: str, outcome: AgentOutcome = "stopped") -> list[ServerMessage]:
         """End every agent and workflow still open: the engine is going away and its work with it.
 

@@ -1840,11 +1840,14 @@ class SDKEngine:
         """The pump ended: the agents and workflows still open went with the engine."""
         if self._closing or self._callbacks is None:
             return
+        self.agents.engine_lost = True  # v0.37: these ends are the engine going away by itself
         try:
             for event in self.agents.close_all(self.chat, _now()):
                 await self._callbacks.on_event(event)
         except Exception:
             log.exception("chat %s: could not report the lost agents", self.chat)
+        finally:
+            self.agents.engine_lost = False
 
     async def _report_lost_turn(self) -> None:
         """The pump ended mid-turn: tell the owner the turn ended in error."""

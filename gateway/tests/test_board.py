@@ -477,3 +477,95 @@ def test_a_refused_second_stop_does_not_undo_the_persons_first_stop() -> None:
     b.stop_withdrawn(1, again)
     b.finished(1, "a1", "stopped", ts=T1)
     assert only(b).agents["a1"].state == "stopped"
+
+
+# --- v0.37 (PORT-176): work that ended without the person says why, where that was seen ---
+
+
+def test_work_open_across_a_restart_ended_because_of_the_restart(tmp_path: Path) -> None:
+    b = board(tmp_path)
+    b.started(1, 3, "a1", "Was running", "agent", ts=T0)
+    b.workflow_started(1, 4, "w1", "Survey", ts=T0)
+    b.started(1, 5, "a2", "Was done", "agent", ts=T0)
+    b.finished(1, "a2", "done", ts=T1)
+    again = board(tmp_path)
+    again.load(now=T2)
+    by = {t.name: row(t) for t in again.tasks()}
+    assert (by["Was running"].outcome, by["Was running"].ended_why) == ("ended", "restart")
+    assert [a.ended_why for a in by["Was running"].agents] == ["restart"]
+    assert (by["Survey"].outcome, by["Survey"].ended_why) == ("ended", "restart")
+    assert (by["Was done"].outcome, by["Was done"].ended_why) == ("done", None)
+    third = board(tmp_path)  # the reason is kept with the end
+    third.load(now="2026-12-24T00:00:00Z")
+    assert {t.name: t.ended_why for t in third.tasks()}["Was running"] == "restart"
+
+
+def test_a_board_file_from_before_the_reason_loads_and_says_none(tmp_path: Path) -> None:
+    import json
+
+    b = board(tmp_path)
+    b.started(1, 3, "a1", "Old", "agent", ts=T0)
+    b.finished(1, "a1", "stopped", ts=T1)  # nobody asked: ended
+    path = tmp_path / "board.json"
+    raw = json.loads(path.read_text())
+    for task in raw["tasks"]:  # as v0.36 wrote it
+        task.pop("workflow_why")
+        for agent in task["agents"].values():
+            agent.pop("ended_why")
+    path.write_text(json.dumps(raw))
+    again = board(tmp_path)
+    again.load(now=T2)
+    wire = row(only(again))
+    assert (wire.outcome, wire.ended_why, wire.agents[0].ended_why) == ("ended", None, None)
+
+
+def test_the_gateway_stopping_is_a_restart_and_another_close_gives_no_reason() -> None:
+    b = board()
+    b.started(1, 3, "a1", "One", "agent", ts=T0)
+    b.started(2, 3, "a2", "Two", "agent", ts=T0)
+    b.started(3, 3, "a3", "Three", "agent", ts=T0)
+    b.closing(1, "ended", "restart")
+    b.finished(1, "a1", "stopped", ts=T1)
+    b.closed(1)
+    b.closing(2, "ended")
+    b.finished(2, "a2", "stopped", ts=T1, why="engine")  # the close decides, not what the caller saw
+    b.closed(2)
+    b.closing(3, "stopped", "restart")  # the person closed it: stopped, and no reason
+    b.finished(3, "a3", "stopped", ts=T1)
+    b.closed(3)
+    by = {t.name: row(t) for t in b.tasks()}
+    assert (by["One"].outcome, by["One"].ended_why) == ("ended", "restart")
+    assert (by["Two"].outcome, by["Two"].ended_why) == ("ended", None)
+    assert (by["Three"].outcome, by["Three"].ended_why, by["Three"].agents[0].ended_why) == ("stopped", None, None)
+
+
+def test_an_engine_that_went_away_by_itself_is_the_reason_and_a_failure_has_none() -> None:
+    class Lost(Details):
+        engine_lost = True
+
+    feed = BoardFeed(Board())
+    feed.observe(1, AgentStarted(ts=T0, chat=1, turn=3, id="a1", tool_use_id="t1", description="Pricing", kind="Explore"), Details())
+    feed.observe(1, WorkflowStarted(ts=T0, chat=1, turn=4, id="w1", name="Survey"), Details())
+    feed.observe(1, AgentStarted(ts=T0, chat=1, turn=5, id="a2", tool_use_id="t2", description="Stopped itself", kind="Explore"), Details())
+    feed.observe(1, AgentStarted(ts=T0, chat=1, turn=6, id="a3", tool_use_id="t3", description="Failed", kind="Explore"), Details())
+    feed.observe(1, AgentFinished(ts=T1, chat=1, id="a2", outcome="stopped"), Details())  # the engine ended it, still alive
+    feed.observe(1, AgentFinished(ts=T1, chat=1, id="a3", outcome="failed", summary="boom"), Lost())
+    feed.observe(1, AgentFinished(ts=T1, chat=1, id="a1", outcome="stopped"), Lost())
+    feed.observe(1, WorkflowFinished(ts=T1, chat=1, id="w1", outcome="stopped"), Lost())
+    by = {t.name: row(t) for t in feed.board.tasks()}
+    assert (by["Pricing"].outcome, by["Pricing"].ended_why) == ("ended", "engine")
+    assert (by["Survey"].outcome, by["Survey"].ended_why) == ("ended", "engine")
+    assert (by["Stopped itself"].outcome, by["Stopped itself"].ended_why) == ("ended", None)
+    assert (by["Failed"].outcome, by["Failed"].ended_why, by["Failed"].agents[0].ended_why) == ("failed", None, None)
+
+
+def test_a_restart_is_named_before_a_lost_engine_on_one_task() -> None:
+    b = board()
+    b.started(1, 3, "a1", "Both", "agent", ts=T0)
+    b.started(1, 3, "a2", "Second", "agent", ts=T0)
+    b.finished(1, "a1", "stopped", ts=T1, why="engine")
+    b.closing(1, "ended", "restart")
+    b.finished(1, "a2", "stopped", ts=T2)
+    wire = row(only(b))
+    assert wire.ended_why == "restart"
+    assert [a.ended_why for a in wire.agents] == ["engine", "restart"]

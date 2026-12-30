@@ -215,7 +215,7 @@ enum BoardPresentation {
             case .done: "checkmark"
             case .failed: "exclamationmark.triangle"
             case .stopped: "stop"
-            case .ended: "minus.circle"
+            case .ended: "powerplug"  // the plug out of its socket (rule 38)
             }
         }
     }
@@ -249,7 +249,8 @@ enum BoardPresentation {
     /// happening, or how and when it ended. The words after the colon are
     /// the agent's or the engine's, shown as given.
     static func line(
-        _ task: BoardTaskRow, calendar: Calendar = .current, locale: Locale = .current
+        _ task: BoardTaskRow, brand: String = BrandPresentation.defaultName, calendar: Calendar = .current,
+        locale: Locale = .current
     ) -> String {
         let said = task.line?.trimmingCharacters(in: .whitespacesAndNewlines)
         let words = (said?.isEmpty == false) ? said : nil
@@ -259,15 +260,25 @@ enum BoardPresentation {
         case .done: return ended("Done", task.ended, nil, calendar, locale)
         case .failed: return ended("Failed", task.ended, words, calendar, locale)
         case .stopped: return ended(stoppedByYou, task.ended, nil, calendar, locale)
-        case .ended: return ended(endedEarly, task.ended, nil, calendar, locale)
+        case .ended: return ended(interrupted, task.ended, interruptedWhy(task.endedWhy, brand: brand), calendar, locale)
         }
     }
 
     static let stoppedByYou = "Stopped by you"
-    /// The fourth outcome: it ended without the person stopping it and
-    /// without finishing (its conversation's engine closed or went away,
-    /// or the gateway restarted). Words pending Bill (EX-074).
-    static let endedEarly = "Ended early"
+    /// The fourth outcome (v0.37, rules 36 to 38): it ended without the
+    /// person stopping it and without finishing, because what ran it went
+    /// away. Never red, and never "Stopped by you".
+    static let interrupted = "Interrupted"
+
+    /// Why, where the gateway saw it (rule 37); nothing when it did not.
+    /// `brand` is the app's name as the deployment gives it.
+    static func interruptedWhy(_ why: BoardAgentRow.EndedWhy?, brand: String = BrandPresentation.defaultName) -> String? {
+        switch why {
+        case .restart: "\(brand) restarted"
+        case .engine: "its conversation quit unexpectedly"
+        case nil: nil
+        }
+    }
 
     private static func ended(_ word: String, _ stamp: String?, _ why: String?, _ calendar: Calendar, _ locale: Locale) -> String {
         var text = word
@@ -279,13 +290,16 @@ enum BoardPresentation {
     // MARK: - a task opened (rules 21 to 24)
 
     /// "Working · reading 212 new responses".
-    static func stateLine(_ task: BoardTaskRow, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    static func stateLine(
+        _ task: BoardTaskRow, brand: String = BrandPresentation.defaultName, calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
         switch task.state {
-        case .needsYou: return "Needs you · " + line(task, calendar: calendar, locale: locale)
+        case .needsYou: return "Needs you · " + line(task, brand: brand, calendar: calendar, locale: locale)
         case .working:
             let said = task.line?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return said.isEmpty ? "Working" : "Working · " + said
-        case .finished: return line(task, calendar: calendar, locale: locale)
+        case .finished: return line(task, brand: brand, calendar: calendar, locale: locale)
         }
     }
 
@@ -328,7 +342,8 @@ enum BoardPresentation {
 
     /// The opened task's groups, trouble first (rule 23).
     enum Group: String, CaseIterable, Identifiable {
-        case needsYou, failed, working, stopped, ended, finished
+        // Interrupted is its own group after Failed (rule 39).
+        case needsYou, failed, ended, working, stopped, finished
         var id: String { rawValue }
 
         var title: String {
@@ -337,7 +352,7 @@ enum BoardPresentation {
             case .failed: "Failed"
             case .working: "Working"
             case .stopped: BoardPresentation.stoppedByYou
-            case .ended: BoardPresentation.endedEarly
+            case .ended: BoardPresentation.interrupted
             case .finished: "Finished"
             }
         }
@@ -349,7 +364,7 @@ enum BoardPresentation {
             case .failed: "failed"
             case .working: "working"
             case .stopped: "stopped"
-            case .ended: "ended early"
+            case .ended: "interrupted"
             case .finished: "finished"
             }
         }
@@ -388,7 +403,7 @@ enum BoardPresentation {
 
     /// The count tiles, in the order drawn (DA3; no Queued: the engine holds no queue).
     static func tiles(_ task: BoardTaskRow) -> [(group: Group, count: Int)] {
-        let order: [Group] = [.needsYou, .working, .finished, .failed, .stopped, .ended]
+        let order: [Group] = [.needsYou, .working, .finished, .failed, .ended, .stopped]
         return order.compactMap { group in
             let n = agents(group, in: task).count
             return group.tileAlways || n > 0 ? (group, n) : nil
@@ -420,11 +435,12 @@ enum BoardPresentation {
     }
 
     /// An agent's line: what it is doing while it works, why it failed.
-    static func detail(_ agent: BoardAgentRow) -> String? {
+    static func detail(_ agent: BoardAgentRow, brand: String = BrandPresentation.defaultName) -> String? {
         switch agent.state {
         case .failed: agent.reason
         case .working, .needsYou: agent.step
-        case .done, .stopped, .ended: nil
+        case .ended: interruptedWhy(agent.endedWhy, brand: brand)
+        case .done, .stopped: nil
         }
     }
 
@@ -493,7 +509,7 @@ enum BoardPresentation {
         switch agent.state {
         case .failed: agent.reason.map { "\(agent.description): \($0)" } ?? agent.description
         case .stopped: "\(agent.description): \(stoppedByYou.lowercased())"
-        case .ended: "\(agent.description): \(endedEarly.lowercased())"
+        case .ended: "\(agent.description): \(interrupted.lowercased())"
         case .needsYou, .working, .done: agent.description
         }
     }
