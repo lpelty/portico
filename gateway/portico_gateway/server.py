@@ -4577,6 +4577,7 @@ class GatewayServer:
         await self._end_signin(chat)
         await self.cards.cancel_all(chat, "thread discarded", self.emit)
         await self._close_engine(chat)
+        self.signin_cards.session_ended(chat.number)  # v0.37: its card goes with it; Main gets its own
         self._queues.pop(chat.number, None)
         self._edited.pop(chat.number, None)
         self.registry.remove(chat.number)

@@ -463,3 +463,52 @@ def test_each_start_of_the_gateway_names_its_cards_apart(tmp_path: Path) -> None
     (one,) = gateway("a").signin_cards.observe(1, 1, need("a"))
     (two,) = gateway("b").signin_cards.observe(1, 1, need("a"))
     assert one.card != two.card and one.card.startswith("signin-")
+
+
+# --- round 3: a card from before a gateway restart ------------------------------------
+
+
+async def test_a_card_from_before_a_restart_is_not_in_the_conversation_the_new_gateway_replays(
+    state_dir: StateDir, factory: StatusFactory, folder: Path, cli: ScriptedCli
+) -> None:
+    """The card is the gateway's own event, kept in the ring only: a restarted gateway replays the
+    conversation from the engine's transcript, which never held it. So no card from an earlier
+    start is left to dismiss or to follow a sign-in; a need still there gets a card of this start."""
+    from portico_gateway.messages import ChatOpen
+
+    async def start() -> GatewayServer:
+        cfg = make_config(setting_sources=["project"], default_folder=str(folder), mcp=McpConfig(core=["team-knowledge"]))
+        registry = ChatRegistry(index=state_dir.load_index(), state=state_dir, history_buffer=cfg.history_buffer)
+        srv = GatewayServer(config=cfg, state=state_dir, registry=registry, engine_factory=factory, version=__version__, cli=cli)
+        srv.signin_settle = 0.2
+        await srv.serve(0)
+        return srv
+
+    first = await start()
+    conn = await attach_new(first)
+    try:
+        chat, frames = await start_chat(conn, folder)
+        (old,) = signins(frames)
+    finally:
+        await conn.close()
+        await first.shutdown()
+
+    second = await start()
+    conn = await attach_new(second)
+    try:
+        await conn.send(dump(ChatOpen(ts=TS, id="open", chat=chat)))
+        history, _ = await until(conn, ChatHistory)
+        assert signins(list(history.events)) == [], "the replay holds no card from the earlier start"
+        # The cross on a card an app might still show: nothing to answer, and no error.
+        await conn.send(dump(McpSigninDismiss(ts=TS, id="x", card=old.card)))
+        assert [f for f in await quiet(conn) if getattr(f, "type", "") == "error"] == []
+        # The need is still there: the session's next engine start shows a card of this start.
+        (fresh,) = signins(await turn(conn, factory.last, chat))
+        assert fresh.card != old.card and rows(fresh) == [("acme-calendar", "needs_auth")]
+        # And that one can be dismissed for good.
+        await conn.send(dump(McpSigninDismiss(ts=TS, id="y", card=fresh.card)))
+        gone, _ = await until(conn, McpSignin)
+        assert gone.card == fresh.card and gone.dismissed
+    finally:
+        await conn.close()
+        await second.shutdown()

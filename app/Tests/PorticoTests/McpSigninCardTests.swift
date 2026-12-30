@@ -201,4 +201,27 @@ final class McpSigninCardTests: XCTestCase {
         XCTAssertFalse(a.hasSameID(as: c))
         XCTAssertNotEqual(a, b)
     }
+
+    // MARK: round 3: a gateway that restarted
+
+    func testACardFromBeforeAGatewayRestartGoesWithTheReplay() {
+        let (model, sent) = model()
+        model.noteOpened(chat: 1)  // the conversation is one the app has opened, as any it shows
+        model.apply(.userText(UserText(chat: 1, turn: 1, text: "hello", seq: 1)))
+        model.apply(card([server("calendar")], seq: 2))
+        XCTAssertNotNil(held(model))
+        // The gateway restarted: another epoch. The app opens its conversations from the beginning.
+        let frames = model.handleHello(HelloServer(
+            protocol: protocolVersion, gatewayVersion: "0.37.0", epoch: "another",
+            brand: Brand(name: "Front", agentName: "Agent"), actions: [], roots: [], commands: [],
+            capabilities: [McpSignin.capability]))
+        frames.forEach { sent.frames.append($0) }
+        XCTAssertTrue(sent.frames.contains { if case .chatOpen(let open) = $0 { open.chat == 1 && open.since == nil } else { false } })
+        // Its replay comes from the engine's transcript, which never held the card.
+        model.apply(.chatHistory(ChatHistory(
+            chat: 1, events: [.userText(UserText(chat: 1, turn: 1, text: "hello", seq: 1))], truncated: false,
+            ts: "2026-12-29T19:00:00Z")))
+        XCTAssertNil(held(model), "no card from the earlier start is left to dismiss or to go stale")
+        XCTAssertEqual(kinds(model), ["person"])
+    }
 }
