@@ -84,6 +84,8 @@ enum TranscriptItem: Equatable, Sendable, Identifiable {
     case agents(AgentGroup)
     /// v0.25: "Continued after sign-in", at the time the turn carried on (`signin.wait` `current`).
     case signinContinued(id: String, at: String)
+    /// v0.37: servers need a sign-in (`mcp.signin`); the card's id tells one from another.
+    case mcpSignin(McpSignin)
 
     var id: String {
         switch self {
@@ -97,6 +99,7 @@ enum TranscriptItem: Equatable, Sendable, Identifiable {
         case .filesCreated(let id, _): "created:\(id)"
         case .agents(let group): "agents:\(group.id)"
         case .signinContinued(let id, _): "signin:\(id)"
+        case .mcpSignin(let card): "mcpsignin:\(card.card)"
         }
     }
 
@@ -136,6 +139,9 @@ enum TranscriptItem: Equatable, Sendable, Identifiable {
         case .signinContinued(let a, _):
             guard case .signinContinued(let b, _) = other else { return false }
             return a == b
+        case .mcpSignin(let a):
+            guard case .mcpSignin(let b) = other else { return false }
+            return a.card == b.card
         }
     }
 }
@@ -1675,7 +1681,7 @@ final class AppModel: ObservableObject {
             applyEvent(message, to: chat)
 
         case .turnStarted, .userText, .textDelta, .toolStarted, .toolFinished, .turnFinished, .cardAsk, .cardAnswered, .cardCancel,
-            .chatCompacted, .chatNotice, .agentStarted, .agentProgress, .agentFinished, .workflowStarted, .workflowPhase,
+            .chatCompacted, .chatNotice, .mcpSignin, .agentStarted, .agentProgress, .agentFinished, .workflowStarted, .workflowPhase,
             .workflowFinished:
             guard let chat = message.envelope.chat else { return }
             // A sequenced event we already hold (a re-sent card, a ring
@@ -1727,7 +1733,7 @@ final class AppModel: ObservableObject {
             case .tool(let row): if row.turn == turn { return true }
             case .userText(let user): if user.turn == turn { return false }
             case .turnMarker: return false
-            case .compacted, .notice, .filesCreated, .signinContinued: continue
+            case .compacted, .notice, .filesCreated, .signinContinued, .mcpSignin: continue
             }
         }
         return false
@@ -2031,6 +2037,9 @@ final class AppModel: ObservableObject {
         case .chatNotice(let notice):
             items.append(.notice(id: Self.itemId(&nextItemId), text: notice.text))
 
+        case .mcpSignin(let card):
+            Self.place(card, in: &items)
+
         case .agentStarted(let started):
             guard started.workflowId == nil else {
                 // An agent of a workflow joins the workflow's row, made
@@ -2080,6 +2089,32 @@ final class AppModel: ObservableObject {
             .pluginsState, .pluginsDetails, .pluginsOptions, .deploymentMessage, .signinWait, .teamState, .teamResult, .teamShareDraft, .teamShareCard:
             break
         }
+    }
+
+    /// v0.37: a sign-in card as the gateway now has it. A card already there is replaced where
+    /// it stands; a dismissed one goes; a new one sits directly under the tool call that failed
+    /// for want of the sign-in, else at the end.
+    static func place(_ card: McpSignin, in items: inout [TranscriptItem]) {
+        let held = items.firstIndex { if case .mcpSignin(let c) = $0 { c.card == card.card } else { false } }
+        if card.dismissed == true {
+            if let held { items.remove(at: held) }
+            return
+        }
+        if let held {
+            items[held] = .mcpSignin(card)
+            return
+        }
+        if let tool = card.afterTool,
+           let call = items.lastIndex(where: { if case .tool(let row) = $0 { row.toolUseId == tool } else { false } }) {
+            items.insert(.mcpSignin(card), at: call + 1)
+        } else {
+            items.append(.mcpSignin(card))
+        }
+    }
+
+    /// The cross on a sign-in card: it goes at once, before the gateway answers.
+    func removeSigninCard(_ card: String, chat: Int) {
+        transcripts[chat]?.removeAll { if case .mcpSignin(let c) = $0 { c.card == card } else { false } }
     }
 
     private static func hasWorkflowRow(_ workflowId: String, in items: [TranscriptItem]) -> Bool {

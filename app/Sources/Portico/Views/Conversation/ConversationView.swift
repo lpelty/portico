@@ -739,6 +739,10 @@ struct TranscriptItemView: View {
             }
         case .signinContinued(_, let at):
             SigninContinuedLine(at: SessionTime.parse(at))
+        case .mcpSignin(let card):
+            McpSigninCardView(card: card)
+                .frame(maxWidth: replyWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
