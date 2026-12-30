@@ -428,3 +428,63 @@ async def plugin_paths_for_engine(runner: CliRunner, folder: Path, setting_sourc
         if install not in paths:
             paths.append(install)
     return paths
+
+
+PLUGIN_MANIFEST = Path(".claude-plugin") / "plugin.json"
+
+
+def _declared(install: Path) -> dict[str, dict]:
+    """The servers the plugin at ``install`` names: its ``.mcp.json``, then its manifest's ``mcpServers``.
+
+    Either file holds the map itself or under ``mcpServers``; the manifest may
+    name another file of the plugin instead, or give a list of maps and files
+    (a path that leaves the plugin's folder is not read). Anything missing or unusable names nothing.
+    """
+
+    def from_file(path: Path) -> dict[str, dict]:
+        data = _read_json(path)
+        return _servers(data["mcpServers"] if "mcpServers" in data else data)
+
+    def from_path(named: str) -> dict[str, dict]:
+        try:
+            target = (install / named).resolve()
+            inside = target.is_relative_to(install.resolve())
+        except OSError:
+            inside = False
+        return from_file(target) if inside else {}
+
+    found = from_file(install / ".mcp.json")
+    named = _read_json(install / PLUGIN_MANIFEST).get("mcpServers")
+    # A path, a map, or a list of either.
+    for item in named if isinstance(named, list) else [named]:
+        more = from_path(item) if isinstance(item, str) and item else _servers(item)
+        for name, config in more.items():
+            found.setdefault(name, config)
+    return found
+
+
+async def plugin_servers(runner: CliRunner, folder: Path) -> dict[str, dict]:
+    """``plugin:<plugin>:<server>`` → its config, for each server an enabled plugin names (v0.36.5).
+
+    Read from the plugins' own files, so nothing is started: what Settings
+    lists before any engine runs in ``folder``. From ``claude plugin list
+    --json`` (the engines' cache): every entry with ``enabled: true``, left
+    out when its ``projectPath`` is another folder. A failed list is ``{}``.
+    """
+    folder = Path(folder)
+    out: dict[str, dict] = {}
+    for entry in await _plugin_list(runner, folder):
+        if entry.get("enabled") is not True:
+            continue
+        ident, install = entry.get("id"), entry.get("installPath")
+        if not isinstance(ident, str) or not isinstance(install, str) or not install:
+            continue
+        project = entry.get("projectPath")
+        if isinstance(project, str) and project and not _same_folder(project, folder):
+            continue
+        plugin = ident.partition("@")[0]
+        if not plugin:
+            continue
+        for name, config in _declared(Path(install)).items():
+            out.setdefault(f"plugin:{plugin}:{name}", config)
+    return out

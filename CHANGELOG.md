@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.36.5 (2026-12-29)
+
+**Two fixes in Settings** (PORT-170, PORT-171).
+
+- **Browse no longer slows the app.** Settings → Plugins → Browse built
+  and laid out a row for every plugin the marketplaces offer, again on
+  each redraw of the Settings window, so with a long list the whole app
+  lagged while Browse was open. It now builds only the rows near what is
+  on screen.
+- **A plugin's servers are listed before any chat runs.** Settings → MCP
+  servers showed "From your plugins" only once a chat had started, so the
+  group was empty after every start of the app. With no chat running the
+  rows now come from the enabled plugins' own files, with the line
+  "Starts with your next chat"; no server is started to draw them. Once
+  a chat runs, the rows and their status are that chat's, as before.
+
 ## v0.36.4 (2026-12-29)
 
 **Diagnostics for a part of the window that stops answering** (PORT-167).

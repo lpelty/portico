@@ -524,9 +524,11 @@ off.
 **Settings → MCP servers.** Lists the servers in groups: All your projects,
 "<brand> only" (including "Ships with <brand>"), Built into <brand>,
 From your Claude account, and From your plugins (v0.36.3: the servers the
-installed plugins provide, while a chat is open; they can be signed in,
-reconnected and signed out here, and are turned off or removed with their
-plugin). Each row can be turned off, reconnected, signed in
+installed plugins provide; they can be signed in, reconnected and signed
+out here while a chat is open, and are turned off or removed with their
+plugin. Since v0.36.5 they are listed before any chat runs too, read from
+the enabled plugins' own files and worded "Starts with your next chat";
+nothing is started to list them). Each row can be turned off, reconnected, signed in
 or out, and removed (after a confirmation); Add server… takes a web address
 or a program on the Mac. Each tool reads "Runs without asking" or "Asks
 first", and the person can change it. A server change applies to new chats;
