@@ -441,7 +441,13 @@ async def test_config_writers_share_one_lock(folder: Path, cli: FixtureCli, stat
     assert "disabledMcpServers" not in claude_json_path().read_text()
     gate.set()
     await asyncio.wait_for(asyncio.gather(removing, toggling, installing), 5)
-    assert order[0] == "remove" and set(order) == {"remove", "toggle", "install"}
+    assert set(order) == {"remove", "toggle", "install"}
+    # What the lock orders is the writes, not the replies: a reply reads the list after its write
+    # has let go of the lock (v0.36.5: with no engine that read waits a moment for the plugins).
+    seen = cli.args_seen()
+    assert seen.index(["mcp", "remove", "docs", "--scope", "user"]) < seen.index(
+        ["plugin", "install", "meeting-notes@claude-plugins-official", "--json"]
+    )
 
 
 async def test_reads_and_sign_in_do_not_take_the_lock(folder: Path, cli: FixtureCli, state_dir: StateDir) -> None:
