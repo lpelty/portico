@@ -569,3 +569,265 @@ def test_a_restart_is_named_before_a_lost_engine_on_one_task() -> None:
     wire = row(only(b))
     assert wire.ended_why == "restart"
     assert [a.ended_why for a in wire.agents] == ["engine", "restart"]
+
+
+# --- v0.38 (PORT-150): a run outside a conversation is a task no conversation owns ---
+
+import pytest  # noqa: E402
+
+from portico_gateway.board import RunEnded, RunUnknown  # noqa: E402
+from portico_gateway.runs import ProcessRef  # noqa: E402
+
+REF = ProcessRef(4242, "Wed Dec 23 10:00:00 2026")
+T3 = "2026-12-23T10:20:00Z"
+
+
+def run_board(tmp_path: Path | None = None, **labels: str | None) -> Board:
+    """A board with run ``r1`` started on it."""
+    b = board(tmp_path)
+    given = {"name": "Inbox triage", "owner": "Main", "job": "inbox", "line": "Reading 40 messages", **labels}
+    b.run_started("r1", process=REF, ts=T0, **given)  # type: ignore[arg-type]
+    return b
+
+
+def test_a_run_is_a_task_no_conversation_owns() -> None:
+    b = board()
+    t = b.run_started("r1", name="Inbox triage", owner="Main", process=REF, job="inbox", line="Reading 40 messages", ts=T0)
+    assert t.chat is None and t.state == "working" and t.line == "Reading 40 messages" and len(t.agents) == 1
+    assert (t.run, t.job, t.owner, t.name, t.started) == ("r1", "inbox", "Main", "Inbox triage", T0)
+    assert t.process == (REF.pid, REF.started)
+    assert [a.kind for a in t.agents.values()] == ["run"]
+    assert b.open_runs() == [t] and b.task(t.id) is t
+    assert [d.id for d in b.take_dirty()] == [t.id]
+
+
+def test_a_runs_line_is_its_latest_and_is_a_label() -> None:
+    b = run_board(line=None)
+    assert only(b).line == "Inbox triage"  # nothing said yet: what the run is
+    b.take_dirty()
+    b.run_line("r1", "Filing 12 of 40")
+    assert only(b).line == "Filing 12 of 40" and only(b).state == "working"
+    assert [d.id for d in b.take_dirty()] == [only(b).id]
+    b.run_line("r1", "x" * 500)
+    assert len(only(b).line or "") == 120
+
+
+def test_a_reported_outcome_does_not_move_the_card() -> None:
+    b = run_board()
+    b.run_reported("r1", "done", None)
+    assert only(b).state == "working" and only(b).outcome is None
+
+
+def test_gone_with_done_reported_is_done() -> None:
+    b = run_board()
+    b.run_reported("r1", "done", None)
+    b.run_gone("r1", ts=T1)
+    task = only(b)
+    assert task.state == "finished" and task.outcome == "done" and task.ended == T1
+    assert b.open_runs() == []
+
+
+def test_gone_with_failed_reported_keeps_the_words() -> None:
+    b = run_board()
+    b.run_reported("r1", "failed", "the source site was down")
+    b.run_gone("r1", ts=T1)
+    task = only(b)
+    assert task.outcome == "failed" and task.line == "the source site was down"
+
+
+def test_gone_with_nothing_reported_is_failed() -> None:
+    b = run_board()
+    b.run_gone("r1", ts=T1)
+    task = only(b)
+    assert task.outcome == "failed" and task.line == "ended without saying why"
+
+
+def test_gone_after_the_persons_stop_is_stopped() -> None:
+    b = run_board()
+    b.run_reported("r1", "done", None)  # what it said does not outrank what the person did
+    (agent_id,) = only(b).agents
+    assert b.stop_requested(None, [agent_id]) == [agent_id]
+    b.run_gone("r1", ts=T1)
+    assert only(b).outcome == "stopped"
+
+
+def test_a_stop_of_one_run_is_not_a_stop_of_the_next_with_its_id() -> None:
+    b = run_board()
+    (agent_id,) = only(b).agents
+    b.stop_requested(None, [agent_id])
+    b.run_gone("r1", ts=T1)
+    b.clear_finished()
+    b.run_started("r1", name="Inbox triage", owner="Main", process=REF, job="inbox", line=None, ts=T2)
+    b.run_gone("r1", ts=T3)
+    assert only(b).outcome == "failed"
+
+
+def test_asking_puts_the_run_in_needs_you_and_answering_returns_it() -> None:
+    b = run_board()
+    b.run_asked("r1", "a1", "Needs you to sign in to the survey tool", "Open the tool and sign in, then say done.", ts=T1)
+    task = only(b)
+    assert task.state == "needs_you" and task.line == "Needs you to sign in to the survey tool" and task.detail
+    b.run_placed("r1", 3)
+    assert task.asked_in == 3 and task.state == "needs_you"
+    b.run_answered("r1", "a1")
+    assert task.state == "working" and task.detail is None and task.asked_in is None
+    assert task.line == "Reading 40 messages"
+
+
+def test_a_second_question_replaces_the_first() -> None:
+    b = run_board()
+    b.run_asked("r1", "a1", "First?", "one", ts=T1)
+    b.run_placed("r1", 3)
+    b.run_asked("r1", "a2", "Second?", None, ts=T2)
+    task = only(b)
+    assert list(task.asks) == ["a2"] and task.line == "Second?" and task.detail is None and task.asked_in is None
+    b.run_answered("r1", "a1")  # an answer to the one that was replaced answers nothing
+    assert task.state == "needs_you"
+    b.run_answered("r1", "a2")
+    assert task.state == "working"
+
+
+def test_a_question_put_back_is_answerable_again() -> None:
+    b = run_board()
+    b.run_asked("r1", "a1", "Sign in?", None, ts=T1)
+    b.run_placed("r1", 3)
+    b.run_placed("r1", None)  # its conversation closed before the answer
+    task = only(b)
+    assert task.state == "needs_you" and task.asked_in is None
+
+
+def test_a_run_that_dies_while_asking_is_finished_not_stranded() -> None:
+    b = run_board()
+    b.run_asked("r1", "a1", "Sign in?", "Then say done.", ts=T1)
+    b.run_placed("r1", 3)
+    b.run_gone("r1", ts=T2)
+    task = only(b)
+    assert task.state == "finished" and task.asks == {} and task.detail is None and task.asked_in is None
+
+
+def test_a_second_start_changes_labels_only() -> None:
+    b = run_board()
+    again = b.run_started(
+        "r1", name="Inbox triage (retry)", owner="Mail agent", process=ProcessRef(9, "another"), job="other",
+        line="Reading 12 messages", ts=T1,
+    )
+    task = only(b)
+    assert again is task and len(b.tasks()) == 1 and task.started == T0
+    assert (task.name, task.owner, task.line) == ("Inbox triage (retry)", "Mail agent", "Reading 12 messages")
+    assert task.process == (REF.pid, REF.started) and task.job == "inbox"
+    b.run_started("r1", name="Inbox triage", owner="Main", process=REF, job="inbox", line=None, ts=T1)
+    assert task.line == "Reading 12 messages"  # no line given: the last one stands
+
+
+def test_reports_for_an_ended_run_are_refused() -> None:
+    b = run_board()
+    b.run_gone("r1", ts=T1)
+    b.take_dirty()
+    with pytest.raises(RunEnded):
+        b.run_started("r1", name="Inbox triage", owner="Main", process=REF, job="inbox", line=None, ts=T2)
+    with pytest.raises(RunEnded):
+        b.run_line("r1", "still here")
+    with pytest.raises(RunEnded):
+        b.run_reported("r1", "done", None)
+    with pytest.raises(RunEnded):
+        b.run_asked("r1", "a1", "Sign in?", None, ts=T2)
+    task = only(b)
+    assert (task.outcome, task.ended, task.line) == ("failed", T1, "ended without saying why")
+    assert b.take_dirty() == []
+    b.run_gone("r1", ts=T3)  # the first end stands
+    assert task.ended == T1
+
+
+def test_reports_for_a_run_nobody_started_are_refused() -> None:
+    b = board()
+    for report in (
+        lambda: b.run_line("nope", "x"),
+        lambda: b.run_reported("nope", "done", None),
+        lambda: b.run_asked("nope", "a1", "Sign in?", None, ts=T0),
+    ):
+        with pytest.raises(RunUnknown):
+            report()
+    b.run_gone("nope", ts=T0)  # the gateway's own late look changes nothing
+    b.run_placed("nope", 1)
+    b.run_answered("nope", "a1")
+    assert b.tasks() == []
+
+
+def test_a_run_does_not_touch_a_conversations_work() -> None:
+    b = run_board()
+    b.started(1, 3, "run-r1", "A conversation's agent with the run's id", "agent", ts=T0)
+    assert len(b.tasks()) == 2
+    b.finished(1, "run-r1", "done", ts=T1)
+    assert b.task("run-r1").state == "working"  # type: ignore[union-attr]
+    b.closing(1, "stopped")
+    b.closed(1)
+    b.touch(1)
+    assert b.open_ids(1, 0) == [] and b.task("run-r1").state == "working"  # type: ignore[union-attr]
+
+
+def test_load_leaves_an_open_run_open_and_ends_conversation_work(tmp_path: Path) -> None:
+    b = run_board(tmp_path)
+    b.run_reported("r1", "failed", "the source site was down")
+    b.started(1, 3, "a1", "Was running", "agent", ts=T0)
+    reloaded = board(tmp_path)
+    reloaded.load(now=T3)
+    run_task = reloaded.task("run-r1")
+    assert run_task is not None and run_task.state == "working" and run_task.ended is None
+    assert run_task.process == (REF.pid, REF.started) and reloaded.open_runs() == [run_task]
+    assert (reloaded.task("1:t:3").outcome, reloaded.task("1:t:3").ended_why) == ("ended", "restart")  # type: ignore[union-attr]
+    reloaded.run_gone("r1", ts=T3)  # what it said before the restart is still its outcome
+    assert (run_task.outcome, run_task.line) == ("failed", "the source site was down")
+
+
+def test_load_leaves_a_run_that_was_asking_in_needs_you_and_answerable(tmp_path: Path) -> None:
+    b = run_board(tmp_path)
+    b.run_asked("r1", "a1", "Sign in?", "Then say done.", ts=T1)
+    b.run_placed("r1", 3)
+    reloaded = board(tmp_path)
+    reloaded.load(now=T3)
+    task = only(reloaded)
+    assert task.state == "needs_you" and task.line == "Sign in?" and task.detail == "Then say done."
+    assert task.asked_in is None  # the conversation's card did not outlive the gateway
+    reloaded.run_answered("r1", "a1")
+    assert task.state == "working"
+
+
+def test_a_finished_run_is_kept_across_a_restart_as_it_ended(tmp_path: Path) -> None:
+    b = run_board(tmp_path)
+    b.run_gone("r1", ts=T1)
+    reloaded = board(tmp_path)
+    reloaded.load(now=T3)
+    task = only(reloaded)
+    assert (task.outcome, task.ended, task.line) == ("failed", T1, "ended without saying why")
+
+
+def test_a_version_1_file_loads(tmp_path: Path) -> None:
+    import json
+
+    b = board(tmp_path)
+    b.started(1, 3, "a1", "Old", "agent", ts=T0)
+    b.finished(1, "a1", "done", ts=T1)
+    path = tmp_path / "board.json"
+    raw = json.loads(path.read_text())
+    assert raw["version"] == 2
+    raw["version"] = 1
+    for task in raw["tasks"]:  # as v0.37 wrote it
+        for key in ("run", "job", "owner", "process", "reported", "reported_reason", "detail", "asked_in"):
+            task.pop(key)
+    path.write_text(json.dumps(raw))
+    again = board(tmp_path)
+    again.load(now=T2)
+    task = only(again)
+    assert (task.name, task.outcome, task.chat, task.run) == ("Old", "done", 1, None)
+
+
+def test_main_renewal_clears_finished_runs_and_not_working_ones() -> None:
+    b = run_board()
+    b.run_started("r2", name="Weekly metrics", owner="Metrics agent", process=REF, job="metrics", line=None, ts=T0)
+    b.run_gone("r1", ts=T1)
+    finished_run_id, working_run_id = "run-r1", "run-r2"
+    gone = b.clear_finished()
+    assert finished_run_id in gone and working_run_id not in gone
+    assert [t.id for t in b.tasks()] == [working_run_id]
+    b.run_started("r1", name="Inbox triage", owner="Main", process=REF, job="inbox", line=None, ts=T2)  # its id is free again
+    assert b.task("run-r1").state == "working"  # type: ignore[union-attr]

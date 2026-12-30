@@ -1,5 +1,7 @@
 """The Board (v0.36): one list of tasks and the agents on them, across every conversation.
 
+v0.38 adds work no conversation owns, a deployment's **run**; see "Runs" below.
+
 A **task** is a piece of work a conversation hands off. Three things make one:
 
 - the subagents and background commands a conversation starts in one turn
@@ -35,6 +37,16 @@ Finished tasks stay until ``clear_finished`` (the person's new Main session).
 The list is kept in one JSON file so it outlives the gateway; ``load`` after a
 restart ends whatever was still open, because the engines that ran it are gone.
 
+**Runs (v0.38).** A run is work a deployment starts outside any conversation
+(a scheduled job, say). It is a task with no ``chat`` and one agent of kind
+``run``, so the rules above hold for it unchanged. What moves it is still only
+what the gateway saw: the deployment's words (``run_started``'s labels,
+``run_line``, ``run_reported``) are kept and shown and move nothing; the card
+finishes when the gateway finds the run's process gone (``run_gone``), and
+what the run reported before that is only the name of that end. A run is the
+deployment's process, not an engine's, so ``load`` leaves an open one open:
+the gateway looks at its process again.
+
 ``Board`` does no input or output but that file, holds no clock, and knows
 nothing of the protocol. ``BoardFeed`` is the one place that does: it reads the
 events the gateway already sends an app (``agent.*``, ``workflow.*``,
@@ -52,6 +64,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any, Literal, Protocol
 
+from .runs import ProcessRef
 from .messages import (
     AgentFinished,
     AgentProgress,
@@ -69,7 +82,8 @@ from .messages import (
 
 log = logging.getLogger(__name__)
 
-AgentKind = Literal["agent", "shell", "monitor", "workflow"]
+# ``run`` (v0.38): a deployment's run outside a conversation, the one agent on its task.
+AgentKind = Literal["agent", "shell", "monitor", "workflow", "run"]
 # How an agent stands: open (``working``, ``needs_you``) or ended one of four ways.
 AgentState = Literal["needs_you", "working", "done", "failed", "stopped", "ended"]
 TaskState = Literal["needs_you", "working", "finished"]
@@ -83,7 +97,19 @@ EndedWhy = Literal["restart", "engine"]
 OPEN: frozenset[str] = frozenset({"working", "needs_you"})
 # A failed agent's reason and an ask's title, in a few words.
 LINE_LIMIT = 120
-FILE_VERSION = 1
+# 2 (v0.38): a task may be a run. A version 1 file has none and loads as it is.
+FILE_VERSION = 2
+READABLE_VERSIONS = (1, 2)
+# What a run that went away without reporting an outcome is said to have failed with.
+RUN_SILENT_END = "ended without saying why"
+
+
+class RunUnknown(Exception):
+    """A report named a run the board does not have."""
+
+
+class RunEnded(Exception):
+    """A report named a run that has already finished: nothing a deployment says changes an end."""
 
 
 def _clip(text: str | None) -> str | None:
@@ -122,7 +148,8 @@ class BoardAgent:
 @dataclass
 class BoardTask:
     id: str
-    chat: int
+    # The conversation that owns it; none for a run (v0.38), which no conversation owns.
+    chat: int | None
     turn: int
     name: str
     started: str
@@ -140,6 +167,19 @@ class BoardTask:
     last_stepped: str | None = None
     # v0.37: why the workflow ``ended``, as on an agent.
     workflow_why: str | None = None
+    # v0.38, a run only. The deployment's id for the run, the scheduled job it is a run of, and
+    # the name of the agent it runs as, each as given.
+    run: str | None = None
+    job: str | None = None
+    owner: str | None = None
+    # The run's process: its id and the start time the gateway read for it (``runs.ProcessRef``).
+    process: tuple[int, str] | None = None
+    # What the run said of its own end before it went away. A label: it names the end, it never makes one.
+    reported: Outcome | None = None
+    reported_reason: str | None = None
+    # The open question's longer text, and the conversation it is being answered in (none: in no conversation yet).
+    detail: str | None = None
+    asked_in: int | None = None
 
     @property
     def state(self) -> TaskState:
@@ -236,6 +276,10 @@ class Board:
         out = [self._tasks[i] for i in self._dirty if i in self._tasks]
         self._dirty.clear()
         return out
+
+    def open_runs(self) -> list[BoardTask]:
+        """The runs that have not finished: the ones whose process the gateway still watches."""
+        return [t for t in self._tasks.values() if t.run is not None and t.state != "finished"]
 
     def touch(self, chat: int) -> None:
         """``chat``'s tasks are to be sent again (its conversation ended: their owner now reads as closed)."""
@@ -386,11 +430,112 @@ class Board:
                 self._changed(task, save=True)
                 return
 
+    # --- runs: what a deployment said, and what the gateway saw of its process (v0.38) ---
+
+    def run_started(
+        self, run: str, *, name: str, owner: str, process: ProcessRef, job: str | None, line: str | None, ts: str
+    ) -> BoardTask:
+        """A run was reported, with the process the gateway identified for it.
+
+        A second report of a run that is still open changes its labels only
+        (``name``, ``owner``, and ``line`` when one is given): the process,
+        the job and the start stand. ``RunEnded`` for a run that has finished.
+        """
+        task = self._tasks.get(_run_id(run))
+        if task is not None:
+            agent = self._run_agent(run)
+            task.name, task.owner, agent.description = name, owner, name
+            if line is not None:
+                agent.step, task.last_stepped = _clip(line), agent.id
+            self._changed(task, save=True)
+            return task
+        task_id = _run_id(run)
+        task = BoardTask(
+            id=task_id, chat=None, turn=0, name=name, started=ts, run=run, job=job, owner=owner,
+            process=(process.pid, process.started),
+        )
+        task.agents[task_id] = BoardAgent(id=task_id, kind="run", description=name, started=ts, step=_clip(line))
+        task.last_stepped = task_id
+        self._tasks[task_id] = task
+        self._changed(task, save=True)
+        return task
+
+    def run_line(self, run: str, line: str | None) -> None:
+        """The run says what it is doing now; none takes the line back. A label."""
+        agent = self._run_agent(run)
+        task = self._tasks[agent.id]
+        step = _clip(line)
+        if agent.step == step:
+            return
+        agent.step, task.last_stepped = step, agent.id
+        self._changed(task, save=False)
+
+    def run_reported(self, run: str, outcome: Literal["done", "failed"], reason: str | None) -> None:
+        """The run says how it is about to end. Kept for ``run_gone``; no state moves while its process lives."""
+        task = self._tasks[self._run_agent(run).id]
+        task.reported, task.reported_reason = outcome, _clip(reason) if outcome == "failed" else None
+        self.save()
+
+    def run_gone(self, run: str, *, ts: str) -> None:
+        """The gateway found the run's process gone: the run has ended.
+
+        ``stopped`` when the person asked to stop it, else what it reported,
+        else ``failed`` with ``RUN_SILENT_END``. Its open question goes with
+        it. A run that already ended, or that the board does not have, is left
+        alone: the first end stands.
+        """
+        task = self._tasks.get(_run_id(run))
+        agent = task.agents.get(task.id) if task is not None and task.run is not None else None
+        if task is None or agent is None or not agent.open:
+            return
+        if (None, agent.id) in self._person_stops:
+            outcome, reason = "stopped", None
+        elif task.reported is not None:
+            outcome, reason = task.reported, task.reported_reason
+        else:
+            outcome, reason = "failed", RUN_SILENT_END
+        self._person_stops.discard((None, agent.id))  # a later run with this id starts unmarked
+        self._end(task, agent, outcome, reason, ts)  # type: ignore[arg-type]
+        task.detail, task.asked_in = None, None
+        self._settle(task, ts)
+        self._changed(task, save=True)
+
+    def run_asked(self, run: str, ask: str, title: str, detail: str | None, *, ts: str) -> None:
+        """The run asks the person something. One question is open per run: a second replaces the first."""
+        agent = self._run_agent(run)
+        task = self._tasks[agent.id]
+        task.asks.clear()
+        task.asks[ask] = (agent.id, _clip(title) or "")
+        agent.state = "needs_you"
+        task.detail, task.asked_in = detail, None
+        self._changed(task, save=True)
+
+    def run_placed(self, run: str, chat: int | None) -> None:
+        """The run's open question is being answered in ``chat``; none puts it back in no conversation."""
+        task = self._tasks.get(_run_id(run))
+        if task is None or task.run is None or not task.asks or task.asked_in == chat:
+            return
+        task.asked_in = chat
+        self._changed(task, save=True)
+
+    def run_answered(self, run: str, ask: str) -> None:
+        """The person answered the run's question ``ask``. An answer to a question no longer open changes nothing."""
+        task = self._tasks.get(_run_id(run))
+        if task is None or task.run is None or ask not in task.asks:
+            return
+        agent_id, _ = task.asks.pop(ask)
+        agent = task.agents.get(agent_id)
+        if agent is not None and agent.state == "needs_you":
+            agent.state = "working"
+        task.detail, task.asked_in = None, None
+        self._changed(task, save=True)
+
     # --- the person's acts ----------------------------------------------------------
 
-    def stop_requested(self, chat: int, ids: list[str]) -> list[str]:
+    def stop_requested(self, chat: int | None, ids: list[str]) -> list[str]:
         """The person asked to stop these agents (or workflows): their ``stopped`` ends are the person's.
 
+        ``chat`` is none for a run (v0.38), whose one agent has the task's id.
         Returns the ids this request marked; one an earlier stop already marked is not among them,
         so withdrawing this request never undoes that one.
         """
@@ -398,7 +543,7 @@ class Board:
         self._person_stops.update((chat, i) for i in new)
         return new
 
-    def stop_withdrawn(self, chat: int, ids: list[str]) -> None:
+    def stop_withdrawn(self, chat: int | None, ids: list[str]) -> None:
         """The engine refused to stop these: whatever ends them later was not the person."""
         self._person_stops.difference_update((chat, i) for i in ids)
 
@@ -416,17 +561,23 @@ class Board:
         self._person_stops = {key for key in self._person_stops if key[0] != chat}
 
     def clear_finished(self, chat: int | None = None) -> list[str]:
-        """Remove every finished task (the person's new Main session), or only ``chat``'s; the ids removed."""
+        """Remove every finished task (the person's new Main session), or only ``chat``'s; the ids removed.
+
+        Every finished task takes finished runs with it (v0.38); one
+        conversation's does not, since no conversation owns a run.
+        """
         gone = [t.id for t in self._tasks.values() if t.state == "finished" and (chat is None or t.chat == chat)]
         for task_id in gone:
             task = self._tasks.pop(task_id)
+            self._dirty.pop(task_id, None)
+            if task.chat is None:
+                continue  # a run: found by its id alone, so there is nothing more to forget
             for agent_id in task.agents:
                 self._where.pop((task.chat, agent_id), None)
             if task.workflow_id and self._workflows.get((task.chat, task.workflow_id)) == task_id:
                 del self._workflows[(task.chat, task.workflow_id)]
             if self._turns.get((task.chat, task.turn)) == task_id:
                 del self._turns[(task.chat, task.turn)]
-            self._dirty.pop(task_id, None)
         if gone:
             self._gone.extend(gone)
             self.save()
@@ -435,17 +586,28 @@ class Board:
     # --- the file -------------------------------------------------------------------
 
     def load(self, *, now: str) -> None:
-        """Read the kept list after a start. Whatever was open has ended: the engines that ran it are gone."""
+        """Read the kept list after a start. Whatever was open has ended: the engines that ran it are gone.
+
+        A run (v0.38) is the exception: no engine ran it, so it is left as it
+        was, open question and all, for the gateway to look at its process
+        again. Only where it was being answered is forgotten: that
+        conversation's card did not outlive the gateway.
+        """
         if self.path is None or not self.path.exists():
             return
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-            tasks = [_task_from(entry) for entry in raw["tasks"]] if raw.get("version") == FILE_VERSION else []
+            tasks = [_task_from(entry) for entry in raw["tasks"]] if raw.get("version") in READABLE_VERSIONS else []
         except Exception:
             log.exception("board: %s could not be read; starting with an empty board", self.path)
             return
         changed = False
         for task in tasks:
+            if task.chat is None:
+                if task.asked_in is not None:
+                    task.asked_in, changed = None, True
+                self._tasks[task.id] = task
+                continue
             task.asks.clear()
             for agent in task.agents.values():
                 if agent.open:
@@ -499,6 +661,16 @@ class Board:
             return self._closing_why.get(chat)
         return seen
 
+    def _run_agent(self, run: str) -> BoardAgent:
+        """The one agent of ``run``, still open. ``RunUnknown`` when there is no such run, ``RunEnded`` when it finished."""
+        task = self._tasks.get(_run_id(run))
+        agent = task.agents.get(task.id) if task is not None and task.run is not None else None
+        if agent is None:
+            raise RunUnknown(run)
+        if not agent.open:
+            raise RunEnded(run)
+        return agent
+
     def _new_id(self, base: str) -> str:
         """``base``, or ``base.2``, ``base.3``… when a task kept from an earlier launch already has it."""
         task_id, n = base, 1
@@ -525,10 +697,16 @@ class Board:
             self.save()
 
 
+def _run_id(run: str) -> str:
+    """The id of ``run``'s task, and of the one agent on it. No conversation's task has this form."""
+    return "run-" + run
+
+
 def _task_from(entry: dict[str, Any]) -> BoardTask:
     agents = {key: BoardAgent(**value) for key, value in entry.pop("agents").items()}
     asks = {key: (value[0], value[1]) for key, value in entry.pop("asks", {}).items()}
-    return BoardTask(**entry, agents=agents, asks=asks)
+    process = entry.pop("process", None)
+    return BoardTask(**entry, agents=agents, asks=asks, process=(int(process[0]), str(process[1])) if process else None)
 
 
 # --- from the gateway's events to the board, and from the board to the wire --------
