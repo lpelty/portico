@@ -61,6 +61,8 @@ LOGIN_TIMEOUT = 300.0
 STATUS_TIMEOUT = 10.0
 # PORT-108: a Reconnect the engine never answers ends with a message under the row.
 RECONNECT_TIMEOUT = 30.0
+# v0.36.5: how long the list waits for the plugins' own server lists when no engine is live.
+PLUGIN_ROWS_WAIT = 1.5
 CLI_MESSAGE_CHARS = 240
 ERROR_CHARS = 120
 
@@ -313,6 +315,8 @@ class McpSettings:
         # (this toggle's write, the mcp CLI runs, the plugin CLI runs).
         self._config_lock = config_lock if config_lock is not None else asyncio.Lock()
         self.signing_in: set[str] = set()
+        # v0.36.5: the read of the plugins' own server lists in flight, if any.
+        self._plugin_read: asyncio.Future[dict[str, dict]] | None = None
         # v0.18 (ruling 22): told of each engine after a reconnect, so MCP Apps rebuild its UI map.
         self._reconnected = reconnected
 
@@ -347,9 +351,20 @@ class McpSettings:
         return McpServers(ts=_now(), id=id, live=live, servers=self._rows(self._entries(), live, status, declared))
 
     async def _declared_plugin_servers(self) -> dict[str, dict]:
-        """The servers enabled plugins declare in their own files (v0.36.5): what is listed while no engine is live."""
+        """The servers enabled plugins name in their own files (v0.36.5): what is listed while no engine is live.
+
+        The list never waits long for them: a ``plugin list`` slower than
+        ``PLUGIN_ROWS_WAIT`` goes on by itself (its answer is cached for the
+        next list) and this one is sent without the plugin rows.
+        """
+        if self._plugin_read is None or self._plugin_read.done():
+            self._plugin_read = asyncio.ensure_future(plugin_servers(self.cli, self.folder()))
+        read = self._plugin_read
         try:
-            return await plugin_servers(self.cli, self.folder())
+            return await asyncio.wait_for(asyncio.shield(read), PLUGIN_ROWS_WAIT)
+        except TimeoutError:
+            log.warning("the plugins' servers took over %g s to read; the list is sent without them", PLUGIN_ROWS_WAIT)
+            return {}
         except Exception as e:  # the plugin rows are an extra: the list is sent without them
             log.warning("could not read the plugins' servers: %s", type(e).__name__)
             return {}

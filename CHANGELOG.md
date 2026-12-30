@@ -7,8 +7,8 @@
 - **Browse no longer slows the app.** Settings → Plugins → Browse built
   and laid out a row for every plugin the marketplaces offer, again on
   each redraw of the Settings window, so with a long list the whole app
-  lagged while Browse was open. It now builds the rows near what is on
-  screen, and leaves the list alone when something else changes.
+  lagged while Browse was open. It now builds only the rows near what is
+  on screen.
 - **A plugin's servers are listed before any chat runs.** Settings → MCP
   servers showed "From your plugins" only once a chat had started, so the
   group was empty after every start of the app. With no chat running the

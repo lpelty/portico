@@ -437,27 +437,29 @@ def _declared(install: Path) -> dict[str, dict]:
     """The servers the plugin at ``install`` names: its ``.mcp.json``, then its manifest's ``mcpServers``.
 
     Either file holds the map itself or under ``mcpServers``; the manifest may
-    name another file of the plugin instead (a path that leaves the plugin's
-    folder is not read). Anything missing or unusable names nothing.
+    name another file of the plugin instead, or give a list of maps and files
+    (a path that leaves the plugin's folder is not read). Anything missing or unusable names nothing.
     """
 
     def from_file(path: Path) -> dict[str, dict]:
         data = _read_json(path)
         return _servers(data["mcpServers"] if "mcpServers" in data else data)
 
-    found = from_file(install / ".mcp.json")
-    named = _read_json(install / PLUGIN_MANIFEST).get("mcpServers")
-    if isinstance(named, str) and named:
+    def from_path(named: str) -> dict[str, dict]:
         try:
             target = (install / named).resolve()
             inside = target.is_relative_to(install.resolve())
         except OSError:
             inside = False
-        more = from_file(target) if inside else {}
-    else:
-        more = _servers(named)
-    for name, config in more.items():
-        found.setdefault(name, config)
+        return from_file(target) if inside else {}
+
+    found = from_file(install / ".mcp.json")
+    named = _read_json(install / PLUGIN_MANIFEST).get("mcpServers")
+    # A path, a map, or a list of either.
+    for item in named if isinstance(named, list) else [named]:
+        more = from_path(item) if isinstance(item, str) and item else _servers(item)
+        for name, config in more.items():
+            found.setdefault(name, config)
     return found
 
 

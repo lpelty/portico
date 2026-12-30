@@ -829,6 +829,18 @@ def install_plugins(tmp_path: Path, folder: Path, cli: ScriptedCli) -> None:
             "enabled": True,
             "installPath": plugin("outside", {".claude-plugin/plugin.json": {"mcpServers": "../acme/.mcp.json"}}),
         },
+        {
+            "id": "listed@m",
+            "scope": "user",
+            "enabled": True,
+            "installPath": plugin(
+                "listed",
+                {
+                    ".claude-plugin/plugin.json": {"mcpServers": ["./a.json", {"three": {"command": "t"}}, "../acme/.mcp.json", 7]},
+                    "a.json": {"four": {"command": "f"}},
+                },
+            ),
+        },
         # The same plugin twice (one entry per project it is local to): its server is listed once.
         {"id": "acme@m", "scope": "user", "enabled": True, "installPath": str(root / "acme")},
     ]
@@ -846,13 +858,22 @@ async def test_with_no_live_engine_a_plugins_servers_are_listed_from_its_files(
         reply = await ask(conn, McpList(ts=TS, id="l-1"))
         assert isinstance(reply, McpServers) and not reply.live
         rows = [r for r in reply.servers if r.group == "plugin"]
-        assert [r.name for r in rows] == ["plugin:acme:chat", "plugin:bare:bare", "plugin:inline:one", "plugin:pointed:two"]
+        assert [r.name for r in rows] == [
+            "plugin:acme:chat",
+            "plugin:bare:bare",
+            "plugin:inline:one",
+            "plugin:pointed:two",
+            "plugin:listed:four",
+            "plugin:listed:three",
+        ]
         assert reply.servers[-1].group == "plugin", "plugins' servers come last"
-        assert [r.title for r in rows] == ["chat (acme)", "bare", "one (inline)", "two (pointed)"]
-        assert [r.transport for r in rows] == ["http", "stdio", "stdio", "sse"]
+        assert [r.title for r in rows][:4] == ["chat (acme)", "bare", "one (inline)", "two (pointed)"]
+        assert [r.transport for r in rows][:4] == ["http", "stdio", "stdio", "sse"]
         assert {(r.status, r.detail, r.tool_count) for r in rows} == {("unknown", "Starts with your next chat", None)}
         assert not any(r.can_toggle or r.can_remove or r.can_sign_out for r in rows)
-        assert cli.mcp_calls() == [], "nothing is started or asked of a server to draw the list"
+        again = await ask(conn, McpList(ts=TS, id="l-2"))
+        assert isinstance(again, McpServers) and [r.name for r in again.servers] == [r.name for r in reply.servers]
+        assert [args for args, _, _ in cli.calls] == [["plugin", "list", "--json"]], "one cached command, and nothing started"
         got = await ask(conn, McpToggle(ts=TS, id="x-1", name="plugin:acme:chat", enabled=False))
         assert isinstance(got, Error) and got.message == "A plugin's server is turned off with its plugin, in Plugins", got
         got = await ask(conn, McpRemove(ts=TS, id="x-2", name="plugin:acme:chat"))
@@ -874,6 +895,31 @@ async def test_with_a_live_engine_a_plugins_servers_are_the_engines(
         assert isinstance(reply, McpServers) and reply.live
         assert [r.name for r in reply.servers if r.group == "plugin"] == ["plugin:acme:notes"]
     finally:
+        await conn.close()
+
+
+async def test_a_plugin_list_that_hangs_does_not_hold_the_list(
+    server: GatewayServer, folder: Path, cli: ScriptedCli, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v0.36.5: the list is sent without the plugin rows when the plugins take too long; they are there the next time."""
+    monkeypatch.setattr(mcp_settings, "PLUGIN_ROWS_WAIT", 0.05)
+    seed(folder)
+    install_plugins(tmp_path, folder, cli)
+    gate = cli.gates[("plugin", "list")] = asyncio.Event()
+    conn = await attach_knowing_plugins(server)
+    try:
+        reply = await asyncio.wait_for(ask(conn, McpList(ts=TS, id="l-1")), 2)
+        assert isinstance(reply, McpServers) and "acme-tracker" in [r.name for r in reply.servers]
+        assert not [r for r in reply.servers if r.group == "plugin"]
+        reply = await asyncio.wait_for(ask(conn, McpList(ts=TS, id="l-2")), 2)
+        assert isinstance(reply, McpServers) and not [r for r in reply.servers if r.group == "plugin"]
+        assert len(cli.calls) == 1, "the slow read is waited for, not started again"
+        gate.set()
+        await asyncio.sleep(0.05)
+        reply = await ask(conn, McpList(ts=TS, id="l-3"))
+        assert isinstance(reply, McpServers) and "plugin:acme:chat" in [r.name for r in reply.servers]
+    finally:
+        gate.set()
         await conn.close()
 
 
