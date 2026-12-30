@@ -175,23 +175,30 @@ class SigninCards:
         for table in (self._seen, self._dismissed, self._returned):
             table.get(session, set()).discard(name)
 
-    def session_ended(self, session: int) -> None:
+    def session_ended(self, session: int) -> list[McpSignin]:
         """``session`` ended: a Main session with its cards, or a thread.
 
         A thread's cards are its Main session's (``_Card.session``) and sit in
         the thread (``_Card.chat``): they go with the thread, and their
         servers are forgotten, so Main gets a card of its own for a need that
         is still there.
+
+        The events to emit: each card that ended, closed, so the app drops
+        it and a replay of its conversation ends without it.
         """
+        out: list[McpSignin] = []
         for card in [c for c in self._cards.values() if c.chat == session and c.session != session]:
             del self._cards[card.id]
+            out.append(self._frame(card, dismissed=True))
             for name in [*card.names, *card.hidden]:
                 self._forget(card.session, name)
-        for card_id in [c.id for c in self._cards.values() if c.session == session]:
-            del self._cards[card_id]
+        for card in [c for c in self._cards.values() if c.session == session]:
+            del self._cards[card.id]
+            out.append(self._frame(card, dismissed=True))
         for table in (self._seen, self._dismissed, self._returned):
             table.pop(session, None)
         self._looked.discard(session)
+        return out
 
     def frames_for(self, chat: int) -> list[McpSignin]:
         """The cards still open in ``chat``, as they stand now: what a replay of it puts back."""

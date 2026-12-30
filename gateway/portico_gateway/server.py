@@ -4280,7 +4280,7 @@ class GatewayServer:
             await self._report_artifacts(chat, run)
             await self.emit(chat, TurnFinished(ts=_now(), chat=chat.number, turn=run.turn, outcome="stopped"))
         chat.ended = _now()
-        self.signin_cards.session_ended(chat.number)  # v0.37: a session's cards end with it
+        await self._emit_signin(self.signin_cards.session_ended(chat.number))  # v0.37: a session's cards end with it
         chat.logged = logged
         await self.set_state(chat, "stopped")
         # v0.16 (ruling 7): its pending proposals end with it, kept as "Not started"; threads stay open.
@@ -4599,7 +4599,7 @@ class GatewayServer:
         await self._end_signin(chat)
         await self.cards.cancel_all(chat, "thread discarded", self.emit)
         await self._close_engine(chat)
-        self.signin_cards.session_ended(chat.number)  # v0.37: its card goes with it; Main gets its own
+        await self._emit_signin(self.signin_cards.session_ended(chat.number))  # v0.37: its card goes with it; Main gets its own
         self._queues.pop(chat.number, None)
         self._edited.pop(chat.number, None)
         self.registry.remove(chat.number)
@@ -4682,7 +4682,7 @@ class GatewayServer:
             await self.emit(chat, TurnFinished(ts=_now(), chat=chat.number, turn=run.turn, outcome="stopped"))
         await self._return_queued(chat)
         chat.ended = _now()
-        self.signin_cards.session_ended(chat.number)  # v0.37: a session's cards end with it
+        await self._emit_signin(self.signin_cards.session_ended(chat.number))  # v0.37: a session's cards end with it
         chat.logged = logged
         state = chat.set_state("stopped")
         self.registry.persist()

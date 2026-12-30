@@ -438,7 +438,8 @@ def test_a_threads_card_goes_with_the_thread_and_main_gets_its_own() -> None:
     c = cards()
     (in_thread,) = c.observe(1, 7, need("a"))  # Main is 1, the thread is chat 7
     assert in_thread.chat == 7
-    c.session_ended(7)  # the thread closes; the session goes on
+    (closed,) = c.session_ended(7)  # the thread closes; the session goes on
+    assert closed.dismissed and closed.chat == 7
     assert c.chat_of(in_thread.card) is None
     assert c.changed("a", "signing_in") == [], "nothing more is sent into the closed thread"
     (in_main,) = c.observe(1, 1, need("a"))
@@ -526,6 +527,39 @@ async def test_a_card_from_before_a_restart_is_not_in_the_conversation_the_new_g
     finally:
         await conn.close()
         await second.shutdown()
+
+
+async def test_a_session_that_ends_closes_its_card_and_no_replay_brings_it_back(
+    state_dir: StateDir, factory: StatusFactory, folder: Path, cli: ScriptedCli
+) -> None:
+    """Renewing ends the session and its card: the app is told, and the ended conversation,
+    replayed from the ring or from the transcript, is without it."""
+    from portico_gateway.messages import ChatOpen, SessionRenew
+
+    cfg = make_config(setting_sources=["project"], default_folder=str(folder), mcp=McpConfig(core=["team-knowledge"]))
+    registry = ChatRegistry(index=state_dir.load_index(), state=state_dir, history_buffer=cfg.history_buffer)
+    srv = GatewayServer(config=cfg, state=state_dir, registry=registry, engine_factory=factory, version=__version__, cli=cli)
+    srv.signin_settle = 0.2
+    await srv.serve(0)
+    conn = await attach_new(srv)
+    try:
+        chat, frames = await start_chat(conn, folder)
+        (card,) = signins(frames)
+        await conn.send(dump(SessionRenew(ts=TS, id="renew", chat=chat, log=False)))
+        gone, _ = await until(conn, McpSignin)
+        assert gone.card == card.card and gone.chat == chat and gone.dismissed
+        await quiet(conn)
+        assert srv.signin_cards.frames_for(chat) == []
+        # From the ring: the card's last frame is the closed one, so the app ends without it.
+        await conn.send(dump(ChatOpen(ts=TS, id="ring", chat=chat)))
+        history, _ = await until(conn, ChatHistory)
+        assert signins(list(history.events))[-1].dismissed
+        # From the transcript (what a chat from before a restart gets): the card is left out.
+        ring = srv.registry.get(chat).events_since(None)[0]
+        assert signins(GatewayServer._with_notices([], ring, srv.signin_cards.frames_for(chat))) == []
+    finally:
+        await conn.close()
+        await srv.shutdown()
 
 
 TRANSCRIPT = [
