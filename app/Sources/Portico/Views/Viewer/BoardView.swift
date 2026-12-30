@@ -393,7 +393,7 @@ private func columnDot(_ column: BoardPresentation.Column) -> Color? {
     switch column {
     case .needsYou: Theme.wait
     case .working: Theme.working
-    case .finished: nil
+    case .scheduled, .finished: nil
     }
 }
 
@@ -414,7 +414,7 @@ private struct BoardTasksView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if BoardPresentation.showsHeadline(tasks) { headline.padding(.horizontal, 8) }
                 HStack(alignment: .top, spacing: 12) {
-                    ForEach(BoardPresentation.Column.allCases) { column in
+                    ForEach(BoardPresentation.columns(scheduleKnown: false)) { column in
                         let count = cards(column).count
                         VStack(alignment: .leading, spacing: 8) {
                             BoardHeading(
@@ -440,7 +440,7 @@ private struct BoardTasksView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if BoardPresentation.showsHeadline(tasks) { headline }
-                    ForEach(BoardPresentation.Column.allCases) { column in
+                    ForEach(BoardPresentation.columns(scheduleKnown: false)) { column in
                         let count = cards(column).count
                         let isFolded = BoardPresentation.sectionFolded(column, folded: folded, count: count)
                         VStack(alignment: .leading, spacing: 8) {

@@ -505,6 +505,14 @@ final class AppModel: ObservableObject {
     @Published var boardStopProblem: String?
     /// Opening the Board made the viewer wide: leaving it puts the window back.
     var boardBeganFocus = false
+    /// v0.38: Answers sent for a run's question and not yet placed, by request id.
+    @Published var boardAnswersPending: [String: BoardAnswer] = [:]
+    /// The gateway's reason for refusing the last Answer, shown on that task's card.
+    @Published var boardAnswerRefused: BoardAnswerRefusal?
+    /// v0.38: the Board shows the runs that left it earlier (one level down, as a task is).
+    @Published var boardEarlierOpen = false
+    /// The request for a page of earlier runs that is out, if one is.
+    @Published var boardEarlierAsked: String?
     /// The Files pane's switch (F1 Folder, F2 Bookmarks).
     @Published var filesTab: FilesTab = .folder
     /// The quick-open palette (F4) is showing.
@@ -1528,6 +1536,12 @@ final class AppModel: ObservableObject {
             board.remove(cleared.tasks)
             boardTasksLeft(cleared.tasks)
 
+        case .boardSchedule(let schedule):
+            board.replaceSchedule(schedule.jobs)
+
+        case .boardHistory(let page):
+            boardHistoryArrived(page)
+
         case .models(let list):
             // A switch (the current choice changed): the strip names the
             // choice now rather than the old model until the next reply.
@@ -2084,7 +2098,7 @@ final class AppModel: ObservableObject {
             break
 
         case .hello, .chatList, .chatState, .chatHistory, .chatLive, .filesList, .filesRoots, .statusSet, .error,
-            .contextUsage, .spendSummary, .idleState, .boardSnapshot, .boardTask, .boardCleared, .sessionRenewed, .filesResults, .configStale, .updateAvailable, .updateChecked, .sessionLogged, .servicesStatus,
+            .contextUsage, .spendSummary, .idleState, .boardSnapshot, .boardTask, .boardCleared, .boardSchedule, .boardHistory, .sessionRenewed, .filesResults, .configStale, .updateAvailable, .updateChecked, .sessionLogged, .servicesStatus,
             .chatQueued, .chatQueue, .chatCommands, .viewerAct, .spacesList, .models, .threadProposal, .appCallResult, .mcpServers, .diagnosticsState,
             .pluginsState, .pluginsDetails, .pluginsOptions, .deploymentMessage, .signinWait, .teamState, .teamResult, .teamShareDraft, .teamShareCard:
             break
@@ -3374,7 +3388,9 @@ extension AppModel {
     /// brief, nothing in its conversation, nothing typed or attached.
     func isUnusedThread(chat: Int) -> Bool {
         guard let summary = summary(of: chat), let info = summary.thread, summary.ended == nil else { return false }
+        // v0.38: a thread opened to answer a run's question holds its card and nothing else yet.
         return info.brief.isEmpty && ThreadName.name(summary) == nil && summary.state != .working
+            && (openCards[chat] ?? []).isEmpty
             && (transcripts[chat] ?? []).isEmpty && draft(for: chat).isEmpty && (draftAttachments[chat] ?? []).isEmpty
             && !isSending(chat: chat)
     }
