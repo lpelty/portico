@@ -240,11 +240,134 @@ class BoardTask:
         return sorted({a.model for a in self.agents.values() if a.model})
 
 
+def _write(path: Path, body: str, what: str) -> None:
+    """Put ``body`` in ``path`` whole (a temporary file, then a rename); a failure is logged, never raised."""
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(body, encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        log.exception("%s: %s could not be written", what, path)
+
+
+@dataclass
+class ScheduledJob:
+    """One piece of scheduled work, as a deployment described it (v0.38). Every field is a label.
+
+    ``next_run`` is an ISO instant; ``when`` is the deployment's own words
+    for the schedule ("Weekdays 7:00 AM"). A job has at least one of the two.
+    """
+
+    id: str
+    name: str
+    owner: str
+    next_run: str | None = None
+    when: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.next_run and not self.when:
+            raise ValueError(f"scheduled job {self.id!r} needs a time or words: next_run or when")
+
+
+class Schedule:
+    """The scheduled work a deployment last sent (v0.38), whole, kept in one file so it outlives the gateway.
+
+    The gateway runs none of it and works nothing out from it: the list is
+    shown as sent, less the jobs that have a run on the board now.
+    """
+
+    VERSION = 1
+
+    def __init__(self, path: Path | None) -> None:
+        self.path = path
+        self._jobs: list[ScheduledJob] = []
+
+    def jobs(self) -> list[ScheduledJob]:
+        """Every job, in the order the deployment sent them."""
+        return list(self._jobs)
+
+    def waiting(self, running: set[str]) -> list[ScheduledJob]:
+        """The jobs with no run on the board (their id is not in ``running``): soonest first, then those with no time, by name."""
+        left = [job for job in self._jobs if job.id not in running]
+        return sorted(left, key=lambda job: (job.next_run is None, job.next_run or "", job.name))
+
+    def replace(self, jobs: list[ScheduledJob]) -> bool:
+        """The deployment sent its schedule again. True, and saved, when it differs from the one kept."""
+        if jobs == self._jobs:
+            return False
+        self._jobs = list(jobs)
+        self.save()
+        return True
+
+    def load(self) -> None:
+        if self.path is None or not self.path.exists():
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            self._jobs = [ScheduledJob(**entry) for entry in raw["jobs"]] if raw.get("version") == self.VERSION else []
+        except Exception:
+            log.exception("board: %s could not be read; starting with an empty schedule", self.path)
+            self._jobs = []
+
+    def save(self) -> None:
+        if self.path is not None:
+            _write(self.path, json.dumps({"version": self.VERSION, "jobs": [asdict(job) for job in self._jobs]}), "board")
+
+
+class Earlier:
+    """Finished runs that have left the Board (v0.38), the newest ``keep`` of them, newest first.
+
+    A run enters when ``Board.clear_finished`` clears it. Conversation work
+    never does: that is in the conversations' own history. Each entry is a
+    plain dict with ``id``, ``name``, ``owner``, ``job``, ``outcome``,
+    ``reason``, ``started`` and ``ended``.
+    """
+
+    VERSION = 1
+
+    def __init__(self, path: Path | None, keep: int = 500) -> None:
+        self.path = path
+        self.keep = keep
+        self._runs: list[dict[str, Any]] = []
+
+    def add(self, entry: dict[str, Any]) -> None:
+        """Keep ``entry``. One end is kept once: the same ``id`` and ``ended`` again replaces what was kept."""
+        same = (entry["id"], entry["ended"])
+        self._runs = [kept for kept in self._runs if (kept["id"], kept["ended"]) != same]
+        self._runs.append(dict(entry))
+        self._runs.sort(key=lambda kept: kept["ended"], reverse=True)
+        del self._runs[self.keep :]
+        self.save()
+
+    def page(self, before: str | None, limit: int) -> list[dict[str, Any]]:
+        """Up to ``limit`` entries, newest first: those that ended strictly before ``before``, or the newest with none."""
+        older = [kept for kept in self._runs if before is None or kept["ended"] < before]
+        return [dict(kept) for kept in older[: max(limit, 0)]]
+
+    def load(self) -> None:
+        if self.path is None or not self.path.exists():
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            runs = [dict(entry) for entry in raw["runs"]] if raw.get("version") == self.VERSION else []
+            runs.sort(key=lambda kept: kept["ended"], reverse=True)
+        except Exception:
+            log.exception("board: %s could not be read; starting with nothing earlier", self.path)
+            return
+        self._runs = runs[: self.keep]
+
+    def save(self) -> None:
+        if self.path is not None:
+            _write(self.path, json.dumps({"version": self.VERSION, "runs": self._runs}), "board")
+
+
 class Board:
     """Every task the gateway has observed and not yet cleared. See the module's docstring for the rules."""
 
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(self, path: Path | None = None, earlier: Earlier | None = None) -> None:
         self.path = path
+        # v0.38: where a finished run goes when it is cleared; with none, it is only dropped.
+        self.earlier = earlier
         # The thread number of a conversation, ``None`` when it is not a thread (the gateway's to say).
         self.thread_of: Callable[[int], int | None] = lambda chat: None
         self._tasks: dict[str, BoardTask] = {}
@@ -570,8 +693,10 @@ class Board:
         for task_id in gone:
             task = self._tasks.pop(task_id)
             self._dirty.pop(task_id, None)
-            if task.chat is None:
-                continue  # a run: found by its id alone, so there is nothing more to forget
+            if task.chat is None:  # a run: found by its id alone, so there is nothing more to forget
+                if self.earlier is not None and task.run is not None:
+                    self.earlier.add(_earlier_entry(task))
+                continue
             for agent_id in task.agents:
                 self._where.pop((task.chat, agent_id), None)
             if task.workflow_id and self._workflows.get((task.chat, task.workflow_id)) == task_id:
@@ -626,12 +751,7 @@ class Board:
         if self.path is None:
             return
         body = json.dumps({"version": FILE_VERSION, "tasks": [asdict(task) for task in self._tasks.values()]})
-        try:
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(body, encoding="utf-8")
-            os.replace(tmp, self.path)
-        except OSError:
-            log.exception("board: %s could not be written", self.path)
+        _write(self.path, body, "board")
 
     # --- inside ---------------------------------------------------------------------
 
@@ -700,6 +820,20 @@ class Board:
 def _run_id(run: str) -> str:
     """The id of ``run``'s task, and of the one agent on it. No conversation's task has this form."""
     return "run-" + run
+
+
+def _earlier_entry(task: BoardTask) -> dict[str, Any]:
+    """A finished run as ``Earlier`` keeps it."""
+    return {
+        "id": task.id,
+        "name": task.name,
+        "owner": task.owner,
+        "job": task.job,
+        "outcome": task.outcome,
+        "reason": next((a.reason for a in task.agents.values() if a.state == "failed" and a.reason), None),
+        "started": task.started,
+        "ended": task.ended,
+    }
 
 
 def _task_from(entry: dict[str, Any]) -> BoardTask:
