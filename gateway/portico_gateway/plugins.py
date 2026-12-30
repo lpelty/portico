@@ -79,7 +79,8 @@ class RenewContext:
     step that finished cleanly (v0.36.2: one that did not keeps the session
     open), false for ``session.log``, which logs and keeps it live; the log
     step itself is the same either way, and the gateway, not the plug-in,
-    ends the session.
+    ends the session. ``chat`` is the number the session shows (v0.37: the
+    deployment's own where it numbers its sessions, as ``PORTICO_CHAT``).
     """
 
     chat: int

@@ -661,4 +661,13 @@ final class BoardTests: XCTestCase {
         XCTAssertFalse(P.tiles(none).contains { $0.group == .ended }, "shown only when there is one")
         XCTAssertEqual(P.Group.ended.moreWord, "interrupted")
     }
+
+    func testAnEmptyBoardsHeaderSaysNothingRunningInEitherView() {
+        typealias P = BoardPresentation
+        XCTAssertEqual(P.headerSummary([], agents: false), "Nothing running")
+        XCTAssertEqual(P.headerSummary([], agents: true), "Nothing running", "the Agents view was the saved choice")
+        let one = [Self.task("a", agents: [Self.agent("w")])]
+        XCTAssertEqual(P.headerSummary(one, agents: true), P.agentsLine(one))
+        XCTAssertEqual(P.headerSummary(one, agents: false), P.Summary(one).line)
+    }
 }

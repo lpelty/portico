@@ -1467,7 +1467,7 @@ class GatewayServer:
             sign_in_changed=self._sign_in_changed,
         )
         # v0.37: the cards saying a server needs a sign-in (``mcp.signin.v1``).
-        self.signin_cards = SigninCards(_now)
+        self.signin_cards = SigninCards(_now, prefix=f"signin-{secrets.token_hex(3)}")
         # How long, and how often, a session's first look waits for servers still connecting.
         self.signin_settle = 2.0
         self.signin_settle_tries = 5
@@ -4317,8 +4317,9 @@ class GatewayServer:
         if hook is None:
             assert self.config.log_prompt
             return await send(self.config.log_prompt) == "done"
+        # v0.37: the number the session shows, as the agent's PORTICO_CHAT and the person have it.
         ctx = RenewContext(
-            chat=chat.number, folder=chat.folder, log_prompt=self.config.log_prompt, send=send, ending=ending
+            chat=chat.shown, folder=chat.folder, log_prompt=self.config.log_prompt, send=send, ending=ending
         )
         try:
             return bool(await hook(ctx, chat.summary()))

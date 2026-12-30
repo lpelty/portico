@@ -133,7 +133,7 @@ extension AppModel {
     func deleteDiagnostics() {
         guard diagnosticsReachable else { return }
         ScrollTrace.closeHandle()
-        Diagnostics.closeAll()
+        Diagnostics.letGoForDelete()
         diagnosticsSaved = nil
         send(.diagnosticsDelete(DiagnosticsDelete(id: Self.requestId())))
     }

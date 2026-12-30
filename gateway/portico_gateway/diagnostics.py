@@ -94,6 +94,11 @@ def clear(state: StateDir) -> int:
     if d.exists() or d.is_symlink():
         left = sorted(p.relative_to(d).as_posix() for p in d.rglob("*")) if d.is_dir() else []
         detail = "; ".join(errors[:3]) or "unknown error"
+        if was_on and d.is_dir() and not d.is_symlink():
+            try:  # recording stays as it was, also when the delete did not finish
+                turn_on(state)
+            except OSError:
+                pass
         raise DiagnosticsError(f"could not delete {d} ({detail}); remains: {', '.join(left[:10]) or 'the directory'}")
     if was_on:
         turn_on(state)

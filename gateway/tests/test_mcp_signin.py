@@ -399,3 +399,67 @@ async def test_the_card_says_when_a_sign_in_did_not_finish_and_takes_a_cancel(
         assert signins(frames) == [] and any(isinstance(f, McpServers) and f.id == "c2" for f in frames)
     finally:
         await conn.close()
+
+
+# --- round 2: a need that returns is a new card, whatever became of the first ---------
+
+
+def test_a_dismissed_card_signed_in_from_settings_then_needed_again_is_a_new_card() -> None:
+    c = cards()
+    (first,) = c.observe(1, 1, need("a"))
+    c.dismissed(first.card)
+    assert c.changed("a", "signed_in") == [], "no card is left to follow it"
+    assert c.observe(1, 1, [("a", "A", "connected")]) == []
+    (again,) = c.observe(1, 1, need("a"))
+    assert again.card != first.card and rows(again) == [("a", "needs_auth")]
+
+
+def test_a_dismissed_card_seen_connected_then_needed_again_is_a_new_card() -> None:
+    c = cards()
+    (first,) = c.observe(1, 1, need("a"))
+    c.dismissed(first.card)
+    assert c.observe(1, 1, need("a")) == [], "dismissed: the same need brings nothing"
+    assert c.observe(1, 1, [("a", "A", "connected")]) == []
+    (again,) = c.observe(1, 1, need("a"))
+    assert rows(again) == [("a", "needs_auth")]
+
+
+def test_a_server_counted_in_more_that_signs_in_and_needs_it_again_gets_a_card() -> None:
+    c = cards()
+    (first,) = c.observe(1, 1, need("a", "b", "c", "d"))
+    assert first.more == 1
+    c.observe(1, 1, need("a", "b", "c") + [("d", "D", "connected")])
+    frames = c.observe(1, 1, need("a", "b", "c", "d"))
+    assert [rows(f) for f in frames] == [[("d", "needs_auth")]]
+
+
+def test_a_threads_card_goes_with_the_thread_and_main_gets_its_own() -> None:
+    c = cards()
+    (in_thread,) = c.observe(1, 7, need("a"))  # Main is 1, the thread is chat 7
+    assert in_thread.chat == 7
+    c.session_ended(7)  # the thread closes; the session goes on
+    assert c.chat_of(in_thread.card) is None
+    assert c.changed("a", "signing_in") == [], "nothing more is sent into the closed thread"
+    (in_main,) = c.observe(1, 1, need("a"))
+    assert in_main.chat == 1 and in_main.card != in_thread.card
+
+
+def test_a_card_made_after_a_restart_never_has_an_earlier_cards_id() -> None:
+    before = SigninCards(lambda: NOW, prefix="signin-aaa111")
+    after = SigninCards(lambda: NOW, prefix="signin-bbb222")
+    (one,) = before.observe(1, 1, need("a"))
+    (two,) = after.observe(1, 1, need("b"))
+    assert one.card != two.card
+
+
+def test_each_start_of_the_gateway_names_its_cards_apart(tmp_path: Path) -> None:
+    from portico_gateway.chats import ChatRegistry
+
+    def gateway(name: str) -> GatewayServer:
+        state, cfg = StateDir(tmp_path / name), make_config()
+        registry = ChatRegistry(index=state.load_index(), state=state, history_buffer=cfg.history_buffer)
+        return GatewayServer(config=cfg, state=state, registry=registry, engine_factory=lambda *a, **k: None, version="t")
+
+    (one,) = gateway("a").signin_cards.observe(1, 1, need("a"))
+    (two,) = gateway("b").signin_cards.observe(1, 1, need("a"))
+    assert one.card != two.card and one.card.startswith("signin-")

@@ -52,10 +52,16 @@ What a deployment may do, and what changed for it:
   `diagnostics clear` does.
 - New capabilities in `hello`: `diagnostics.v1` and `mcp.signin.v1`. New
   frames: `diagnostics.get`, `.set`, `.delete`, `.capture`, `.state`;
-  `mcp.signin`, `mcp.sign_in.cancel`, `mcp.signin.dismiss`. `ChatMeta`
+  `mcp.signin`, `mcp.sign_in_cancel`, `mcp.signin_dismiss`. `ChatMeta`
   has `session_number`; a Board task and agent may carry `ended_why`
-  (`restart`, `engine`). An app or gateway from before them works as
-  before.
+  (`restart`, `engine`). A plug-in's `on_renew` is given the number the
+  session shows as `ctx.chat`, and `sessions list` prints it.
+- The app and the gateway of one release go together. An app from before
+  v0.37 on this gateway works, with one difference where the deployment
+  numbers its sessions: that app shows Portico's own number, since it
+  does not read `session_number`.
+- A sign-in card that was dismissed may come back once after the gateway
+  restarts: what was dismissed is not kept across a restart.
 
 Not in this release: the Board's scheduled work and runs.
 

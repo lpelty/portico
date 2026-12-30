@@ -331,7 +331,8 @@ From v0.37 the session shows the number the command printed, whatever
 Portico's counter says: also a number below the counter, and one another
 session already shows. The number is taken when the session starts and
 does not change. A thread shows its Main session's number and the command
-is not run for it. If the command fails, times out or prints anything
+is not run for it. The agent (`PORTICO_CHAT`), a plug-in's `on_renew`
+(`ctx.chat`) and `portico-gateway sessions list` all have that number. If the command fails, times out or prints anything
 else, the session shows Portico's own number and one line in the log says
 why. Two sessions that show the same number stay two sessions everywhere.
 
@@ -697,7 +698,7 @@ Diagnostics for the deployment's maintainer agent to look at the conversation vi
 
 From v0.37 the person turns it on and off in Settings → Gateway ("Record diagnostics"), where the record's size is shown and can be saved as one file or deleted; the commands below do the same and the two agree. Turning it off keeps what was recorded. The app keeps the folder under 200 MB by removing the oldest recordings first.
 
-"Capture app state" (the same Settings section, and Help → Capture App State, ⌃⌥⌘D, which work when part of the window does not) saves one folder under `diagnostics/captures/<UTC time>/` and posts a notification with the time to tell whoever is helping. It works with recording off. `state.json` holds each window's class, size and flags, the classes of what holds the keyboard, and what the app is showing (the chat's number, the Board, the link to the gateway); `sample.txt` is a one-second sample of the app's process. No window title, path or typed text is written. A deployment adds its own part with `[diagnostics] capture_command` in the config: the gateway runs it with `PORTICO_CAPTURE_DIR` set to the capture's folder and thirty seconds to finish. "Save a copy…" makes one zip of the whole folder in Downloads, `portico-diagnostics-<date>.zip`. A trace past 40 MB is set aside as `trace.1.log`, replacing the one before.
+"Capture app state" (the same Settings section, and Help → Capture App State, ⌃⌥⌘D, which work when part of the window does not) saves one folder under `diagnostics/captures/<UTC time>/` and posts a notification with the time to tell whoever is helping. It works with recording off. `state.json` holds each window's class, size and flags, the classes of what holds the keyboard, and what the app is showing (the chat's number, the Board, the link to the gateway); `sample.txt` is a one-second sample of the app's process: its call stacks and the libraries it has loaded, with their paths; the home folder and the user's name in it read `~`. No window title, typed text or path of a file the person works on is written. A deployment adds its own part with `[diagnostics] capture_command` in the config: the gateway runs it with `PORTICO_CAPTURE_DIR` set to the capture's folder and thirty seconds to finish. "Save a copy…" makes one zip of the whole folder in Downloads, `portico-diagnostics-<date>.zip`. A trace past 40 MB is set aside as `trace.1.log`, replacing the one before.
 
 While it is on, the app writes the scroll trace (`diagnostics/trace.log`) and, per chat, a recording (`diagnostics/recordings/<chat>-<stamp>.jsonl`). A recording holds the conversation's shape (each entry's kind and size metrics), the geometry (window, column, viewer, sidebar, text scale), the inputs (wheel, keys, jumps, scroll phases) and the gateway's events as sizes. It never holds message text, file names, paths, URLs, titles or image content.
 

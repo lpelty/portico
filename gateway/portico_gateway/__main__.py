@@ -345,10 +345,10 @@ def cmd_sessions_list(args: argparse.Namespace) -> int:
     state = StateDir(Path(args.state).expanduser() if getattr(args, "state", None) else None)
     records = sorted(state.load_index().chats, key=lambda r: r.chat, reverse=True)
     if getattr(args, "json", False):
-        print(json.dumps([r.model_dump(mode="json", include={"chat", "folder", "title", "created", "ended", "prompt"}) for r in records]))
+        print(json.dumps([r.model_dump(mode="json", include={"chat", "session_number", "folder", "title", "created", "ended", "prompt"}) for r in records]))
         return 0
     for r in records:
-        parts = [f"#{r.chat}", r.created[:10], "ended" if r.ended else r.state, r.title or r.folder]
+        parts = [f"#{r.session_number or r.chat}", r.created[:10], "ended" if r.ended else r.state, r.title or r.folder]
         if r.prompt is not None:
             name = Path(r.prompt.source).name if r.prompt.mode == "custom" else r.prompt.source
             parts.append(f"prompt {r.prompt.mode} {name} {r.prompt.sha}")

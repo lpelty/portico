@@ -261,4 +261,41 @@ final class DiagnosticsSettingsTests: XCTestCase {
         XCTAssertEqual(captures.count, 1)
         XCTAssertFalse(model.diagnosticsOffered, "an older gateway: the capture is still taken")
     }
+
+    // MARK: round 2
+
+    func testDeletingTheRecordWhileRecordingStartsTheRecordingsAgain() throws {
+        try FileManager.default.createDirectory(at: Diagnostics.directory, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: Diagnostics.switchFile.path, contents: nil)
+        Diagnostics.refresh()
+        XCTAssertTrue(Diagnostics.isOn)
+        XCTAssertNotNil(Diagnostics.recorder(for: 4))
+        var notices = 0
+        let token = NotificationCenter.default.addObserver(forName: Diagnostics.switched, object: nil, queue: nil) { _ in notices += 1 }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        Diagnostics.letGoForDelete()
+        XCTAssertTrue(Diagnostics.recorders.isEmpty)
+        XCTAssertEqual(notices, 0, "not before the gateway has answered: the folder is about to go")
+        Diagnostics.refresh()  // the gateway's answer, or the next poll: the switch is still on
+        XCTAssertEqual(notices, 1, "each open conversation is told to start a new recording")
+        Diagnostics.refresh()
+        XCTAssertEqual(notices, 1, "once")
+    }
+
+    func testASampleNamesNoHomeFolder() {
+        let report = """
+            Path:            /Users/pat/Applications/Acme.app/Contents/MacOS/Acme
+            Parent Process:  launchd
+                0x100000000 - 0x100ffffff  com.example.app (1.0) /Users/pat/Applications/Acme.app/Contents/MacOS/Acme
+                0x180000000 - 0x180ffffff  libsystem.dylib /usr/lib/system/libsystem.dylib
+                0x190000000 - 0x190ffffff  helper /Users/someone-else/Library/helper
+            """
+        let clean = Capture.scrubbed(report, home: "/Users/pat")
+        XCTAssertFalse(clean.contains("pat"))
+        XCTAssertFalse(clean.contains("someone-else"))
+        XCTAssertTrue(clean.contains("~/Applications/Acme.app/Contents/MacOS/Acme"))
+        XCTAssertTrue(clean.contains("/usr/lib/system/libsystem.dylib"), "what names nobody is kept")
+        XCTAssertEqual(Capture.scrubbed("x /Volumes/work/home/pat/a", home: "/Volumes/work/home/pat"), "x ~/a", "a home folder elsewhere")
+    }
 }

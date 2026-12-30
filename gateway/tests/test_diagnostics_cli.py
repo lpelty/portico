@@ -78,6 +78,8 @@ def test_clear_that_cannot_delete_exits_1_and_names_what_remains(tmp_path, capsy
         assert main(["diagnostics", "clear", "--state", str(home)]) == 1
         err = capsys.readouterr().err
         assert "recordings" in err and "3-x.jsonl" in err
+        # v0.37: a delete that did not finish leaves recording as it was: still on.
+        assert (home / "diagnostics" / "on").is_file()
     finally:
         stuck.chmod(0o700)
 

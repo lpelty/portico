@@ -64,8 +64,11 @@ def _follow(current: str, status: str | None) -> str:
 
 
 class SigninCards:
-    def __init__(self, now: Callable[[], str]) -> None:
+    def __init__(self, now: Callable[[], str], prefix: str = "signin") -> None:
         self._now = now
+        # A card's id begins with this: the gateway gives each start its own, so a card made
+        # after a restart never takes the id of one an app still holds from before it.
+        self._prefix = prefix
         self._cards: dict[str, _Card] = {}
         self._count = 0
         # Per session: the servers that have had their card, the sessions looked at once,
@@ -95,6 +98,11 @@ class SigninCards:
         status = {name: word for name, _, word in servers}
         titles = {name: title for name, title, _ in servers}
         seen = self._seen.setdefault(session, set())
+        # A server seen connected has no need any more, card or none (dismissed, or counted
+        # in "more"): needing a sign-in again later is a new card.
+        for name, word in status.items():
+            if word == "connected":
+                self._forget(session, name)
 
         for card in [c for c in self._cards.values() if c.session == session]:
             changed = False
@@ -139,6 +147,9 @@ class SigninCards:
     def changed(self, name: str, state: str) -> list[McpSignin]:
         """A sign-in to ``name`` started, finished, failed or was cancelled (``needs_auth``), anywhere."""
         out: list[McpSignin] = []
+        if state == SIGNED_IN:  # wherever it was signed in, and whether or not its card is still there
+            for session in list(self._seen):
+                self._forget(session, name)
         for card in list(self._cards.values()):
             if name not in card.states or card.states[name] in (state, SIGNED_IN):
                 continue
@@ -160,7 +171,22 @@ class SigninCards:
         self._dismissed.setdefault(card.session, set()).update(waiting)
         return [self._frame(card, dismissed=True)]
 
+    def _forget(self, session: int, name: str) -> None:
+        for table in (self._seen, self._dismissed, self._returned):
+            table.get(session, set()).discard(name)
+
     def session_ended(self, session: int) -> None:
+        """``session`` ended: a Main session with its cards, or a thread.
+
+        A thread's cards are its Main session's (``_Card.session``) and sit in
+        the thread (``_Card.chat``): they go with the thread, and their
+        servers are forgotten, so Main gets a card of its own for a need that
+        is still there.
+        """
+        for card in [c for c in self._cards.values() if c.chat == session and c.session != session]:
+            del self._cards[card.id]
+            for name in [*card.names, *card.hidden]:
+                self._forget(card.session, name)
         for card_id in [c.id for c in self._cards.values() if c.session == session]:
             del self._cards[card_id]
         for table in (self._seen, self._dismissed, self._returned):
@@ -185,7 +211,7 @@ class SigninCards:
     ) -> McpSignin:
         self._count += 1
         card = _Card(
-            id=f"signin-{self._count}",
+            id=f"{self._prefix}-{self._count}",
             session=session,
             chat=chat,
             names=list(names),

@@ -241,3 +241,30 @@ async def test_a_number_below_the_counter_or_already_shown_is_shown(
         assert {c.chat for c in srv.chat_list().chats} == {199, 200}
     finally:
         await conn.close()
+
+
+async def test_the_log_steps_plug_in_is_told_the_number_the_session_shows(
+    state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
+) -> None:
+    """Round 2: ``ctx.chat`` is what the agent and the person have, not Portico's counter."""
+    from portico_gateway.plugins import Plugins
+
+    told: list[tuple[int, int, int | None]] = []
+
+    async def on_renew(ctx, chat) -> bool:  # type: ignore[no-untyped-def]
+        told.append((ctx.chat, chat.chat, chat.session_number))
+        return True
+
+    plugins = Plugins.none()
+    plugins.renew = on_renew
+    state_dir.save_index(Index(next_chat=199))
+    srv = await start_server(state_dir, factory, plugins=plugins, presentation="single", sessions={"next_number": "echo 191"})
+    servers.append(srv)
+    conn = await attach(srv)
+    try:
+        assert await new_chat(conn, folder) == 199
+        await conn.send(dump(SessionRenew(ts=TS, id="r1", chat=199, log=True)))
+        await recv_until(conn, SessionRenewed)
+        assert told == [(191, 199, 191)]
+    finally:
+        await conn.close()

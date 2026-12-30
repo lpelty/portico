@@ -41,7 +41,12 @@ enum Diagnostics {
             closeAll()
             NotificationCenter.default.post(name: switched, object: nil)
         }
+        if now, isOn, restartPending {
+            restartPending = false
+            NotificationCenter.default.post(name: switched, object: nil)
+        }
         guard now != isOn else { return }
+        restartPending = false
         isOn = now
         recordingFailed = false
         // The folder is going away under an open trace and recordings: let go of them.
@@ -69,6 +74,15 @@ enum Diagnostics {
         for recorder in recorders.values { recorder.close() }
         recorders = [:]
     }
+
+    /// The record is about to be deleted with recording on: let go of every recording, and
+    /// have the open conversations start new ones at the next read of the switch.
+    static func letGoForDelete() {
+        closeAll()
+        restartPending = true
+    }
+
+    private static var restartPending = false
 
     /// v0.37: keep the folder under its limit. The trace past its own limit is set aside as
     /// `trace.1.log` (replacing the one before), then the oldest recordings and captures go.

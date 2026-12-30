@@ -219,12 +219,8 @@ private struct BoardHeader: View {
             if let need = counts.needYouLine {
                 Text(need).scaledFont(12).foregroundStyle(Theme.wait).lineLimit(1)
             }
-        } else if model.boardView == .agents {
-            if let line = BoardPresentation.agentsLine(tasks) {
-                Text(line).scaledFont(12).foregroundStyle(Theme.text3).lineLimit(1)
-            }
-        } else {
-            Text(counts.line ?? BoardPresentation.nothingRunningSummary).scaledFont(12).foregroundStyle(Theme.text3).lineLimit(1)
+        } else if let line = BoardPresentation.headerSummary(tasks, agents: model.boardView == .agents) {
+            Text(line).scaledFont(12).foregroundStyle(Theme.text3).lineLimit(1)
         }
     }
 

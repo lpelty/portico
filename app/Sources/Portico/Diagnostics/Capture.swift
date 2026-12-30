@@ -111,6 +111,15 @@ enum Capture {
         return Taken(name: name, folder: folder, at: date)
     }
 
+    /// A sample report without the person's name: their home folder, wherever a path names it,
+    /// reads `~`, and so does any other `/Users/<name>`.
+    nonisolated static func scrubbed(_ text: String, home: String = NSHomeDirectory()) -> String {
+        var out = text
+        if home.count > 1 { out = out.replacingOccurrences(of: home, with: "~") }
+        out = out.replacingOccurrences(of: #"/Users/[^/\s]+"#, with: "~", options: .regularExpression)
+        return out
+    }
+
     /// A one-second sample of this process into `sample.txt`, off the main thread: it is still
     /// written when the main thread is the part that is stuck.
     nonisolated static func sample(into folder: URL, pid: Int32 = ProcessInfo.processInfo.processIdentifier) async {
@@ -130,6 +139,11 @@ enum Capture {
                         finished.signal()
                     }
                     if finished.wait(timeout: limit) == .timedOut { process.terminate() }
+                    if let text = try? String(contentsOf: target, encoding: .utf8) {
+                        try? scrubbed(text).write(to: target, atomically: true, encoding: .utf8)
+                    } else {
+                        try? FileManager.default.removeItem(at: target)  // unreadable: not kept unscrubbed
+                    }
                     try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
                 }
                 done.resume()

@@ -84,6 +84,13 @@ enum BoardPresentation {
     /// v0.37 (PORT-159): the header's summary with nothing to count.
     static let nothingRunningSummary = "Nothing running"
 
+    /// The header's summary line. An empty Board says so whichever view was chosen:
+    /// it draws the Tasks columns either way.
+    static func headerSummary(_ tasks: [BoardTaskRow], agents: Bool) -> String? {
+        if tasks.isEmpty { return nothingRunningSummary }
+        return agents ? agentsLine(tasks) : (Summary(tasks).line ?? nothingRunningSummary)
+    }
+
     /// v0.37: what lands in a column, shown under its name while it has no card.
     /// `single`: one conversation and its threads, where a new session in Main clears Finished.
     static func emptyLine(_ column: Column, single: Bool) -> String {

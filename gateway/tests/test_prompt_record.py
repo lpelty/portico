@@ -144,6 +144,7 @@ def test_sessions_lists_the_prompt(tmp_path: Path, capsys: pytest.CaptureFixture
         ChatRecord(chat=1, folder="/work/a", state="idle", created="2026-11-06T09:00:00Z", title="Older one", ended="2026-11-06T10:00:00Z"),
         ChatRecord(
             chat=2,
+            session_number=191,
             folder="/work/b",
             state="idle",
             created="2026-11-07T09:00:00Z",
@@ -155,7 +156,7 @@ def test_sessions_lists_the_prompt(tmp_path: Path, capsys: pytest.CaptureFixture
     for argv in (["sessions", "--state", str(state.path)], ["sessions", "list", "--state", str(state.path)]):
         assert main(argv) == 0
         out = capsys.readouterr().out.splitlines()
-        assert out[0].startswith("#2") and "Newer one" in out[0] and "prompt custom custom.md a1b2c3d4" in out[0]
+        assert out[0].startswith("#191 ") and "Newer one" in out[0] and "prompt custom custom.md a1b2c3d4" in out[0]
         assert out[1].startswith("#1") and "ended" in out[1] and "prompt" not in out[1]
 
 
@@ -172,6 +173,7 @@ def test_sessions_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> No
     assert main(["sessions", "list", "--json", "--state", str(state.path)]) == 0
     rows = json.loads(capsys.readouterr().out)
     assert rows[0]["chat"] == 3 and rows[0]["prompt"]["sha"] == "00ff00ff"
+    assert rows[0]["session_number"] is None  # v0.37: listed, so a reader can tell the number shown
 
 
 def test_doctor_says_no_recorded_version(tmp_path: Path) -> None:
