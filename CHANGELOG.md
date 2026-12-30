@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.38.1 (2026-12-30)
+
+**Up to three threads beside Main** (PORT-178).
+
+- `[threads] max` takes 0 to 3; 4 is refused with the range. The default
+  stays 2, so nothing changes for a deployment that does not set it.
+- With `max = 3` a third thread opens as Thread 3 (⌃3 in the View menu),
+  and a fourth is refused as a third was: the person and Main's agent are
+  each told "three threads are open". Every sentence that said "two" now
+  says the number that is open: the New thread list, the narrow bar's
+  plus, the Board's Answer at its limit.
+- Threads open before the update stay open, in their places.
+- `hello.threads_max` is 1 to 3 and a thread's `slot` is 1 to 3. The app
+  and the gateway of one release are installed together.
+- Each open thread is its own engine session, started at its first
+  message and kept until the thread is closed.
+
+Known limit: in the smallest window (600 pt high) with text at 150%, Main
+and three threads leave the sidebar's Files list almost no room. Nothing
+was changed for it.
+
 ## v0.38.0 (2026-12-30)
 
 **The Board shows scheduled work and the runs of it, outside any
