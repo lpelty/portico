@@ -4,7 +4,7 @@ import Foundation
 /// The answer to every `diagnostics.*` request; pushed when a capture's command has finished.
 struct DiagnosticsState: Codable, Equatable, Sendable {
     static let messageType = "diagnostics.state"
-    /// On both sides: the gateway lists it in `hello`, the app declares it to be sent the state.
+    /// On both sides: the gateway lists it in `hello`, the app names it to be sent the state.
     static let capability = "diagnostics.v1"
 
     var on: Bool
