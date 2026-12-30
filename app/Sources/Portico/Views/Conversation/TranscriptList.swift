@@ -173,6 +173,8 @@ struct TranscriptList: NSViewRepresentable {
         var environment = rowEnvironment
         environment.colorScheme = context.environment.colorScheme
         environment.isEnabled = context.environment.isEnabled
+        // PORT-167: kept for the press trace, which says it when a press lands on nothing.
+        InputTrace.noteEnabled(chat: conversation, context.environment.isEnabled)
         environment.openURL = context.environment.openURL
         controller.update(
             conversation: conversation, rows: rows, context: rowContext, environment: environment,

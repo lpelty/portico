@@ -123,6 +123,17 @@ struct MainWindow: View {
         .onChange(of: model.localShows) { callouts.close() }
         .onChange(of: model.quickOpenShown) { callouts.close() }
         .onChange(of: model.documentMode) { callouts.close() }
+        // PORT-167: the press trace says each change of the columns, and which callout is open.
+        .onChange(of: layoutTrace, initial: true) { _, now in
+            InputTrace.noteLayout(sidebar: now.sidebar, viewer: now.viewer, focused: now.focused, fit: now.fit)
+        }
+        .onChange(of: callouts.open) { _, open in
+            InputTrace.callout = switch open {
+            case .history: "history"
+            case .files: "files"
+            case nil: "none"
+            }
+        }
         // Escape that nothing else used closes the open callout (spec 20).
         .onExitCommand { callouts.close() }
         .environment(\.unusedEscape) { [callouts] in
@@ -166,6 +177,11 @@ struct MainWindow: View {
 
     /// Focus (V3) is on for the chat shown and its viewer is up.
     private var focused: Bool { model.layoutFocused }
+
+    /// The columns as the press trace notes them (PORT-167); the trace adds the screen.
+    private var layoutTrace: InputTrace.Layout {
+        InputTrace.Layout(sidebar: model.sidebarShown, viewer: viewerShown, focused: focused, fit: viewerFit.rawValue, screen: "")
+    }
 
     /// The narrow bar's width while it is drawn: the conversation's
     /// minimum is kept beside it, as beside the sidebar.

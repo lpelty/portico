@@ -280,6 +280,7 @@ struct ConversationView: View {
             }
         }
         .onDisappear {
+            ScrollTrace.note("disappear chat=\(chat)")
             personInput.remove()
             recording.wanted = false
             stopRecording()

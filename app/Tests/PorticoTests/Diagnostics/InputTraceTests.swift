@@ -96,6 +96,140 @@ final class InputTraceTests: XCTestCase {
         XCTAssertTrue(InputTrace.keyLine(window: nil, state: "").contains("win=none"))
     }
 
+    // MARK: - PORT-167: a press that lands on the window's root view
+
+    /// A view that takes no press itself or for what is in it, as a part SwiftUI holds disabled does.
+    private final class Through: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    private final class Inner: NSView {}
+    private final class Veiled: NSView {}
+
+    /// What the app tells the trace is put back after each test.
+    private func traceContext(shown: Int?, model: String = "model=focus:none") {
+        let (wasShown, wasModel, wasEnabled) = (InputTrace.shown, InputTrace.model, InputTrace.transcriptEnabled)
+        addTeardownBlock { @MainActor in
+            InputTrace.shown = wasShown
+            InputTrace.model = wasModel
+            InputTrace.transcriptEnabled = wasEnabled
+        }
+        InputTrace.shown = { shown }
+        InputTrace.model = { model }
+        InputTrace.transcriptEnabled = [:]
+    }
+
+    func testAPressOnTheRootViewSaysWhatIsUnderItAndWhetherTheConversationIsEnabled() {
+        let (window, _) = window()
+        traceContext(shown: 3, model: "model=focus:3,kept:none")
+        InputTrace.noteEnabled(chat: 3, false)
+        let column = Through(frame: NSRect(x: 100, y: 0, width: 300, height: 300))
+        let inner = Inner(frame: NSRect(x: 10, y: 20, width: 200, height: 100))
+        column.addSubview(inner)
+        let veiled = Veiled(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        veiled.isHidden = true
+        veiled.alphaValue = 0.5
+        window.contentView?.addSubview(column)
+        window.contentView?.addSubview(veiled)
+        let line = InputTrace.mouseLine(kind: "down", window: window, point: NSPoint(x: 150, y: 50), state: "shown=3")
+        XCTAssertTrue(line.contains("hit=NSView<"), line)
+        XCTAssertTrue(line.contains(" enabled=false "), line)
+        // Front to back: the hidden view lies on top, then what is in the column, then the column.
+        XCTAssertTrue(
+            line.contains(
+                " under=Veiled(a=0.50,hid=true,f=0:0:400:300)|Inner(a=1.00,hid=false,f=110:20:200:100)"
+                    + "|Through(a=1.00,hid=false,f=100:0:300:300) "),
+            line)
+        XCTAssertTrue(line.hasSuffix(" model=focus:3,kept:none shown=3"), line)
+        XCTAssertFalse(line.contains("Jordan"), line)
+    }
+
+    func testAPressOnTheRootViewWithNothingUnderItSaysSoAndAnUnseenConversationIsUnknown() {
+        let (window, _) = window()
+        traceContext(shown: 3)
+        let line = InputTrace.mouseLine(kind: "down", window: window, point: NSPoint(x: 300, y: 200), state: "")
+        XCTAssertTrue(line.contains(" enabled=unknown under=none model=focus:none"), line)
+        InputTrace.shown = { nil }
+        let none = InputTrace.mouseLine(kind: "down", window: window, point: NSPoint(x: 300, y: 200), state: "")
+        XCTAssertTrue(none.contains(" enabled=unknown "), none)
+    }
+
+    func testAPressThatLandsOnAViewOfItsOwnAddsNothing() {
+        let (window, _) = window()
+        traceContext(shown: 3)
+        InputTrace.noteEnabled(chat: 3, true)
+        let line = InputTrace.mouseLine(kind: "down", window: window, point: NSPoint(x: 30, y: 30), state: "shown=3")
+        XCTAssertTrue(line.contains("hit=Composer<NSView"), line)
+        for field in ["enabled=", "under=", "model="] { XCTAssertFalse(line.contains(field), line) }
+        // A release on the root view adds nothing either: the press's line has it.
+        let up = InputTrace.mouseLine(kind: "up", window: window, point: NSPoint(x: 300, y: 200), state: "shown=3")
+        for field in ["enabled=", "under=", "model="] { XCTAssertFalse(up.contains(field), up) }
+    }
+
+    func testTheViewsUnderAPressAreCappedAndTheRestCounted() {
+        let (window, _) = window()
+        traceContext(shown: nil)
+        for _ in 0..<15 { window.contentView?.addSubview(Through(frame: NSRect(x: 250, y: 150, width: 100, height: 100))) }
+        let line = InputTrace.mouseLine(kind: "down", window: window, point: NSPoint(x: 300, y: 200), state: "")
+        XCTAssertEqual(line.components(separatedBy: "Through(").count - 1, InputTrace.underCap, line)
+        XCTAssertEqual(InputTrace.underCap, 12)
+        XCTAssertTrue(line.contains("|+3 "), line)
+    }
+
+    func testALayoutLineNamesWhatChangedFromWhatToWhat() {
+        let before = InputTrace.Layout(sidebar: true, viewer: false, focused: false, fit: "reading", screen: "1512x982@2+0+0")
+        var after = before
+        XCTAssertNil(InputTrace.layoutLine(old: before, new: after), "nothing changed: no line")
+        after.sidebar = false
+        after.viewer = true
+        after.focused = true
+        XCTAssertEqual(
+            InputTrace.layoutLine(old: before, new: after),
+            "layout sidebar=true>false viewer=false>true focused=false>true fit=reading screen=1512x982@2+0+0")
+        var moved = after
+        moved.fit = "canvas"
+        moved.screen = "2560x1440@1+1512+0"
+        XCTAssertEqual(
+            InputTrace.layoutLine(old: after, new: moved),
+            "layout sidebar=false viewer=true focused=true fit=reading>canvas screen=1512x982@2+0+0>2560x1440@1+1512+0")
+        // The first one has nothing to change from.
+        XCTAssertEqual(
+            InputTrace.layoutLine(old: nil, new: before),
+            "layout sidebar=true viewer=false focused=false fit=reading screen=1512x982@2+0+0")
+    }
+
+    func testALayoutChangeIsWrittenOnceAndUntracedNothingIs() {
+        let was = InputTrace.layout
+        addTeardownBlock { @MainActor in InputTrace.layout = was }
+        InputTrace.layout = nil
+        let first = capture(enabled: true) {
+            InputTrace.noteLayout(sidebar: true, viewer: false, focused: false, fit: "reading")
+            InputTrace.noteLayout(sidebar: true, viewer: false, focused: false, fit: "reading")
+        }
+        XCTAssertEqual(first.count, 1, "\(first)")
+        XCTAssertTrue(first.first?.contains(" layout sidebar=true viewer=false focused=false fit=reading screen=") ?? false, "\(first)")
+        let off = capture(enabled: false) { InputTrace.noteLayout(sidebar: false, viewer: false, focused: false, fit: "reading") }
+        XCTAssertEqual(off, [])
+        // What changed while nothing was written is still what the next line changes from.
+        let next = capture(enabled: true) { InputTrace.noteLayout(sidebar: false, viewer: true, focused: false, fit: "reading") }
+        XCTAssertTrue(next.first?.contains(" layout sidebar=false viewer=false>true ") ?? false, "\(next)")
+    }
+
+    func testTheModelsPartOfARootPressLineIsNumbersAndFlags() throws {
+        let model = try model()
+        var line = model.inputTraceModel(callout: "none")
+        XCTAssertEqual(
+            line,
+            "model=focus:none,kept:none,boardFocus:false,spaceViewer:true,drop:false,quickOpen:false,callout:none,app:false,renewing:false")
+        model.setViewer(visible: true, for: 3)
+        model.toggleFocus(chat: 3)
+        model.quickOpenShown = true
+        line = model.inputTraceModel(callout: "files")
+        XCTAssertTrue(line.contains("focus:3,"), line)
+        XCTAssertTrue(line.contains("quickOpen:true,callout:files,"), line)
+        XCTAssertFalse(line.contains(" "), line)
+        XCTAssertFalse(line.contains("/tmp/demo"), line)
+    }
+
     private func event(_ type: NSEvent.EventType, in window: NSWindow) throws -> NSEvent {
         try XCTUnwrap(NSEvent.mouseEvent(
             with: type, location: NSPoint(x: 30, y: 30), modifierFlags: [], timestamp: 0,
