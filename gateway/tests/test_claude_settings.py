@@ -169,6 +169,22 @@ async def test_the_sdk_engine_starts_with_its_claude_settings(tmp_path: Path, cl
         await engine.close()
 
 
+async def test_the_sdk_engine_tells_the_agent_the_number_its_session_shows(
+    tmp_path: Path, client: type[CapturingClient]
+) -> None:
+    """v0.37 (PORT-172): ``PORTICO_CHAT`` is the number shown, which the deployment's log takes; the chat's own otherwise."""
+    for shown, expected in ((191, "191"), (None, "199")):
+        client.seen = []
+        engine = SDKEngine(chat=199, init_timeout=0.01)
+        engine.chat_shown = shown
+        await engine.start(tmp_path, "sess-1", ["project"], RecordingCallbacks())
+        try:
+            (options,) = client.seen
+            assert options.env["PORTICO_CHAT"] == expected  # type: ignore[attr-defined]
+        finally:
+            await engine.close()
+
+
 async def test_every_engine_the_server_starts_is_given_the_key(state_dir: StateDir, tmp_path: Path) -> None:
     path = usable(tmp_path)
     folder = tmp_path / "demo"

@@ -284,14 +284,14 @@ struct StartView: View {
             // As the conversation's input bar says while a log or renewal is out.
             if model.isRenewing(chat: live.chat) { return "Starting the next session…" }
             if model.isLogging(chat: live.chat) { return "Logging the session…" }
-            return "Continue Session \(live.chat) — what next?"
+            return "Continue Session \(live.shown) — what next?"
         }
         if model.isStarting { return "Starting…" }
         return "What should we work on? Ask anything, or drop a file here"
     }
 
     private var sendHelp: String {
-        if let live = continuing { return "Send to Session \(live.chat) (Enter)" }
+        if let live = continuing { return "Send to Session \(live.shown) (Enter)" }
         return model.startFolder == nil ? "Choose a folder in Settings first" : "Start and send (Enter)"
     }
 
@@ -318,12 +318,12 @@ struct StartView: View {
             }
             .foregroundStyle(Theme.text3)
             HStack(spacing: 8) {
-                SmallBorderedButton(title: "View Session \(live.chat)") { model.open(chat: live.chat) }
-                    .tip("Show Session \(live.chat)'s conversation")
+                SmallBorderedButton(title: "View Session \(live.shown)") { model.open(chat: live.chat) }
+                    .tip("Show Session \(live.shown)'s conversation")
                 if model.canRenew(chat: live.chat) {
                     SmallBorderedButton(title: "Start a new session") { model.requestNew(chat: live.chat) }
                         .disabled(!connected || model.isSessionCommandPending(chat: live.chat))
-                        .tip("End Session \(live.chat) and start the next")
+                        .tip("End Session \(live.shown) and start the next")
                 }
             }
         }

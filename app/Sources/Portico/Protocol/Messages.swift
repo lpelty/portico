@@ -197,6 +197,9 @@ struct ChatSummary: Codable, Equatable, Sendable {
     var logged: Bool? = nil
     /// The session this one followed.
     var parent: Int? = nil
+    /// v0.37: the number to show for this session when it is not `chat`: the deployment's own
+    /// number, or for a thread its Main's. It may repeat; `chat` alone addresses a chat.
+    var sessionNumber: Int? = nil
     /// How many times the engine summarized this session to make room.
     var compactions: Int? = nil
     /// The context window's fullness after the last turn, 0–100 (v0.35: of the model's whole window).
@@ -228,7 +231,11 @@ struct ChatSummary: Codable, Equatable, Sendable {
         case lastReply = "last_reply"
         case contextCompactPercent = "context_compact_percent"
         case workSince = "work_since"
+        case sessionNumber = "session_number"
     }
+
+    /// The number the person sees for this session (v0.37): the deployment's, else the chat's own.
+    var shown: Int { sessionNumber ?? chat }
 
     /// `unlogged`, absent read as false.
     var hasUnloggedWork: Bool { unlogged ?? false }
@@ -374,7 +381,7 @@ struct HelloClient: Codable, Equatable, Sendable {
         FilesRootsSet.capability, FilesEdited.capability, AgentActivity.tasksCapability,
         DeploymentMessage.capability, commentsCapability, SigninWait.capability, TeamState.capability,
         SpendSummary.capability, IdleState.capability, BoardSnapshot.capability,
-        McpServers.pluginsCapability,
+        McpServers.pluginsCapability, DiagnosticsState.capability, McpSignin.capability,
     ]
 
     /// v0.23: this app shows and writes comments in Markdown files (comment
@@ -1096,6 +1103,8 @@ struct ChatList: Codable, Equatable, Sendable {
     /// The number the next new session will have (v0.11), so the welcome
     /// names it. Absent from an older gateway.
     var nextChat: Int? = nil
+    /// v0.37: the number the next new session will show, when the deployment gave one.
+    var nextSession: Int? = nil
     var chat: Int? = nil
     var id: String? = nil
     var seq: Int? = nil
@@ -1104,6 +1113,7 @@ struct ChatList: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case chats, chat, id, seq, ts
         case nextChat = "next_chat"
+        case nextSession = "next_session"
     }
 
     var envelope: Envelope { Envelope(chat: chat, id: id, seq: seq) }
@@ -2574,6 +2584,12 @@ enum ClientMessage: Codable, Equatable, Sendable {
     case teamShareSend(TeamShareSend)
     case teamShareCancel(TeamShareCancel)
     case mcpList(McpList)
+    case mcpSignInCancel(McpSignInCancel)
+    case mcpSigninDismiss(McpSigninDismiss)
+    case diagnosticsGet(DiagnosticsGet)
+    case diagnosticsSet(DiagnosticsSet)
+    case diagnosticsDelete(DiagnosticsDelete)
+    case diagnosticsCapture(DiagnosticsCapture)
     case mcpToggle(McpToggle)
     case mcpReconnect(McpReconnect)
     case mcpRemove(McpRemove)
@@ -2651,6 +2667,12 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .teamShareSend: TeamShareSend.messageType
         case .teamShareCancel: TeamShareCancel.messageType
         case .mcpList: McpList.messageType
+        case .mcpSignInCancel: McpSignInCancel.messageType
+        case .mcpSigninDismiss: McpSigninDismiss.messageType
+        case .diagnosticsGet: DiagnosticsGet.messageType
+        case .diagnosticsSet: DiagnosticsSet.messageType
+        case .diagnosticsDelete: DiagnosticsDelete.messageType
+        case .diagnosticsCapture: DiagnosticsCapture.messageType
         case .mcpToggle: McpToggle.messageType
         case .mcpReconnect: McpReconnect.messageType
         case .mcpRemove: McpRemove.messageType
@@ -2731,6 +2753,12 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case TeamShareSend.messageType: self = .teamShareSend(try TeamShareSend(from: decoder))
         case TeamShareCancel.messageType: self = .teamShareCancel(try TeamShareCancel(from: decoder))
         case McpList.messageType: self = .mcpList(try McpList(from: decoder))
+        case McpSignInCancel.messageType: self = .mcpSignInCancel(try McpSignInCancel(from: decoder))
+        case McpSigninDismiss.messageType: self = .mcpSigninDismiss(try McpSigninDismiss(from: decoder))
+        case DiagnosticsGet.messageType: self = .diagnosticsGet(try DiagnosticsGet(from: decoder))
+        case DiagnosticsSet.messageType: self = .diagnosticsSet(try DiagnosticsSet(from: decoder))
+        case DiagnosticsDelete.messageType: self = .diagnosticsDelete(try DiagnosticsDelete(from: decoder))
+        case DiagnosticsCapture.messageType: self = .diagnosticsCapture(try DiagnosticsCapture(from: decoder))
         case McpToggle.messageType: self = .mcpToggle(try McpToggle(from: decoder))
         case McpReconnect.messageType: self = .mcpReconnect(try McpReconnect(from: decoder))
         case McpRemove.messageType: self = .mcpRemove(try McpRemove(from: decoder))
@@ -2813,6 +2841,12 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .teamShareSend(let m): try m.encode(to: encoder)
         case .teamShareCancel(let m): try m.encode(to: encoder)
         case .mcpList(let m): try m.encode(to: encoder)
+        case .mcpSignInCancel(let m): try m.encode(to: encoder)
+        case .mcpSigninDismiss(let m): try m.encode(to: encoder)
+        case .diagnosticsGet(let m): try m.encode(to: encoder)
+        case .diagnosticsSet(let m): try m.encode(to: encoder)
+        case .diagnosticsDelete(let m): try m.encode(to: encoder)
+        case .diagnosticsCapture(let m): try m.encode(to: encoder)
         case .mcpToggle(let m): try m.encode(to: encoder)
         case .mcpReconnect(let m): try m.encode(to: encoder)
         case .mcpRemove(let m): try m.encode(to: encoder)
@@ -2890,6 +2924,8 @@ enum ServerMessage: Codable, Equatable, Sendable {
     case appCancelled(AppCancelled)
     case appCallResult(AppCallResult)
     case mcpServers(McpServers)
+    case diagnosticsState(DiagnosticsState)
+    case mcpSignin(McpSignin)
     case pluginsState(PluginsStateMessage)
     case pluginsDetails(PluginsDetails)
     case pluginsOptions(PluginsOptions)
@@ -2954,6 +2990,8 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .appCancelled: AppCancelled.messageType
         case .appCallResult: AppCallResult.messageType
         case .mcpServers: McpServers.messageType
+        case .diagnosticsState: DiagnosticsState.messageType
+        case .mcpSignin: McpSignin.messageType
         case .pluginsState: PluginsStateMessage.messageType
         case .pluginsDetails: PluginsDetails.messageType
         case .pluginsOptions: PluginsOptions.messageType
@@ -3020,6 +3058,8 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .appCancelled(let m): m.envelope
         case .appCallResult(let m): m.envelope
         case .mcpServers(let m): m.envelope
+        case .diagnosticsState(let m): m.envelope
+        case .mcpSignin(let m): m.envelope
         case .pluginsState(let m): m.envelope
         case .pluginsDetails(let m): m.envelope
         case .pluginsOptions(let m): m.envelope
@@ -3087,6 +3127,8 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case AppCancelled.messageType: self = .appCancelled(try AppCancelled(from: decoder))
         case AppCallResult.messageType: self = .appCallResult(try AppCallResult(from: decoder))
         case McpServers.messageType: self = .mcpServers(try McpServers(from: decoder))
+        case DiagnosticsState.messageType: self = .diagnosticsState(try DiagnosticsState(from: decoder))
+        case McpSignin.messageType: self = .mcpSignin(try McpSignin(from: decoder))
         case PluginsStateMessage.messageType: self = .pluginsState(try PluginsStateMessage(from: decoder))
         case PluginsDetails.messageType: self = .pluginsDetails(try PluginsDetails(from: decoder))
         case PluginsOptions.messageType: self = .pluginsOptions(try PluginsOptions(from: decoder))
@@ -3156,6 +3198,8 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .appCancelled(let m): try m.encode(to: encoder)
         case .appCallResult(let m): try m.encode(to: encoder)
         case .mcpServers(let m): try m.encode(to: encoder)
+        case .diagnosticsState(let m): try m.encode(to: encoder)
+        case .mcpSignin(let m): try m.encode(to: encoder)
         case .pluginsState(let m): try m.encode(to: encoder)
         case .pluginsDetails(let m): try m.encode(to: encoder)
         case .pluginsOptions(let m): try m.encode(to: encoder)

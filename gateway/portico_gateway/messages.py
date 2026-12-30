@@ -58,6 +58,11 @@ IDLE_CAPABILITY = "idle.v1"
 BOARD_CAPABILITY = "board.v1"
 # v0.36.3: the app knows the ``plugin`` group of ``mcp.servers``; any other app is sent the list without those rows.
 MCP_PLUGINS_CAPABILITY = "mcp.plugins.v1"
+# v0.37: Settings turns diagnostics on and off, deletes the record and adds to a capture.
+DIAGNOSTICS_CAPABILITY = "diagnostics.v1"
+# v0.37: the gateway emits ``mcp.signin`` (a card in the conversation when a server needs a
+# sign-in) to an app that lists it, and takes ``mcp.signin_dismiss`` and ``mcp.sign_in_cancel``.
+MCP_SIGNIN_CAPABILITY = "mcp.signin.v1"
 
 # v0.22: the capability an app lists when it can dock a message from the
 # deployment (``deployment.message``) above the message box. Only such an app
@@ -205,6 +210,10 @@ class ChatSummary(Strict):
     ended: str | None = None
     logged: bool | None = None
     parent: int | None = None
+    # v0.37: the number to show for this session, when it is not ``chat``: the deployment's
+    # ``[sessions] next_number`` as printed when the session started, or for a thread its
+    # parent's. Two chats may show one number; ``chat`` alone addresses a chat.
+    session_number: int | None = None
     compactions: int = 0
     # v0.35: a share of the model's whole context window (before, of the room left
     # before the next summary); ``context_compact_percent`` is where summarizing
@@ -475,6 +484,32 @@ class ThreadClose(Envelope):
 # ``mcp.servers`` carrying the request's ``id``, or ``error`` with the ``id``.
 
 
+class DiagnosticsGet(Envelope):
+    """v0.37: whether diagnostics is recording and how much is kept; answered with ``diagnostics.state``."""
+
+    type: Literal["diagnostics.get"] = "diagnostics.get"
+
+
+class DiagnosticsSet(Envelope):
+    """v0.37: turn recording on or off. Off keeps what was recorded."""
+
+    type: Literal["diagnostics.set"] = "diagnostics.set"
+    on: bool
+
+
+class DiagnosticsDelete(Envelope):
+    """v0.37: delete everything recorded. Recording stays on if it was, on a new record."""
+
+    type: Literal["diagnostics.delete"] = "diagnostics.delete"
+
+
+class DiagnosticsCapture(Envelope):
+    """v0.37: the app has written the capture called ``capture``; run the deployment's capture command for it."""
+
+    type: Literal["diagnostics.capture"] = "diagnostics.capture"
+    capture: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
 class McpList(Envelope):
     """v0.18: the servers as Settings shows them."""
 
@@ -522,6 +557,20 @@ class McpSignIn(Envelope):
 
     type: Literal["mcp.sign_in"] = "mcp.sign_in"
     name: str
+
+
+class McpSignInCancel(Envelope):
+    """v0.37: stop a sign-in that is waiting on the browser. Answered with ``mcp.servers``."""
+
+    type: Literal["mcp.sign_in_cancel"] = "mcp.sign_in_cancel"
+    name: str
+
+
+class McpSigninDismiss(Envelope):
+    """v0.37: the person dismissed the sign-in card ``card``. Answered by the card's last ``mcp.signin``."""
+
+    type: Literal["mcp.signin_dismiss"] = "mcp.signin_dismiss"
+    card: str
 
 
 class McpSignOut(Envelope):
@@ -1012,6 +1061,9 @@ class ChatList(Envelope):
     # v0.11: the number the next new session will have, so the welcome
     # names it ("Session 42") before it exists. Absent from an older gateway.
     next_chat: int | None = None
+    # v0.37: the number the next new session will show, when the deployment gave one at
+    # start; ``next_chat`` is then only the identity it will get.
+    next_session: int | None = None
 
 
 class ChatState(Envelope):
@@ -1376,6 +1428,9 @@ class BoardAgentRow(Strict):
     parent: str | None = None
     reason: str | None = None
     can_stop: bool = False
+    # v0.37: on an ``ended`` one, why, where the gateway saw it: ``restart`` (the gateway was
+    # stopping or had restarted) or ``engine`` (its conversation's engine went away by itself).
+    ended_why: Literal["restart", "engine"] | None = None
 
 
 class BoardTaskRow(Strict):
@@ -1403,6 +1458,8 @@ class BoardTaskRow(Strict):
     owner_closed: bool = False
     outcome: BoardOutcome | None = None
     ended: str | None = None
+    # v0.37: with ``outcome`` ``ended``, why, as on an agent; absent when it was not seen.
+    ended_why: Literal["restart", "engine"] | None = None
     line: str | None = None
     asks: list[str] = []
     counts: dict[str, int] = {}
@@ -1923,6 +1980,50 @@ class McpServerRow(Strict):
     can_sign_out: bool
 
 
+class McpSigninServer(Strict):
+    """One server on a sign-in card."""
+
+    name: str
+    title: str
+    state: Literal["needs_auth", "signing_in", "signed_in", "failed"]
+
+
+class McpSignin(Envelope):
+    """v0.37 (``mcp.signin.v1``): a card in the conversation saying servers need a sign-in.
+
+    A stamped event of ``chat``. Sent again, whole, with the same ``card``
+    whenever a row changes; the app replaces the card it holds. ``more``:
+    servers that need a sign-in beyond the rows. ``after_tool``: the tool
+    call that failed for want of it; the card sits under that call.
+    ``dismissed``: the person closed it; the app removes it.
+    """
+
+    type: Literal["mcp.signin"] = "mcp.signin"
+    chat: int
+    card: str
+    servers: list[McpSigninServer]
+    more: int = 0
+    after_tool: str | None = None
+    dismissed: bool = False
+
+
+class DiagnosticsState(Envelope):
+    """v0.37 (``diagnostics.v1``): the diagnostics switch and the record, as Settings shows them.
+
+    The answer to every ``diagnostics.*`` request, and pushed (no ``id``) when a capture's
+    command has finished. Times are UTC instants, absent when there is nothing to date.
+    """
+
+    type: Literal["diagnostics.state"] = "diagnostics.state"
+    on: bool
+    since: str | None = None
+    bytes: int = 0
+    first: str | None = None
+    last: str | None = None
+    limit_bytes: int | None = None
+    last_capture: str | None = None
+
+
 class McpServers(Envelope):
     """v0.18: the answer to every ``mcp.*`` request (with its ``id``), and after a sign-in finishes (no ``id``).
 
@@ -2201,6 +2302,7 @@ HistoryEvent = Annotated[
         StatusSet,
         ChatCompacted,
         ChatNotice,
+        McpSignin,
         AgentStarted,
         AgentProgress,
         AgentFinished,
@@ -2320,12 +2422,18 @@ CLIENT_TYPES: tuple[type[Envelope], ...] = (
     ThreadClose,
     ThreadDiscard,
     ChatRetitle,
+    DiagnosticsGet,
+    DiagnosticsSet,
+    DiagnosticsDelete,
+    DiagnosticsCapture,
     McpList,
     McpToggle,
     McpReconnect,
     McpRemove,
     McpAdd,
     McpSignIn,
+    McpSignInCancel,
+    McpSigninDismiss,
     McpSignOut,
     McpToolPolicy,
     PluginsList,
@@ -2407,6 +2515,8 @@ SERVER_TYPES: tuple[type[Envelope], ...] = (
     Models,
     ThreadProposal,
     TeamShareCard,
+    DiagnosticsState,
+    McpSignin,
     McpServers,
     PluginsState,
     PluginsDetails,
@@ -2540,7 +2650,7 @@ def example_messages() -> dict[str, BaseModel]:
     """One hand-filled example per message type, keyed ``<direction>.<type>``."""
     examples: list[BaseModel] = [
         # app -> gateway
-        HelloClient(ts=_TS, app_version="0.23.0", capabilities=["agents.v1", "queue.v1", "viewer.v1", "spaces.v1", "viewer.marks.v1", "models.v1", "threads.v1", "viewer.show.v1", SERVICES_STUCK_CAPABILITY, "apps.v1", "messages.attachments.v1", "files.extra.v1", "files.edited.v1", TASKS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, COMMENTS_CAPABILITY, SIGNIN_CAPABILITY, TEAM_CAPABILITY, SPEND_CAPABILITY, IDLE_CAPABILITY, BOARD_CAPABILITY, MCP_PLUGINS_CAPABILITY]),
+        HelloClient(ts=_TS, app_version="0.23.0", capabilities=["agents.v1", "queue.v1", "viewer.v1", "spaces.v1", "viewer.marks.v1", "models.v1", "threads.v1", "viewer.show.v1", SERVICES_STUCK_CAPABILITY, "apps.v1", "messages.attachments.v1", "files.extra.v1", "files.edited.v1", TASKS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, COMMENTS_CAPABILITY, SIGNIN_CAPABILITY, TEAM_CAPABILITY, SPEND_CAPABILITY, IDLE_CAPABILITY, BOARD_CAPABILITY, MCP_PLUGINS_CAPABILITY, DIAGNOSTICS_CAPABILITY, MCP_SIGNIN_CAPABILITY]),
         ChatNew(ts=_TS, id="req-1", folder=_FOLDER),
         ChatOpen(ts=_TS, chat=1, since=41),
         ChatStop(ts=_TS, chat=1),
@@ -2577,12 +2687,18 @@ def example_messages() -> dict[str, BaseModel]:
         ThreadClose(ts=_TS, chat=15, id="req-14"),
         ThreadDiscard(ts=_TS, chat=16, id="req-15"),
         ChatRetitle(ts=_TS, chat=15, id="req-16"),
+        DiagnosticsGet(ts=_TS, id="req-60"),
+        DiagnosticsSet(ts=_TS, id="req-61", on=True),
+        DiagnosticsDelete(ts=_TS, id="req-62"),
+        DiagnosticsCapture(ts=_TS, id="req-63", capture="2026-12-29T19-14-05Z"),
         McpList(ts=_TS, id="req-20"),
         McpToggle(ts=_TS, id="req-21", name="acme-crm", enabled=False),
         McpReconnect(ts=_TS, id="req-22", name="docs"),
         McpRemove(ts=_TS, id="req-23", name="acme-tracker"),
         McpAdd(ts=_TS, id="req-24", name="acme-tracker", transport="http", url="https://mcp.acme.example/", where="user"),
         McpSignIn(ts=_TS, id="req-25", name="acme-calendar"),
+        McpSignInCancel(ts=_TS, id="req-64", name="acme-calendar"),
+        McpSigninDismiss(ts=_TS, id="req-65", card="signin-1"),
         McpSignOut(ts=_TS, id="req-26", name="acme-tracker"),
         McpToolPolicy(ts=_TS, id="req-27", server="acme-tracker", tool="update_task", policy="allow"),
         PluginsList(ts=_TS, id="req-30", available=True),
@@ -2947,6 +3063,29 @@ def example_messages() -> dict[str, BaseModel]:
             files=[f"{_FOLDER}/pricing.html"],
             state="started",
             thread=15,
+        ),
+        McpSignin(
+            ts=_TS,
+            chat=1,
+            seq=54,
+            card="signin-1",
+            servers=[
+                McpSigninServer(name="acme-calendar", title="Acme Calendar", state="needs_auth"),
+                McpSigninServer(name="acme-crm", title="Acme CRM", state="signed_in"),
+                McpSigninServer(name="acme-drive", title="Acme Drive", state="signing_in"),
+            ],
+            more=2,
+        ),
+        DiagnosticsState(
+            ts=_TS,
+            id="req-60",
+            on=True,
+            since="2026-12-12T16:02:00Z",
+            bytes=53_000_000,
+            first="2026-12-12T16:02:00Z",
+            last="2026-12-29T19:14:00Z",
+            limit_bytes=200_000_000,
+            last_capture="2026-12-29T19:14:05Z",
         ),
         McpServers(
             ts=_TS,

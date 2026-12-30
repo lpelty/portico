@@ -302,6 +302,7 @@ class McpSettings:
         env: Mapping[str, str] = os.environ,
         config_lock: asyncio.Lock | None = None,
         reconnected: Callable[[Any], None] | None = None,
+        sign_in_changed: Callable[[str, str], Awaitable[None]] | None = None,
     ) -> None:
         self._folder = folder
         self._core = core
@@ -315,6 +316,10 @@ class McpSettings:
         # (this toggle's write, the mcp CLI runs, the plugin CLI runs).
         self._config_lock = config_lock if config_lock is not None else asyncio.Lock()
         self.signing_in: set[str] = set()
+        # v0.37: the sign-ins in flight, so one can be cancelled; and who is told when one
+        # starts (``signing_in``), finishes (``signed_in``), fails (``failed``) or is cancelled (``needs_auth``).
+        self._sign_ins: dict[str, asyncio.Task[None]] = {}
+        self._sign_in_changed = sign_in_changed
         # v0.36.5: the read of the plugins' own server lists in flight, if any.
         self._plugin_read: asyncio.Future[dict[str, dict]] | None = None
         # v0.18 (ruling 22): told of each engine after a reconnect, so MCP Apps rebuild its UI map.
@@ -344,6 +349,42 @@ class McpSettings:
 
     def _entries(self) -> list[ServerEntry]:
         return read_servers(self.folder(), list(self._core()), self._env)
+
+    async def rows_of(self, engine: Any, timeout: float = 2.0) -> list[McpServerRow] | None:
+        """v0.37: the servers as ``engine`` itself has them, for the sign-in card; ``None`` when it does not say."""
+        try:
+            raw = await asyncio.wait_for(engine.mcp_status(), timeout)
+        except Exception as e:
+            log.debug("could not read an engine's MCP status: %s", type(e).__name__)
+            return None
+        status = [s for s in raw if isinstance(s, dict) and isinstance(s.get("name"), str)]
+        try:
+            return self._rows(self._entries(), True, status)
+        except Exception as e:
+            log.warning("could not read the MCP servers for the sign-in card: %s", type(e).__name__)
+            return None
+
+    async def _tell(self, name: str, state: str) -> None:
+        if self._sign_in_changed is None:
+            return
+        try:
+            await self._sign_in_changed(name, state)
+        except Exception:
+            log.exception("the sign-in card was not told that %s is %s", name, state)
+
+    async def cancel_sign_in(self, name: str, id: str | None = None) -> McpServers:
+        """v0.37: stop waiting on the browser for ``name``. With no sign-in in flight it changes nothing."""
+        task = self._sign_ins.pop(name, None)
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self.signing_in.discard(name)
+            log.info("the sign-in to MCP server %s was cancelled", name)
+            await self._tell(name, "needs_auth")
+        return await self.servers(id)
 
     async def servers(self, id: str | None = None) -> McpServers:
         live, status = await self._status()
@@ -590,6 +631,7 @@ class McpSettings:
 
         async def task() -> None:
             failure: str | None = None
+            await self._tell(name, "signing_in")
             try:
                 # Not under the config lock (R-c9): a sign-in can take 300 s while the
                 # person finishes in the browser, and it writes only the OAuth
@@ -606,15 +648,18 @@ class McpSettings:
                 failure = f"Couldn't sign in: {type(e).__name__}"
             finally:
                 self.signing_in.discard(name)
+            self._sign_ins.pop(name, None)
             if failure is None:
                 log.info("signed in to MCP server %s", name)
                 await self._reconnect_all(name)
+                await self._tell(name, "signed_in")
             else:
                 log.warning("signing in to MCP server %s failed", name)
+                await self._tell(name, "failed")
                 await self._push(Error(ts=_now(), code="mcp.failed", message=failure))
             await self._push(await self.servers())
 
-        self._spawn(task(), f"portico-mcp-login-{name}")
+        self._sign_ins[name] = self._spawn(task(), f"portico-mcp-login-{name}")
 
     async def sign_out(self, name: str, id: str | None = None) -> McpServers:
         group, _, _ = await self._find(name)

@@ -17,7 +17,7 @@ struct AskToLogDialog: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(Self.title(chat: chat))
+            Text(Self.title(chat: model.shownNumber(of: chat)))
                 .scaledFont(15, weight: .semibold)
                 .foregroundStyle(Theme.text)
             Text(Self.body)

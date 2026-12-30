@@ -297,6 +297,9 @@ async def test_finished_work_is_still_there_after_a_restart_and_nothing_is_worki
         by = {t.name: t for t in snapshot.tasks}
         assert (by["task a1"].state, by["task a1"].outcome) == ("finished", "done")
         assert (by["task a2"].state, by["task a2"].outcome) == ("finished", "ended")
+        # v0.37 (PORT-176): it ended with the gateway that was stopped, and says so.
+        assert (by["task a2"].ended_why, by["task a1"].ended_why) == ("restart", None)
+        assert [a.ended_why for a in by["task a2"].agents] == ["restart"]
         assert not any(a.can_stop for t in snapshot.tasks for a in t.agents)
     finally:
         await conn.close()

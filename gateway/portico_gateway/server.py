@@ -155,7 +155,7 @@ import secrets
 import time
 import unicodedata
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -208,13 +208,16 @@ from .engine import (
     transcript_times,
     transcript_tokens,
 )
+from . import diagnostics as diagnostics_mod
 from . import idle as idle_mod
 from . import signin as signin_mod
 from .signin import SIGNIN_EXPIRED, SigninCommand, SigninWaitState, kinds_for, match_kind, poll_interval
 from .images import ATTACHMENT_HEADER, NOT_IMAGE_NOTICE_KIND, image_blocks
 from .lifecycle import CommandFailed, run_lifecycle_command
+from .lifecycle import run_command as run_shell_command
 from .mcp_inventory import CliRunner, SubprocessCli, plugin_paths_for_engine, servers_for_engine
-from .mcp_settings import McpSettings, ToolPolicy, strip_url_queries
+from .mcp_settings import McpSettings, ToolPolicy, normalise_server, strip_url_queries
+from .mcp_signin import SigninCards
 from .plugin_settings import PluginSettings
 from .messages import (
     SIGNIN_CAPABILITY,
@@ -292,11 +295,21 @@ from .messages import (
     ModelChoice,
     Models,
     McpAdd,
+    DIAGNOSTICS_CAPABILITY,
+    DiagnosticsCapture,
+    DiagnosticsDelete,
+    DiagnosticsGet,
+    DiagnosticsSet,
+    DiagnosticsState,
     McpList,
     McpServers,
     McpReconnect,
     McpRemove,
+    MCP_SIGNIN_CAPABILITY,
     McpSignIn,
+    McpSignin,
+    McpSignInCancel,
+    McpSigninDismiss,
     McpSignOut,
     McpToggle,
     McpToolPolicy,
@@ -379,7 +392,7 @@ from .messages import (
 from .plugins import Plugins, RenewContext
 from .search import Runner, clean_hits, run_command, search_files
 from .services import ServiceMonitor, command_restart, command_status, hook_restart, hook_status
-from .session_numbers import NEXT_NUMBER_TIMEOUT, next_session_number
+from .session_numbers import NEXT_NUMBER_TIMEOUT, shown_number
 from .board import Board, BoardFeed, CloseCause, BoardTask, row as board_row, stop_targets
 from .state import PromptRecord, ProposalRecord, QuestionOutcome, ShareCardRecord, StateDir
 from .threads import (
@@ -722,6 +735,8 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
         return None  # v0.30: an app that did not declare spend.v1 cannot decode spend.summary
     if isinstance(msg, (BoardSnapshot, BoardTaskChanged, BoardCleared)) and BOARD_CAPABILITY not in capabilities:
         return None  # v0.36: an app that did not declare board.v1 cannot decode the board's frames
+    if isinstance(msg, DiagnosticsState) and DIAGNOSTICS_CAPABILITY not in capabilities:
+        return None  # v0.37: an app that did not declare diagnostics.v1 cannot decode diagnostics.state
     if isinstance(msg, IdleState) and IDLE_CAPABILITY not in capabilities:
         return None  # v0.35: an app that did not declare idle.v1 cannot decode idle.state
     if isinstance(msg, ContextUsage) and msg.percent is None and IDLE_CAPABILITY not in capabilities:
@@ -741,6 +756,12 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
         return None  # v0.12: an app that did not declare spaces.v1 cannot decode spaces.list
     if isinstance(msg, DeploymentMessage) and DEPLOYMENT_MESSAGE_CAPABILITY not in capabilities:
         return None  # v0.22: an app that cannot dock a message from the deployment is sent none
+    if MCP_SIGNIN_CAPABILITY not in capabilities:
+        # v0.37: an app that did not list mcp.signin.v1 cannot decode the card, live or in a history.
+        if isinstance(msg, McpSignin):
+            return None
+        if isinstance(msg, ChatHistory) and any(isinstance(e, McpSignin) for e in msg.events):
+            msg = msg.model_copy(update={"events": [e for e in msg.events if not isinstance(e, McpSignin)]})
     if isinstance(msg, SigninWait) and SIGNIN_CAPABILITY not in capabilities:
         return None  # v0.25: an app without signin.v1 shows no sign-in card
     if isinstance(msg, Models) and MODELS_CAPABILITY not in capabilities:
@@ -1277,6 +1298,8 @@ class GatewayServer:
         # and the number it gave for the welcome when the gateway started
         # with no live session (``None``: Portico's own counter).
         self.next_number_timeout = NEXT_NUMBER_TIMEOUT
+        # v0.37: how long the deployment's ``[diagnostics] capture_command`` may take.
+        self.capture_command_timeout = 30.0
         # v0.15 (amended 11-02): how long the gateway-start model probe may take.
         self.model_probe_timeout = MODEL_PROBE_TIMEOUT
         self._probe_task: asyncio.Task[None] | None = None
@@ -1441,16 +1464,28 @@ class GatewayServer:
             spawn=self._spawn,
             config_lock=self.claude_config_lock,
             reconnected=self.apps.engine_reconnected,
+            sign_in_changed=self._sign_in_changed,
         )
+        # v0.37: the cards saying a server needs a sign-in (``mcp.signin.v1``).
+        self.signin_cards = SigninCards(_now, prefix=f"signin-{secrets.token_hex(3)}")
+        # How long, and how often, a session's first look waits for servers still connecting.
+        self.signin_settle = 2.0
+        self.signin_settle_tries = 5
         # v0.18 §3: plugins in Settings (``plugins.v1``).
         self.plugin_settings = PluginSettings(folder=self._probe_folder, cli=self.cli, lock=self.claude_config_lock)
         for type_name, handler in (
+            ("diagnostics.get", self.on_diagnostics_get),
+            ("diagnostics.set", self.on_diagnostics_set),
+            ("diagnostics.delete", self.on_diagnostics_delete),
+            ("diagnostics.capture", self.on_diagnostics_capture),
             ("mcp.list", self.on_mcp_list),
             ("mcp.toggle", self.on_mcp_toggle),
             ("mcp.reconnect", self.on_mcp_reconnect),
             ("mcp.remove", self.on_mcp_remove),
             ("mcp.add", self.on_mcp_add),
             ("mcp.sign_in", self.on_mcp_sign_in),
+            ("mcp.sign_in_cancel", self.on_mcp_sign_in_cancel),
+            ("mcp.signin_dismiss", self.on_mcp_signin_dismiss),
             ("mcp.sign_out", self.on_mcp_sign_out),
             ("mcp.tool_policy", self.on_mcp_tool_policy),
             ("plugins.list", self.on_plugins_list),
@@ -1559,7 +1594,7 @@ class GatewayServer:
         for chat in self.registry.chats():
             await self._end_signin(chat, tell=False)
             await self.cards.cancel_all(chat, "gateway stopping", self.emit)
-            await self._close_engine(chat)
+            await self._close_engine(chat, board_why="restart")  # v0.37: the Board says why this work ended
         if server is not None:
             # ``Server.close`` already ran once above and is idempotent, so it
             # cannot be asked to close connections now: a connection that was
@@ -1615,7 +1650,7 @@ class GatewayServer:
             run = self._runs.get(chat.number)
             await self._end_signin(chat)
             await self.cards.cancel_all(chat, reason, self.emit)
-            await self._close_engine(chat)
+            await self._close_engine(chat, board_why="restart")  # v0.37: the gateway is being stopped
             if run is not None and not run.idle:
                 if run.sent:
                     chat.note_turn_done()
@@ -2085,21 +2120,20 @@ class GatewayServer:
 
     def chat_list(self) -> ChatList:
         """The chats, and (v0.11) the number the next new session will have."""
-        return ChatList(ts=_now(), chats=self.registry.summaries(), next_chat=self.next_chat_number())
+        return ChatList(
+            ts=_now(), chats=self.registry.summaries(),
+            next_chat=self.registry.next_number, next_session=self._next_number_preview,
+        )
 
     # --- session numbers (v0.11, item 55) ---------------------------------------
 
-    def next_chat_number(self) -> int:
-        """The next session's number as the welcome shows it: the deployment's, read at start, unless already passed."""
-        own = self.registry.next_number
-        preview = self._next_number_preview
-        return preview if preview is not None and preview >= own else own
+    async def _new_session_number(self) -> int | None:
+        """The number a session starting now shows (v0.37): the deployment's ``[sessions] next_number``, else none (its own).
 
-    async def _new_session_number(self) -> int:
-        """The number a session starting now gets: the deployment's ``[sessions] next_number``, else Portico's."""
-        return await next_session_number(
-            self.config.sessions.next_number, self.registry.next_number, self.next_number_timeout
-        )
+        Asking uses up the number the welcome was shown at start: the next one is not known until asked again.
+        """
+        self._next_number_preview = None
+        return await shown_number(self.config.sessions.next_number, self.next_number_timeout)
 
     # --- the live session follows default_folder (v0.11, item 54) ---------------
 
@@ -2125,7 +2159,9 @@ class GatewayServer:
         changed = recorded is None or Path(recorded) != folder
         live = self.registry.main()
         if changed and live is not None and _resolved(live.folder) != folder:
-            following = self.registry.create(folder, parent=live.number, number=await self._new_session_number())
+            following = self.registry.create(
+                folder, parent=live.number, session_number=await self._new_session_number()
+            )
             live.ended = _now()
             live.logged = None
             await self.set_state(live, "stopped")
@@ -2134,7 +2170,7 @@ class GatewayServer:
             await self._dismiss_pending(live)
             self._close_at_start += self.registry.open_threads()
             await self.notice(
-                live, f"Session ended · the deployment's folder changed · continues in Session {following.number}"
+                live, f"Session ended · the deployment's folder changed · continues in Session {following.shown}"
             )
             await self.set_state(following, "idle")
             await self.notice(
@@ -2164,7 +2200,7 @@ class GatewayServer:
             return
         if self.registry.main() is not None:
             return
-        self._next_number_preview = await self._new_session_number()
+        self._next_number_preview = await shown_number(self.config.sessions.next_number, self.next_number_timeout)
 
     # --- engines --------------------------------------------------------------
 
@@ -2189,6 +2225,7 @@ class GatewayServer:
         chat.claude_login = signin_mod.claude_login(self.engine_environ)
         engine = self.engine_factory()
         engine.chat = chat.number
+        engine.chat_shown = chat.shown
         engine.permission_mode = chat.mode or self.config.permission_mode
         chosen = session_prompt(
             self.config.system_prompt,
@@ -2234,6 +2271,8 @@ class GatewayServer:
         self.registry.persist()
         await self._report_commands(chat, engine)
         await self._report_models(chat, engine)
+        # v0.37: its own task, so a slow server never holds a start.
+        self._spawn(self._signin_look(chat, engine, settle=True), name=f"portico-signin-{chat.number}")
         return engine
 
     async def _record_prompt(self, chat: Chat, chosen: SessionPrompt, final: Any, resuming: bool) -> None:
@@ -2430,7 +2469,7 @@ class GatewayServer:
         """
         chat = self.registry.get(msg.chat)
         if chat.ended is not None:
-            raise ProtocolError("session.ended", f"session {chat.number} has ended")
+            raise ProtocolError("session.ended", f"session {chat.shown} has ended")
         if self._busy(chat) and not self._only_idle(chat):
             raise ProtocolError("chat.busy", "Change the model after this reply")
         value = None if msg.value in (None, "default") else msg.value
@@ -2474,7 +2513,7 @@ class GatewayServer:
             chat.session_id = session
             self.registry.persist()
 
-    async def _close_engine(self, chat: Chat, board_cause: CloseCause = "ended") -> None:
+    async def _close_engine(self, chat: Chat, board_cause: CloseCause = "ended", board_why: str | None = None) -> None:
         """Interrupt and close the chat's engine; any turn in flight is forgotten (the caller reports it).
 
         v0.36: on the Board the work that ends with it is ``board_cause``:
@@ -2496,7 +2535,7 @@ class GatewayServer:
         if engine is None:
             self.board_feed.closed(chat.number)
             return
-        self.board.closing(chat.number, board_cause)
+        self.board.closing(chat.number, board_cause, board_why)
         try:
             if run is not None:
                 await engine.interrupt()
@@ -2568,9 +2607,13 @@ class GatewayServer:
             log.warning("chat %d: engine event for turn %s during turn %d; dropped", chat.number, turn, run.turn)
             return
         if not isinstance(event, TurnFinished):
+            failed_tool: str | None = None
             if isinstance(event, ToolStarted):
                 chat.started_tools[event.tool_use_id] = (event.tool, chat.mode)
             elif isinstance(event, ToolFinished):
+                started = chat.started_tools.get(event.tool_use_id)
+                if not event.ok and started is not None and started[0].startswith("mcp__"):
+                    failed_tool = started[0]
                 event = self._with_permission(chat, event)
             if run is not None:
                 if isinstance(event, ToolStarted):
@@ -2586,6 +2629,12 @@ class GatewayServer:
             if isinstance(event, ToolStarted):
                 self.apps.tool_started(chat, event)
             if isinstance(event, ToolFinished):
+                if failed_tool is not None and chat.engine is not None:
+                    # v0.37: a server's tool failed; if the server needs a sign-in, the card goes under the call.
+                    self._spawn(
+                        self._signin_look(chat, chat.engine, after_tool=event.tool_use_id, tool=failed_tool),
+                        name=f"portico-signin-{chat.number}",
+                    )
                 await self.apps.tool_finished(chat, event)
                 write = self._loose_writes.pop((chat.number, event.tool_use_id), None)
                 if write is not None and event.ok:
@@ -2621,6 +2670,8 @@ class GatewayServer:
         # Its own task: the engine is asked from inside its own event stream.
         if chat.engine is not None:
             self._spawn(self._report_context(chat, chat.engine), name=f"portico-context-{chat.number}")
+            # v0.37: a server that came to need a sign-in during the turn gets its card.
+            self._spawn(self._signin_look(chat, chat.engine), name=f"portico-signin-{chat.number}")
         if run.outcome == "done" and run.message is not None:
             # v0.28: the newest finished exchange, and the first one of this launch.
             first = chat.name_basis[0] if chat.name_basis else run.message
@@ -3326,6 +3377,59 @@ class GatewayServer:
         live.sort(key=lambda c: self._engine_started.get(c.number, 0), reverse=True)
         return [(c.folder, c.engine) for c in live]  # type: ignore[misc]
 
+    # --- diagnostics in Settings (v0.37, PORT-169) -------------------------------------
+
+    async def diagnostics_state(self, id: str | None = None) -> DiagnosticsState:
+        """The switch and the record as they are on disk now (the command line may have changed them)."""
+        found = await asyncio.to_thread(diagnostics_mod.summary, self.state)
+        return DiagnosticsState(
+            ts=_now(), id=id, on=found.on, since=found.since, bytes=found.bytes, first=found.first,
+            last=found.last, limit_bytes=diagnostics_mod.LIMIT_BYTES, last_capture=found.last_capture,
+        )
+
+    async def on_diagnostics_get(self, msg: DiagnosticsGet, conn: ServerConnection) -> None:
+        await self._send(conn, await self.diagnostics_state(msg.id))
+
+    async def on_diagnostics_set(self, msg: DiagnosticsSet, conn: ServerConnection) -> None:
+        try:
+            await asyncio.to_thread(diagnostics_mod.turn_on if msg.on else diagnostics_mod.turn_off, self.state)
+        except OSError as e:
+            raise ProtocolError("diagnostics.failed", f"could not turn diagnostics {'on' if msg.on else 'off'}: {e}") from e
+        log.info("diagnostics turned %s from the app", "on" if msg.on else "off")
+        await self._send(conn, await self.diagnostics_state(msg.id))
+
+    async def on_diagnostics_delete(self, msg: DiagnosticsDelete, conn: ServerConnection) -> None:
+        try:
+            removed = await asyncio.to_thread(diagnostics_mod.clear, self.state)
+        except OSError as e:
+            raise ProtocolError("diagnostics.failed", f"could not delete the diagnostics record: {e}") from e
+        log.info("diagnostics record deleted from the app (%d file(s))", removed)
+        await self._send(conn, await self.diagnostics_state(msg.id))
+
+    async def on_diagnostics_capture(self, msg: DiagnosticsCapture, conn: ServerConnection) -> None:
+        """The app wrote a capture: answer at once, then run the deployment's command for it, if it names one."""
+        folder = diagnostics_mod.capture_dir(self.state, msg.capture)
+        if folder is None:
+            raise ProtocolError("diagnostics.no_capture", f"no capture called {msg.capture}")
+        await self._send(conn, await self.diagnostics_state(msg.id))
+        command = self.config.diagnostics.capture_command
+        if command:
+            self._spawn(self._run_capture_command(command, folder), name="portico-diagnostics-capture")
+
+    async def _run_capture_command(self, command: str, folder: Path) -> None:
+        async def unread(_line: str) -> None:
+            return None
+
+        try:
+            code = await run_shell_command(command, unread, self.capture_command_timeout, env={"PORTICO_CAPTURE_DIR": str(folder)})
+            if code != 0:
+                log.warning("diagnostics.capture_command exited %d", code)
+        except TimeoutError:
+            log.warning("diagnostics.capture_command was stopped after %g s", self.capture_command_timeout)
+        except OSError as e:
+            log.warning("diagnostics.capture_command could not start: %s", e)
+        await self.broadcast(await self.diagnostics_state())
+
     async def on_mcp_list(self, msg: McpList, conn: ServerConnection) -> None:
         await self._send(conn, await self.mcp_settings.servers(msg.id))
 
@@ -3368,6 +3472,65 @@ class GatewayServer:
 
     async def on_mcp_sign_in(self, msg: McpSignIn, conn: ServerConnection) -> None:
         await self._send(conn, await self.mcp_settings.sign_in(msg.name, msg.id))
+
+    async def on_mcp_sign_in_cancel(self, msg: McpSignInCancel, conn: ServerConnection) -> None:
+        await self._send(conn, await self.mcp_settings.cancel_sign_in(msg.name, msg.id))
+
+    async def on_mcp_signin_dismiss(self, msg: McpSigninDismiss, conn: ServerConnection) -> None:
+        await self._emit_signin(self.signin_cards.dismissed(msg.card))
+
+    # --- v0.37: the card when a server needs a sign-in ------------------------------
+
+    @staticmethod
+    def _signin_session(chat: Chat) -> int:
+        """Main and its threads are one session: a server's card shows once among them."""
+        return chat.thread.parent if chat.thread is not None else chat.number
+
+    async def _emit_signin(self, frames: list[McpSignin]) -> None:
+        for frame in frames:
+            try:
+                chat = self.registry.get(frame.chat)
+            except ProtocolError:
+                continue  # the chat is gone, and its card with it
+            await self.emit(chat, frame)
+
+    async def _sign_in_changed(self, name: str, state: str) -> None:
+        await self._emit_signin(self.signin_cards.changed(name, state))
+
+    async def _signin_look(
+        self, chat: Chat, engine: Engine, *, settle: bool = False, after_tool: str | None = None, tool: str | None = None
+    ) -> None:
+        """Ask ``engine`` which servers need a sign-in and emit the cards that follow.
+
+        ``settle``: a start's look waits a little while servers are still
+        connecting, so the ones that need a sign-in share one card. ``tool``
+        (with ``after_tool``): the server tool that has just failed. Never
+        raises: a card is never why a start or a turn fails.
+        """
+        try:
+            rows = await self.mcp_settings.rows_of(engine)
+            tries = self.signin_settle_tries if settle else 0
+            while rows is not None and tries > 0 and any(r.status == "pending" for r in rows):
+                tries -= 1
+                await asyncio.sleep(self.signin_settle)
+                if chat.engine is not engine:
+                    return
+                rows = await self.mcp_settings.rows_of(engine)
+            if rows is None or chat.engine is not engine or chat.ended is not None:
+                return
+            failed_server = None
+            if tool is not None:
+                for row in rows:
+                    if tool.startswith(f"mcp__{normalise_server(row.name)}__"):
+                        failed_server = row.name
+                        break
+            observed = [(r.name, r.title, r.status) for r in rows]
+            frames = self.signin_cards.observe(
+                self._signin_session(chat), chat.number, observed, after_tool=after_tool, failed_server=failed_server
+            )
+            await self._emit_signin(frames)
+        except Exception:
+            log.exception("chat %d: the sign-in card could not be worked out", chat.number)
 
     async def on_mcp_sign_out(self, msg: McpSignOut, conn: ServerConnection) -> None:
         self._spawn_mcp(msg, conn, self.mcp_settings.sign_out(msg.name, msg.id))
@@ -3758,11 +3921,11 @@ class GatewayServer:
             if main is not None:
                 raise ProtocolError(
                     "session.live",
-                    f"this deployment keeps one session at a time and session {main.number} is live; "
+                    f"this deployment keeps one session at a time and session {main.shown} is live; "
                     "end it with session.renew to start the next",
                 )
         await self._preflight()
-        chat = self.registry.create(folder, number=await self._new_session_number())
+        chat = self.registry.create(folder, session_number=await self._new_session_number())
         try:
             await self._start_engine(chat)
         except Exception as e:
@@ -3843,29 +4006,51 @@ class GatewayServer:
         turns = sum(1 for e in events if isinstance(e, TurnStarted))
         if chat.turn == 0 and chat.number not in self._runs:
             chat.turn = turns
-        return self._with_notices(events, chat.events_since(None)[0]), False, list(chat.artifacts)
+        cards = self.signin_cards.frames_for(chat.number)
+        return self._with_notices(events, chat.events_since(None)[0], cards), False, list(chat.artifacts)
 
     @staticmethod
-    def _with_notices(events: list[ServerMessage], ring: list[ServerMessage]) -> list[ServerMessage]:
+    def _with_notices(
+        events: list[ServerMessage], ring: list[ServerMessage], cards: Sequence[McpSignin] = ()
+    ) -> list[ServerMessage]:
         """Transcript ``events`` with this launch's ``chat.notice`` lines from ``ring`` put back in.
 
         The transcript is the engine's and has no notices. Each goes after
         the ``turn.finished`` of the turn before it in the ring, else before
         the ``turn.started`` of the turn after it, else at the end. Unstamped,
         as the transcript's events are.
+
+        v0.37: the sign-in cards are the gateway's own too, and go back the
+        same way: each card once, as it last stood, where it first came, and
+        not one the person closed. ``cards``: the cards still open as they
+        stand now; one the ring no longer reaches goes at the end.
         """
         # (notice, turn it follows, turn it precedes), in ring order.
         notices: list[tuple[ServerMessage, int | None, int | None]] = []
         last_turn: int | None = None
+        open_now = {c.card: c for c in cards}
+        latest: dict[str, McpSignin] = {}
+        for e in ring:
+            if isinstance(e, McpSignin):
+                latest[e.card] = e
+        placed_cards: set[str] = set()
         for e in ring:
             if isinstance(e, ChatNotice) and e.kind == SIGNIN_CONTINUED_NOTICE:
                 continue  # the transcript marks its continues itself (``history_events``)
             if isinstance(e, ChatNotice):
                 notices.append((e.model_copy(update={"seq": None}), last_turn, None))
+            elif isinstance(e, McpSignin):
+                if e.card in placed_cards or latest[e.card].dismissed:
+                    continue
+                placed_cards.add(e.card)
+                card = open_now.get(e.card, latest[e.card])
+                notices.append((card.model_copy(update={"seq": None}), last_turn, None))
             elif isinstance(e, TurnStarted):
                 if last_turn is None:
                     notices = [(n, None, e.turn) for n, _, _ in notices]
                 last_turn = e.turn
+        # A card still open that the ring no longer holds: no turn to sit by, so the end.
+        notices.extend((c.model_copy(update={"seq": None}), None, None) for c in cards if c.card not in latest)
         if not notices:
             return events
         placed: set[int] = set()
@@ -4031,7 +4216,7 @@ class GatewayServer:
         if chat.thread is not None:
             raise ProtocolError("thread.renew", RENEW_MESSAGE)
         if chat.ended is not None:
-            raise ProtocolError("session.ended", f"session {chat.number} has already ended")
+            raise ProtocolError("session.ended", f"session {chat.shown} has already ended")
         self._check_can_send(chat, waits_for_idle=True)
         self._renewing.add(chat.number)
         self._spawn(self._renew_task(chat, msg, conn), name=f"portico-renew-{chat.number}")
@@ -4095,18 +4280,21 @@ class GatewayServer:
             await self._report_artifacts(chat, run)
             await self.emit(chat, TurnFinished(ts=_now(), chat=chat.number, turn=run.turn, outcome="stopped"))
         chat.ended = _now()
+        await self._emit_signin(self.signin_cards.session_ended(chat.number))  # v0.37: a session's cards end with it
         chat.logged = logged
         await self.set_state(chat, "stopped")
         # v0.16 (ruling 7): its pending proposals end with it, kept as "Not started"; threads stay open.
         await self._dismiss_pending(chat)
-        following = self.registry.create(chat.folder, parent=chat.number, number=await self._new_session_number())
+        following = self.registry.create(
+            chat.folder, parent=chat.number, session_number=await self._new_session_number()
+        )
         # v0.11: what the person queued during the log step and is still held
         # was meant for the agent: it goes in the session that follows.
         held = self._queues.pop(chat.number, None)
         if held:
             self._queues[following.number] = held
             await self.broadcast(self._queue_frame(chat))
-        await self.notice(chat, f"Session ended · continues in Session {following.number}")
+        await self.notice(chat, f"Session ended · continues in Session {following.shown}")
         await self.set_state(following, "idle")
         if self.registry.models:
             # v0.15: the next session's menu, before its engine starts.
@@ -4151,8 +4339,9 @@ class GatewayServer:
         if hook is None:
             assert self.config.log_prompt
             return await send(self.config.log_prompt) == "done"
+        # v0.37: the number the session shows, as the agent's PORTICO_CHAT and the person have it.
         ctx = RenewContext(
-            chat=chat.number, folder=chat.folder, log_prompt=self.config.log_prompt, send=send, ending=ending
+            chat=chat.shown, folder=chat.folder, log_prompt=self.config.log_prompt, send=send, ending=ending
         )
         try:
             return bool(await hook(ctx, chat.summary()))
@@ -4182,7 +4371,7 @@ class GatewayServer:
         """
         chat = self.registry.get(msg.chat)
         if chat.ended is not None:
-            raise ProtocolError("session.ended", f"session {chat.number} has ended; log the session that followed it")
+            raise ProtocolError("session.ended", f"session {chat.shown} has ended; log the session that followed it")
         if not self.has_log_step():
             raise ProtocolError("session.cannot_log", "this deployment has no log step (no log_prompt, no plug-in on_renew)")
         self._check_can_send(chat, waits_for_idle=True)
@@ -4274,7 +4463,7 @@ class GatewayServer:
         except KeyError:
             raise ProtocolError("thread.proposal_unknown", f"no thread proposal {id} here") from None
         if record.chat != chat.number:
-            raise ProtocolError("thread.proposal_unknown", f"no thread proposal {id} in session {chat.number}")
+            raise ProtocolError("thread.proposal_unknown", f"no thread proposal {id} in session {chat.shown}")
         if record.state != "pending" or id in self._starting:
             raise ProtocolError("thread.proposal_resolved", f"thread proposal {id} was already {record.state}")
         return record
@@ -4373,7 +4562,8 @@ class GatewayServer:
             label=thread_label(slot), slot=slot, parent=main.number, brief=record.brief if record else "",
             files=list(record.files) if record else [], opened_at=_now(),
         )
-        thread = self.registry.create(main.folder, parent=main.number, number=await self._new_session_number(), thread=info)
+        # v0.37: a thread shows its Main's number and uses up none of the deployment's.
+        thread = self.registry.create(main.folder, parent=main.number, thread=info, session_number=main.shown)
         thread.mode = main.mode
         state = thread.set_state("idle")
         self.registry.persist()
@@ -4409,6 +4599,7 @@ class GatewayServer:
         await self._end_signin(chat)
         await self.cards.cancel_all(chat, "thread discarded", self.emit)
         await self._close_engine(chat)
+        await self._emit_signin(self.signin_cards.session_ended(chat.number))  # v0.37: its card goes with it; Main gets its own
         self._queues.pop(chat.number, None)
         self._edited.pop(chat.number, None)
         self.registry.remove(chat.number)
@@ -4491,6 +4682,7 @@ class GatewayServer:
             await self.emit(chat, TurnFinished(ts=_now(), chat=chat.number, turn=run.turn, outcome="stopped"))
         await self._return_queued(chat)
         chat.ended = _now()
+        await self._emit_signin(self.signin_cards.session_ended(chat.number))  # v0.37: a session's cards end with it
         chat.logged = logged
         state = chat.set_state("stopped")
         self.registry.persist()
@@ -4734,7 +4926,7 @@ class GatewayServer:
         """
         chat = self.registry.get(msg.chat)
         if chat.ended is not None:
-            raise ProtocolError("session.ended", f"session {chat.number} has ended")
+            raise ProtocolError("session.ended", f"session {chat.shown} has ended")
         if chat.engine is not None:
             await chat.engine.set_permission_mode(msg.mode)
         chat.mode = msg.mode
@@ -5126,7 +5318,7 @@ class GatewayServer:
     def _check_can_send(self, chat: Chat, waits_for_idle: bool = False) -> None:
         """Refuse what cannot go now; ``waits_for_idle`` (a log step, New) is not refused for an idle summary (v0.35)."""
         if chat.ended is not None:
-            raise ProtocolError("session.ended", f"session {chat.number} has ended; send to the session that followed it")
+            raise ProtocolError("session.ended", f"session {chat.shown} has ended; send to the session that followed it")
         if self._busy(chat) and not (waits_for_idle and self._only_idle(chat)):
             raise ProtocolError("chat.busy", f"a turn is already running in chat {chat.number}")
 

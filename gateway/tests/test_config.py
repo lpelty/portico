@@ -193,7 +193,7 @@ def test_hello_carries_brand_actions_roots_and_protocol_1() -> None:
         "history.times.v1", "signin.v1", "spend.v1", "idle.v1",
         # v0.28: ``threads.new.v1`` with threads, ``chat.retitle.v1`` with generated titles (the default).
         # v0.36: ``board.v1`` with ``[board] enabled`` (the default).
-        "sessions.clear", "threads.v1", "threads.new.v1", "chat.retitle.v1", "board.v1", "apps.v1",
+        "sessions.clear", "threads.v1", "threads.new.v1", "chat.retitle.v1", "board.v1", "diagnostics.v1", "mcp.signin.v1", "apps.v1",
     ]
     assert hello.presentation == "single"
     assert hello.can_log is False

@@ -1,4 +1,4 @@
-"""The next session's number from the deployment (v0.11 decision 5, item 55).
+"""The number a session shows, from the deployment (v0.11 decision 5, item 55; v0.37).
 
 A deployment that numbers its own sessions (a session log, a counter of
 its own) sets ``[sessions] next_number`` to a command whose stdout is the
@@ -6,11 +6,13 @@ number the next session should have. The gateway runs it with ``/bin/sh
 -c`` when a new session starts, bounded by ``NEXT_NUMBER_TIMEOUT`` seconds,
 the same way it runs ``[deployment] status``.
 
-Numbers are never reused, so a number below Portico's own next one is not
-taken. Anything that does not give a usable number (the command fails, times
-out, prints something that is not a whole number above zero, or a number
-already passed) falls back to Portico's own counter, with one log line
-saying why. Portico never knows what the number means.
+v0.37: the number is what the session shows, not what Portico files it
+under. A chat keeps an identity from Portico's own counter, which is never
+reused; the deployment's number is shown beside it, also when it is below
+that counter or one another chat already shows. Anything that does not give
+a usable number (the command fails, times out, or prints something that is
+not a whole number above zero) leaves the chat showing its own number, with
+one log line saying why. Portico never knows what the number means.
 """
 
 from __future__ import annotations
@@ -59,19 +61,12 @@ async def number_from_command(command: str, timeout: float = NEXT_NUMBER_TIMEOUT
     return number
 
 
-async def next_session_number(command: str | None, portico_next: int, timeout: float = NEXT_NUMBER_TIMEOUT) -> int:
-    """The number the next session gets: the command's, when it gives one at or above ``portico_next``; else ``portico_next``."""
+async def shown_number(command: str | None, timeout: float = NEXT_NUMBER_TIMEOUT) -> int | None:
+    """The number the next session shows: the command's; ``None`` (the chat's own number) with no command or no usable number."""
     if not command:
-        return portico_next
+        return None
     try:
-        number = await number_from_command(command, timeout)
+        return await number_from_command(command, timeout)
     except NoNumber as e:
-        log.warning("sessions.next_number %s; using Portico's own number %d", e, portico_next)
-        return portico_next
-    if number < portico_next:
-        log.warning(
-            "sessions.next_number printed %d, below Portico's next number %d (numbers are never reused); using %d",
-            number, portico_next, portico_next,
-        )
-        return portico_next
-    return number
+        log.warning("sessions.next_number %s; the session shows Portico's own number", e)
+        return None

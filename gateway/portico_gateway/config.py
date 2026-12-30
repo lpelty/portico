@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
-from .messages import APPS_CAPABILITY, BOARD_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, FILES_EDITED_CAPABILITY, FILES_EXTRA_CAPABILITY, HISTORY_TIMES_CAPABILITY, IDLE_CAPABILITY, SIGNIN_CAPABILITY, SPEND_CAPABILITY, MESSAGES_ATTACHMENTS_CAPABILITY, TASKS_CAPABILITY, THREADS_CAPABILITY, THREADS_NEW_CAPABILITY, RETITLE_CAPABILITY, Action, Brand, HelloServer, LabItem, PermissionMode, Person, Presentation, Root, TeamHello, ViewerDefaults, Voice, ELEVENLABS_LAB, READ_ALOUD_LAB
+from .messages import APPS_CAPABILITY, BOARD_CAPABILITY, DIAGNOSTICS_CAPABILITY, MCP_SIGNIN_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, FILES_EDITED_CAPABILITY, FILES_EXTRA_CAPABILITY, HISTORY_TIMES_CAPABILITY, IDLE_CAPABILITY, SIGNIN_CAPABILITY, SPEND_CAPABILITY, MESSAGES_ATTACHMENTS_CAPABILITY, TASKS_CAPABILITY, THREADS_CAPABILITY, THREADS_NEW_CAPABILITY, RETITLE_CAPABILITY, Action, Brand, HelloServer, LabItem, PermissionMode, Person, Presentation, Root, TeamHello, ViewerDefaults, Voice, ELEVENLABS_LAB, READ_ALOUD_LAB
 
 if TYPE_CHECKING:
     from .plugins import Plugins
@@ -299,14 +299,34 @@ class FilesConfig(BaseModel):
     hide_session_folder: bool = False
 
 
+class DiagnosticsConfig(BaseModel):
+    """``[diagnostics]`` (v0.37): what a deployment adds to a capture.
+
+    ``capture_command`` is a command (``/bin/sh -c``) run when the person
+    chooses Capture app state. It is given ``PORTICO_CAPTURE_DIR``, the
+    folder of that capture, and may write files of its own there; it has
+    thirty seconds, and its output is not kept.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    capture_command: str | None = None
+
+    @field_validator("capture_command")
+    @classmethod
+    def _blank_is_unset(cls, v: str | None) -> str | None:
+        return v if v and v.strip() else None
+
+
 class SessionsConfig(BaseModel):
     """``[sessions]`` (v0.11): how sessions are numbered.
 
-    ``next_number`` is a command (``/bin/sh -c``) whose stdout is the next
-    session's number, run when a new session starts (and, for the
+    ``next_number`` is a command (``/bin/sh -c``) whose stdout is the number
+    the next session shows, run when a new session starts (and, for the
     welcome's title, when the gateway starts with no live session),
-    bounded by two seconds. A failure, or anything but a whole number at or
-    above Portico's own next number, falls back to Portico's counter.
+    bounded by two seconds. v0.37: the number is shown whatever Portico's
+    own counter says; a failure, or anything but a whole number above zero,
+    leaves the session showing Portico's own number.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -649,6 +669,8 @@ class Config(BaseModel):
     files: FilesConfig = FilesConfig()
     # v0.11: the deployment's own session numbers (``[sessions] next_number``).
     sessions: SessionsConfig = SessionsConfig()
+    # v0.37: what the deployment adds to a capture (``[diagnostics] capture_command``).
+    diagnostics: DiagnosticsConfig = DiagnosticsConfig()
     # v0.12: the viewer (``[viewer]``) and spaces (``[spaces]``).
     viewer: ViewerConfig = ViewerConfig()
     spaces: SpacesConfig = SpacesConfig()
@@ -999,6 +1021,8 @@ def hello_for(
         capabilities.append(RETITLE_CAPABILITY)
     if config.board.enabled:
         capabilities.append(BOARD_CAPABILITY)
+    capabilities.append(DIAGNOSTICS_CAPABILITY)
+    capabilities.append(MCP_SIGNIN_CAPABILITY)
     if config.apps.enabled:
         capabilities.append(APPS_CAPABILITY)
     if config.spaces.folder:

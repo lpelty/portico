@@ -647,7 +647,7 @@ struct ConversationView: View {
 
     private var sessionEmptyState: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(model.isSinglePresentation ? "Session \(chat)" : "Chat #\(chat)")
+            Text(model.isSinglePresentation ? "Session \(model.shownNumber(of: chat))" : "Chat #\(model.shownNumber(of: chat))")
                 .scaledFont(15, weight: .semibold)
                 .foregroundStyle(Theme.text)
             Text(model.isLive(chat: chat) ? "Nothing yet. Say something below." : "Loading the transcript…")
@@ -739,6 +739,10 @@ struct TranscriptItemView: View {
             }
         case .signinContinued(_, let at):
             SigninContinuedLine(at: SessionTime.parse(at))
+        case .mcpSignin(let card):
+            McpSigninCardView(card: card)
+                .frame(maxWidth: replyWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -1122,13 +1126,13 @@ struct EndedSessionBar: View {
                 Button { model.open(chat: live) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.left")
-                        Text("Back to Session \(live)")
+                        Text("Back to Session \(model.shownNumber(of: live))")
                     }
                     .lineLimit(1)
                     .fixedSize()
                 }
                 .buttonStyle(PillButtonStyle(kind: .primary(model.brand.accent ?? Theme.accent)))
-                .tip("Go back to Session \(live)")
+                .tip("Go back to Session \(model.shownNumber(of: live))")
             }
         }
         .padding(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 10))

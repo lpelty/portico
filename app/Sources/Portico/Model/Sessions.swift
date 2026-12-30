@@ -40,7 +40,7 @@ extension AppModel {
     /// `New chat` in multiple presentation.
     var startTitle: String {
         guard isSinglePresentation || hello == nil else { return "New chat" }
-        return chats.isEmpty ? "Session \(nextChat ?? 1)" : "New session"
+        return chats.isEmpty ? "Session \(nextSession ?? nextChat ?? 1)" : "New session"
     }
 
     /// The quiet line under the start screen's composer: where the agent
@@ -67,6 +67,11 @@ extension AppModel {
 
     func summary(of chat: Int) -> ChatSummary? {
         chats.first { $0.chat == chat }
+    }
+
+    /// The number the person sees for `chat` (v0.37): what its session shows, else the chat's own.
+    func shownNumber(of chat: Int) -> Int {
+        summary(of: chat)?.shown ?? chat
     }
 
     /// An ended session, opened from "Earlier": read-only.
@@ -555,7 +560,7 @@ enum SessionTime {
 struct SessionPresentation: Equatable {
     let summary: ChatSummary
 
-    var number: String { "Session \(summary.chat)" }
+    var number: String { "Session \(summary.shown)" }
 
     /// A session's title from its first message: the first non-blank line,
     /// trimmed to 60 characters (the gateway's `title_from`).

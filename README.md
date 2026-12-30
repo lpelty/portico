@@ -318,17 +318,23 @@ want) instead of filling the composer.
 
 ### Session numbers
 
-Sessions are numbered by Portico's own counter, and a number is never
-handed out twice. The welcome names the number the next session will have
+Portico files every chat under its own counter, and that number is never
+handed out twice. The welcome names the number the next session will show
 ("Session 17"). A deployment that numbers its sessions itself sets
 `[sessions] next_number` to a command whose stdout is that number (one
 whole number above zero; stderr is ignored). The gateway runs it with
 `/bin/sh -c` when a new session starts (the first one, and each New), and
 once when it starts with no live session, for the welcome's title; so the
 command should read the number, not reserve it. It is given two seconds.
-If it fails, times out, prints anything else, or prints a number Portico
-has already passed, Portico uses its own counter and logs one line saying
-why. After a deployment's number, Portico's counter carries on from it.
+
+From v0.37 the session shows the number the command printed, whatever
+Portico's counter says: also a number below the counter, and one another
+session already shows. The number is taken when the session starts and
+does not change. A thread shows its Main session's number and the command
+is not run for it. The agent (`PORTICO_CHAT`), a plug-in's `on_renew`
+(`ctx.chat`) and `portico-gateway sessions list` all have that number. If the command fails, times out or prints anything
+else, the session shows Portico's own number and one line in the log says
+why. Two sessions that show the same number stay two sessions everywhere.
 
 After every turn, and at start for a session that has no reading, the
 gateway reports how full the agent's context is (`context.usage`); when the agent summarizes earlier conversation to make
@@ -661,7 +667,7 @@ sources. `tests/test_distribution.py` fails if the bundle is out of date.
 bin/portico-gateway status --json      # {"version": 1, "running": true, "pid", "port", "folder", "session",
                                        #  "state", "mode", "started_at", "config_stale"}; exit 0 running, 3 not
 bin/portico-gateway stop               # stop the running gateway (its own stop path); exit 3 when none runs
-bin/portico-gateway diagnostics on     # (v0.26.4, see Diagnostics) on | off | status [--json]: Diagnostics for the deployment's maintainer agent to look at the conversation view's behaviour. Off unless turned on here. Recordings hold sizes, counts and ids, never text, and stay on this machine.
+bin/portico-gateway diagnostics on     # (v0.26.4, see Diagnostics) on | off | clear | status [--json]: Diagnostics for the deployment's maintainer agent to look at the conversation view's behaviour. Off unless turned on here. Recordings hold sizes, counts and ids, never text, and stay on this machine.
 bin/portico-gateway update --check     # [update] check: exit 0 + version, 1 none, 2 not configured, 4 failed
 bin/portico-gateway update             # stop the gateway, run [update] run with its output, exit with its code
 bin/portico-gateway config-value brand.name   # one config value, or nothing
@@ -690,7 +696,9 @@ directory are internal. Keys whose value is unknown are left out.
 
 Diagnostics for the deployment's maintainer agent to look at the conversation view's behaviour. Off unless turned on here. Recordings hold sizes, counts and ids, never text, and stay on this machine.
 
-It is for the deployment's maintainer agent only. There is no setting in the app and nothing the person sees.
+From v0.37 the person turns it on and off in Settings → Gateway ("Record diagnostics"), where the record's size is shown and can be saved as one file or deleted; the commands below do the same and the two agree. Turning it off keeps what was recorded. The app keeps the folder under 200 MB by removing the oldest recordings first.
+
+"Capture app state" (the same Settings section, and Help → Capture App State, ⌃⌥⌘D, which work when part of the window does not) saves one folder under `diagnostics/captures/<UTC time>/` and posts a notification with the time to tell whoever is helping. It works with recording off. `state.json` holds each window's class, size and flags, the classes of what holds the keyboard, and what the app is showing (the chat's number, the Board, the link to the gateway); `sample.txt` is a one-second sample of the app's process: its call stacks and the libraries it has loaded, with their paths; the home folder and the user's name in it read `~`. No window title, typed text or path of a file the person works on is written. A deployment adds its own part with `[diagnostics] capture_command` in the config: the gateway runs it with `PORTICO_CAPTURE_DIR` set to the capture's folder and thirty seconds to finish. "Save a copy…" makes one zip of the whole folder in Downloads, `portico-diagnostics-<date>.zip`. A trace past 40 MB is set aside as `trace.1.log`, replacing the one before.
 
 While it is on, the app writes the scroll trace (`diagnostics/trace.log`) and, per chat, a recording (`diagnostics/recordings/<chat>-<stamp>.jsonl`). A recording holds the conversation's shape (each entry's kind and size metrics), the geometry (window, column, viewer, sidebar, text scale), the inputs (wheel, keys, jumps, scroll phases) and the gateway's events as sizes. It never holds message text, file names, paths, URLs, titles or image content.
 
@@ -699,8 +707,9 @@ Since v0.36.4 the trace also says where each press of the mouse landed and what 
 ```sh
 bin/portico-gateway diagnostics on       # create <home>/diagnostics/ (0700) with the switch file and a README;
                                          # the app notices within a few seconds, no relaunch
-bin/portico-gateway diagnostics off      # delete the whole directory, recordings included; exit 1, naming what
-                                         # it could not delete, if something stays
+bin/portico-gateway diagnostics off      # stop recording; what was recorded is kept (v0.37: before, this deleted it)
+bin/portico-gateway diagnostics clear    # delete the whole directory, recordings included; if recording was on it
+                                         # stays on, on a new record; exit 1, naming what it could not delete
 bin/portico-gateway diagnostics status   # on or off, and the files with their sizes; --json for programs;
                                          # exit 0 on, 3 off
 ```
@@ -725,7 +734,7 @@ To replay a failure:
 4. Post the verdict line and the text of `<home>/diagnostics/evaluations/<file>.txt` (the test prints it too). The first line is the verdict: `red` (a violation reproduced), `green` (none did), or `inconclusive (<reasons>)` (no wheel moved the view though it had room: the harness, not the app, on this Mac; a scrolled-up place not restored, a key step did not move the view, the text scale was not applied, the envelope's phases did not fire, or more than a tenth of the steps' inputs were skipped).
    The test's pass or fail is not the verdict: an `inconclusive` run can still fail it (a harness whose wheels moved nothing lists its `wheelMoves`). Read the first line, not the exit code.
 5. After pulling a fix, run step 3 again on the same recording.
-6. `bin/portico-gateway diagnostics off`
+6. `bin/portico-gateway diagnostics off`, then `bin/portico-gateway diagnostics clear` to delete the record
 
 The evaluation holds counts and ids only: the verdict, the app and macOS versions, whether scroll phases fire and move, whether the envelope's phases fired around each gesture run, the text scale and whether it was applied, any half-written last line dropped (`truncated`), the segments and steps, the keys stepped and how many moved, the recorded event kinds the replay skipped, the entries by kind, a histogram of row heights, the violations (`alternation`, `wheelMoves`, `rowsInView`, `pastEnd`, `estimateDrift`) per segment and per rule, each with its `segment.step` (the first 20 listed), and the failing window's steps with each input's fields and each row's recorded metrics.
 
@@ -837,8 +846,8 @@ as automated (`CLAUDE_CODE_ENTRYPOINT=sdk-py`); a deployment whose start-up
 checks skip work when nobody is present can read `PORTICO_ATTENDED` to know
 someone is. Portico sets no Claude Code variable of its own.
 
-The same engines have `PORTICO_CHAT` set to their conversation's number,
-the one the app shows for it; a thread has its own number, not Main's. A
+The same engines have `PORTICO_CHAT` set to the number the app shows for
+their session; from v0.37 a thread has its Main session's number. A
 deployment that keeps its own session logs can name a log by it
 (`echo "$PORTICO_CHAT"` from the agent's shell), so the log's number and
 the number the person sees are the same. It is absent outside the app.

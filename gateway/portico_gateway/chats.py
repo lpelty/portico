@@ -126,6 +126,7 @@ class Chat:
         ended: str | None = None,
         logged: bool | None = None,
         parent: int | None = None,
+        session_number: int | None = None,
         compactions: int = 0,
         context_percent: float | None = None,
         context_compact_percent: float | None = None,
@@ -145,6 +146,8 @@ class Chat:
         if history_buffer < 1:
             raise ValueError(f"history_buffer must be at least 1, got {history_buffer}")
         self.number = number
+        # v0.37: what the session shows when the deployment numbered it; ``number`` is its identity.
+        self.session_number = session_number
         self.folder = Path(folder)
         self.session_id = session_id
         self.alias = alias
@@ -326,10 +329,16 @@ class Chat:
         """The deployment can log and a turn finished after the last log (or ever, when never logged)."""
         return self.can_log and self.work_since_log
 
+    @property
+    def shown(self) -> int:
+        """The number the person sees for this session (v0.37): the deployment's, else the chat's own."""
+        return self.session_number or self.number
+
     # --- views ----------------------------------------------------------------
 
     def _session_facts(self) -> dict[str, object]:
         return {
+            "session_number": self.session_number,
             "title": self.title,
             "ended": self.ended,
             "logged": self.logged,
@@ -396,6 +405,7 @@ class Chat:
             ended=record.ended,
             logged=record.logged,
             parent=record.parent,
+            session_number=record.session_number,
             compactions=record.compactions,
             # v0.35: an older index's percent was of another scale; the next turn reads a new one.
             context_percent=record.context_percent if record.context_whole else None,
@@ -518,19 +528,28 @@ class ChatRegistry:
         return self._index.next_chat
 
     def create(
-        self, folder: Path, parent: int | None = None, number: int | None = None, thread: ThreadInfo | None = None
+        self,
+        folder: Path,
+        parent: int | None = None,
+        thread: ThreadInfo | None = None,
+        session_number: int | None = None,
     ) -> Chat:
         """A new chat on ``folder`` with the next number; saved to the index at once.
 
-        ``number`` (v0.11, the deployment's ``[sessions] next_number``) is
-        taken when it is at or above the next number, so no number is ever
-        handed out twice; the counter continues after it. ``thread`` (v0.16)
-        makes it a thread.
+        The number is always Portico's own counter, so none is handed out
+        twice. ``session_number`` (v0.37) is what the session shows instead,
+        when the deployment's ``[sessions] next_number`` gave one or, for a
+        thread, its parent shows one; it may repeat. ``thread`` (v0.16) makes
+        it a thread.
         """
-        if number is None or number < self._index.next_chat:
-            number = self._index.next_chat
+        number = self._index.next_chat
         self._index.next_chat = number + 1
-        chat = Chat(number, Path(folder), self._history_buffer, parent=parent, mode=self.default_mode, thread=thread)
+        if session_number == number:
+            session_number = None
+        chat = Chat(
+            number, Path(folder), self._history_buffer,
+            parent=parent, mode=self.default_mode, thread=thread, session_number=session_number,
+        )
         chat.can_log = self._can_log
         self._chats[number] = chat
         self.persist()

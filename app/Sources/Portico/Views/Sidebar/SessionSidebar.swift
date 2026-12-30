@@ -85,7 +85,7 @@ struct EarlierRow: View {
         let title = Self.titleStyle(selected: selected, untitled: shown.historyTitle == nil)
         Button(action: action) {
             HStack(spacing: 10) {
-                Text("\(summary.chat)")
+                Text("\(summary.shown)")
                     .scaledFont(13, monospacedDigit: true)
                     .foregroundStyle(Theme.text2)
                     .frame(minWidth: 18, alignment: .leading)

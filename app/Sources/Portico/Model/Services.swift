@@ -438,7 +438,8 @@ extension AppModel {
             perform(action)
             return false
         }
-        confirming = GatewayConfirmation(action: action, running: running, place: place)
+        // v0.37: the sentence names the numbers the sessions show; the count is what asks.
+        confirming = GatewayConfirmation(action: action, running: running.map(shownNumber(of:)), place: place)
         return true
     }
 

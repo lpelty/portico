@@ -576,7 +576,7 @@ An absolute path; a leading ~ is expanded.
 
 ### `sessions.next_number`
 
-A command whose output is the next session's number.
+A command whose output is the number the next session shows.
 
 - **Type:** text (optional) · **Default:** `not set`
 - **Example:** `next_number = "my-tool next-session"`
@@ -589,6 +589,17 @@ True fixes "Works in" to the deployment's folder.
 
 - **Type:** true/false · **Default:** `false`
 - **Example:** `lock_folder = false`
+- **Applies:** gateway restart
+- **Belongs in:** the deployment's `config.toml`
+
+## [diagnostics]
+
+### `diagnostics.capture_command`
+
+A command run when the person chooses Capture app state; it may add files to $PORTICO_CAPTURE_DIR.
+
+- **Type:** text (optional) · **Default:** `not set`
+- **Example:** `capture_command = "my-tool capture"`
 - **Applies:** gateway restart
 - **Belongs in:** the deployment's `config.toml`
 

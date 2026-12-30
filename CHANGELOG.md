@@ -1,5 +1,70 @@
 # Changelog
 
+## v0.37.0 (2026-12-29)
+
+**Session numbers a deployment owns, diagnostics from the app, a sign-in
+card, a Board that says what it is for, and "Interrupted"** (PORT-172,
+PORT-169, PORT-168, PORT-159, PORT-176).
+
+What a person sees:
+
+- **A session shows its deployment's number.** Where a deployment numbers
+  its sessions, the session shows the number its command printed when the
+  session started, in the sidebar, the title and the welcome, and the
+  agent is told the same number. Until now Portico showed the larger of
+  that number and its own counter, so the two could drift apart for good.
+  A thread shows its Main session's number. Sessions that already exist
+  keep the number they show.
+- **Diagnostics in Settings.** Settings → Gateway has "Record
+  diagnostics": a switch, the record's size, "Save a copy…" (one file to
+  send to whoever supports the deployment) and "Delete". Turning it off
+  keeps what was recorded. The record is kept under 200 MB, oldest files
+  first. Help → Record Diagnostics is the same switch.
+- **Capture app state.** A button in the same section, and Help → Capture
+  App State (⌃⌥⌘D), which work when part of the window does not. It saves
+  what the window was showing and what the app was doing at that moment,
+  with no text from any conversation.
+- **A card when a server needs a sign-in.** When an MCP server of the
+  conversation needs a sign-in, the conversation shows one card naming it
+  with a Sign in button; the card follows the sign-in (waiting, signed in,
+  failed with Try again) and can be dismissed. Several servers are one
+  card. Nothing is checked on a timer: the gateway reads the engine's own
+  status when the session starts, after each turn and when a call to a
+  server's tool fails.
+- **An empty Board says what lands in each column.** With nothing running
+  the columns stay, each with a 0 and one line of what lands there. No
+  example cards.
+- **"Interrupted", and why.** Work that ended because what ran it went
+  away reads "Interrupted 10:12 AM: Portico restarted" or "…: its
+  conversation quit unexpectedly", with its own mark, never red and never
+  "Stopped by you". On an opened task it is its own group after Failed.
+  The name in the first reason is the app's own, as the deployment brands
+  it. This replaces "Ended early".
+
+What a deployment may do, and what changed for it:
+
+- `[sessions] next_number` is now always believed: also a number below
+  Portico's counter, or one another session shows.
+- `[diagnostics] capture_command`: a command the gateway runs on "Capture
+  app state"; it may add files to the capture's folder
+  (`$PORTICO_CAPTURE_DIR`). Absent, the capture is the app's part alone.
+- `portico-gateway diagnostics off` no longer deletes the record;
+  `diagnostics clear` does.
+- New capabilities in `hello`: `diagnostics.v1` and `mcp.signin.v1`. New
+  frames: `diagnostics.get`, `.set`, `.delete`, `.capture`, `.state`;
+  `mcp.signin`, `mcp.sign_in_cancel`, `mcp.signin_dismiss`. `ChatMeta`
+  has `session_number`; a Board task and agent may carry `ended_why`
+  (`restart`, `engine`). A plug-in's `on_renew` is given the number the
+  session shows as `ctx.chat`, and `sessions list` prints it.
+- The app and the gateway of one release go together. An app from before
+  v0.37 on this gateway works, with one difference where the deployment
+  numbers its sessions: that app shows Portico's own number, since it
+  does not read `session_number`.
+- A sign-in card that was dismissed may come back once after the gateway
+  restarts: what was dismissed is not kept across a restart.
+
+Not in this release: the Board's scheduled work and runs.
+
 ## v0.36.5 (2026-12-29)
 
 **Two fixes in Settings** (PORT-170, PORT-171).

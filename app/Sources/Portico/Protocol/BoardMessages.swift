@@ -17,6 +17,12 @@ struct BoardAgentRow: Codable, Equatable, Sendable, Identifiable {
         case working, done, failed, stopped, ended
     }
 
+    /// v0.37: why something `ended`, where the gateway saw it. A word this
+    /// build does not know reads as no reason.
+    enum EndedWhy: String, Codable, Sendable {
+        case restart, engine
+    }
+
     var id: String
     var kind: Kind
     var description: String
@@ -29,17 +35,19 @@ struct BoardAgentRow: Codable, Equatable, Sendable, Identifiable {
     var parent: String? = nil
     var reason: String? = nil
     var canStop: Bool = false
+    var endedWhy: EndedWhy? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, kind, description, state, started, ended, step, model, parent, reason
         case agentType = "agent_type"
         case canStop = "can_stop"
+        case endedWhy = "ended_why"
     }
 
     init(
         id: String, kind: Kind = .agent, description: String, state: State, started: String, ended: String? = nil,
         agentType: String? = nil, step: String? = nil, model: String? = nil, parent: String? = nil,
-        reason: String? = nil, canStop: Bool = false
+        reason: String? = nil, canStop: Bool = false, endedWhy: EndedWhy? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -53,6 +61,7 @@ struct BoardAgentRow: Codable, Equatable, Sendable, Identifiable {
         self.parent = parent
         self.reason = reason
         self.canStop = canStop
+        self.endedWhy = endedWhy
     }
 
     init(from decoder: Decoder) throws {
@@ -68,6 +77,7 @@ struct BoardAgentRow: Codable, Equatable, Sendable, Identifiable {
         model = try c.decodeIfPresent(String.self, forKey: .model)
         parent = try c.decodeIfPresent(String.self, forKey: .parent)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        endedWhy = (try? c.decodeIfPresent(String.self, forKey: .endedWhy)).flatMap { $0 }.flatMap(EndedWhy.init(rawValue:))
         canStop = try c.decodeIfPresent(Bool.self, forKey: .canStop) ?? false
     }
 }
@@ -95,6 +105,8 @@ struct BoardTaskRow: Codable, Equatable, Sendable, Identifiable {
     var ownerClosed: Bool = false
     var outcome: Outcome? = nil
     var ended: String? = nil
+    /// v0.37: with outcome `ended`, why, where the gateway saw it.
+    var endedWhy: BoardAgentRow.EndedWhy? = nil
     var line: String? = nil
     /// The open cards' ids, answered in the conversation.
     var asks: [String] = []
@@ -106,12 +118,14 @@ struct BoardTaskRow: Codable, Equatable, Sendable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, chat, name, state, started, thread, outcome, ended, line, asks, counts, models, agents
         case ownerClosed = "owner_closed"
+        case endedWhy = "ended_why"
     }
 
     init(
         id: String, chat: Int, name: String, state: State, started: String, thread: Int? = nil,
         ownerClosed: Bool = false, outcome: Outcome? = nil, ended: String? = nil, line: String? = nil,
-        asks: [String] = [], counts: [String: Int]? = nil, models: [String] = [], agents: [BoardAgentRow] = []
+        asks: [String] = [], counts: [String: Int]? = nil, models: [String] = [], agents: [BoardAgentRow] = [],
+        endedWhy: BoardAgentRow.EndedWhy? = nil
     ) {
         self.id = id
         self.chat = chat
@@ -127,6 +141,7 @@ struct BoardTaskRow: Codable, Equatable, Sendable, Identifiable {
         self.counts = counts ?? Dictionary(agents.map { ($0.state.rawValue, 1) }, uniquingKeysWith: +)
         self.models = models
         self.agents = agents
+        self.endedWhy = endedWhy
     }
 
     init(from decoder: Decoder) throws {
@@ -140,6 +155,8 @@ struct BoardTaskRow: Codable, Equatable, Sendable, Identifiable {
         ownerClosed = try c.decodeIfPresent(Bool.self, forKey: .ownerClosed) ?? false
         outcome = try c.decodeIfPresent(Outcome.self, forKey: .outcome)
         ended = try c.decodeIfPresent(String.self, forKey: .ended)
+        endedWhy = (try? c.decodeIfPresent(String.self, forKey: .endedWhy)).flatMap { $0 }
+            .flatMap(BoardAgentRow.EndedWhy.init(rawValue:))
         line = try c.decodeIfPresent(String.self, forKey: .line)
         asks = try c.decodeIfPresent([String].self, forKey: .asks) ?? []
         counts = try c.decodeIfPresent([String: Int].self, forKey: .counts) ?? [:]

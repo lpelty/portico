@@ -1188,6 +1188,22 @@
           "default": null,
           "title": "Ended"
         },
+        "ended_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "restart",
+                "engine"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ended Why"
+        },
         "id": {
           "title": "Id",
           "type": "string"
@@ -1594,6 +1610,22 @@
           ],
           "default": null,
           "title": "Ended"
+        },
+        "ended_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "restart",
+                "engine"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ended Why"
         },
         "id": {
           "title": "Id",
@@ -2329,6 +2361,7 @@
                 "chat.notice": "#/$defs/ChatNotice",
                 "chat.state": "#/$defs/ChatState",
                 "error": "#/$defs/Error",
+                "mcp.signin": "#/$defs/McpSignin",
                 "status.set": "#/$defs/StatusSet",
                 "text.delta": "#/$defs/TextDelta",
                 "tool.finished": "#/$defs/ToolFinished",
@@ -2384,6 +2417,9 @@
               },
               {
                 "$ref": "#/$defs/ChatNotice"
+              },
+              {
+                "$ref": "#/$defs/McpSignin"
               },
               {
                 "$ref": "#/$defs/AgentStarted"
@@ -2513,6 +2549,18 @@
           ],
           "default": null,
           "title": "Next Chat"
+        },
+        "next_session": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Next Session"
         },
         "seq": {
           "anyOf": [
@@ -3294,6 +3342,18 @@
           "default": null,
           "title": "Parent"
         },
+        "session_number": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Number"
+        },
         "state": {
           "enum": [
             "idle",
@@ -3515,6 +3575,18 @@
           "$ref": "#/$defs/ChatRetitle"
         },
         {
+          "$ref": "#/$defs/DiagnosticsGet"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsSet"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsDelete"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsCapture"
+        },
+        {
           "$ref": "#/$defs/McpList"
         },
         {
@@ -3531,6 +3603,12 @@
         },
         {
           "$ref": "#/$defs/McpSignIn"
+        },
+        {
+          "$ref": "#/$defs/McpSignInCancel"
+        },
+        {
+          "$ref": "#/$defs/McpSigninDismiss"
         },
         {
           "$ref": "#/$defs/McpSignOut"
@@ -3868,6 +3946,374 @@
         "text"
       ],
       "title": "DeploymentMessage",
+      "type": "object"
+    },
+    "DiagnosticsCapture": {
+      "additionalProperties": false,
+      "description": "v0.37: the app has written the capture called ``capture``; run the deployment's capture command for it.",
+      "properties": {
+        "capture": {
+          "maxLength": 80,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "title": "Capture",
+          "type": "string"
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "diagnostics.capture",
+          "default": "diagnostics.capture",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "capture"
+      ],
+      "title": "DiagnosticsCapture",
+      "type": "object"
+    },
+    "DiagnosticsDelete": {
+      "additionalProperties": false,
+      "description": "v0.37: delete everything recorded. Recording stays on if it was, on a new record.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "diagnostics.delete",
+          "default": "diagnostics.delete",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "DiagnosticsDelete",
+      "type": "object"
+    },
+    "DiagnosticsGet": {
+      "additionalProperties": false,
+      "description": "v0.37: whether diagnostics is recording and how much is kept; answered with ``diagnostics.state``.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "diagnostics.get",
+          "default": "diagnostics.get",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "DiagnosticsGet",
+      "type": "object"
+    },
+    "DiagnosticsSet": {
+      "additionalProperties": false,
+      "description": "v0.37: turn recording on or off. Off keeps what was recorded.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "on": {
+          "title": "On",
+          "type": "boolean"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "diagnostics.set",
+          "default": "diagnostics.set",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "on"
+      ],
+      "title": "DiagnosticsSet",
+      "type": "object"
+    },
+    "DiagnosticsState": {
+      "additionalProperties": false,
+      "description": "v0.37 (``diagnostics.v1``): the diagnostics switch and the record, as Settings shows them.\n\nThe answer to every ``diagnostics.*`` request, and pushed (no ``id``) when a capture's\ncommand has finished. Times are UTC instants, absent when there is nothing to date.",
+      "properties": {
+        "bytes": {
+          "default": 0,
+          "title": "Bytes",
+          "type": "integer"
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "first": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "First"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "last": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last"
+        },
+        "last_capture": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Capture"
+        },
+        "limit_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Limit Bytes"
+        },
+        "on": {
+          "title": "On",
+          "type": "boolean"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Since"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "diagnostics.state",
+          "default": "diagnostics.state",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "on"
+      ],
+      "title": "DiagnosticsState",
       "type": "object"
     },
     "Entry": {
@@ -5403,7 +5849,8 @@
             "local",
             "shipped",
             "core",
-            "account"
+            "account",
+            "plugin"
           ],
           "title": "Group",
           "type": "string"
@@ -5607,6 +6054,68 @@
       "title": "McpSignIn",
       "type": "object"
     },
+    "McpSignInCancel": {
+      "additionalProperties": false,
+      "description": "v0.37: stop a sign-in that is waiting on the browser. Answered with ``mcp.servers``.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "mcp.sign_in_cancel",
+          "default": "mcp.sign_in_cancel",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "name"
+      ],
+      "title": "McpSignInCancel",
+      "type": "object"
+    },
     "McpSignOut": {
       "additionalProperties": false,
       "description": "v0.18: sign out of a server (``claude mcp logout``).",
@@ -5667,6 +6176,184 @@
         "name"
       ],
       "title": "McpSignOut",
+      "type": "object"
+    },
+    "McpSignin": {
+      "additionalProperties": false,
+      "description": "v0.37 (``mcp.signin.v1``): a card in the conversation saying servers need a sign-in.\n\nA stamped event of ``chat``. Sent again, whole, with the same ``card``\nwhenever a row changes; the app replaces the card it holds. ``more``:\nservers that need a sign-in beyond the rows. ``after_tool``: the tool\ncall that failed for want of it; the card sits under that call.\n``dismissed``: the person closed it; the app removes it.",
+      "properties": {
+        "after_tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "After Tool"
+        },
+        "card": {
+          "title": "Card",
+          "type": "string"
+        },
+        "chat": {
+          "title": "Chat",
+          "type": "integer"
+        },
+        "dismissed": {
+          "default": false,
+          "title": "Dismissed",
+          "type": "boolean"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "more": {
+          "default": 0,
+          "title": "More",
+          "type": "integer"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "servers": {
+          "items": {
+            "$ref": "#/$defs/McpSigninServer"
+          },
+          "title": "Servers",
+          "type": "array"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "mcp.signin",
+          "default": "mcp.signin",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat",
+        "ts",
+        "card",
+        "servers"
+      ],
+      "title": "McpSignin",
+      "type": "object"
+    },
+    "McpSigninDismiss": {
+      "additionalProperties": false,
+      "description": "v0.37: the person dismissed the sign-in card ``card``. Answered by the card's last ``mcp.signin``.",
+      "properties": {
+        "card": {
+          "title": "Card",
+          "type": "string"
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "mcp.signin_dismiss",
+          "default": "mcp.signin_dismiss",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "card"
+      ],
+      "title": "McpSigninDismiss",
+      "type": "object"
+    },
+    "McpSigninServer": {
+      "additionalProperties": false,
+      "description": "One server on a sign-in card.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "needs_auth",
+            "signing_in",
+            "signed_in",
+            "failed"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "state"
+      ],
+      "title": "McpSigninServer",
       "type": "object"
     },
     "McpToggle": {
@@ -7408,6 +8095,12 @@
         },
         {
           "$ref": "#/$defs/TeamShareCard"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsState"
+        },
+        {
+          "$ref": "#/$defs/McpSignin"
         },
         {
           "$ref": "#/$defs/McpServers"

@@ -702,13 +702,23 @@ change to the set of chats or their aliases (`chat.new`, `chat.alias`, `chat.rem
 title arrives. State changes alone travel as
 `chat.state`. Not chat-scoped: no `seq`, not replayed in `chat.history`.
 
-`next_chat?` *(v0.11)* is the number the next new session will have, so
-the app's welcome can name it ("Session 17") before it exists: the
-gateway's own counter, or (reference gateway) the number its `[sessions]
-next_number` command gave when the gateway started with no live session,
-when that is not below the counter. The session's real number is the one
-`chat.state` and `chat.list` report once it exists. Absent from an older
-gateway.
+`next_chat?` *(v0.11)* is the number the next new chat will have, from
+the gateway's own counter. Absent from an older gateway.
+
+`next_session?` *(v0.37)* is the number the next new session will show,
+so the app's welcome can name it ("Session 17") before it exists:
+(reference gateway) what its `[sessions] next_number` command gave when
+the gateway started with no live session. Absent when the deployment gave
+none, and once a session has started since; the welcome then names
+`next_chat`.
+
+`ChatSummary.session_number?` *(v0.37)* is the number to show for the
+session where it is not `chat`: what the deployment's `[sessions]
+next_number` printed when the session started, or for a thread the number
+its parent shows. It does not change afterwards. It may be below the
+gateway's counter, and two chats may carry the same one; `chat` alone
+addresses a chat, in every frame. An app shows `session_number` when
+present and `chat` otherwise. Absent from an older gateway.
 
 `ChatSummary.logged_at?` *(v0.4)* is when the session was last logged
 (UTC, ISO 8601): a `session.log`, or a renewal's log step, that finished
@@ -1608,6 +1618,47 @@ can_toggle, can_remove, can_sign_out}`. `detail` is the status line:
 `account` is set only when the status carries one; it is never invented.
 `can_sign_out` is true when it is set, or for a connected http/sse server.
 
+### The sign-in card *(v0.37, `mcp.signin.v1`)*
+
+When a server that is turned on needs a sign-in, the gateway says so in
+the conversation. It sends `mcp.signin` only to an app whose `hello`
+listed `mcp.signin.v1`, and lists the capability itself when it takes the
+two requests below.
+
+The reference gateway asks a chat's engine for its servers' status when
+the engine starts (waiting a few seconds while servers are still
+connecting), after each turn, and when a tool of a server
+(`mcp__<server>__<tool>`) fails. A server has one card per session, where
+Main and its threads are one session. Several servers found at a
+session's first look share one card. A server turned off never has one.
+
+#### `mcp.signin` — `McpSignin`
+A stamped event of `chat` (it has a `seq` and is in `chat.history`).
+`card` (the card's id); `servers: [{name, title, state}]`, at most three,
+`state` one of `needs_auth`, `signing_in`, `signed_in`, `failed`; `more`
+(how many further servers need a sign-in, not listed); `after_tool?`
+(the `tool_use_id` of the call that failed for want of the sign-in: the
+card belongs directly under that call); `dismissed` (default `false`).
+
+It is sent again, whole, with the same `card` whenever a row changes: the
+app replaces the card it holds and does not add a second. With
+`dismissed: true` the app removes the card. Once every row is
+`signed_in` the card changes no more.
+
+The buttons on the card are existing requests: Sign in and Try again
+send `mcp.sign_in`.
+
+#### `mcp.sign_in_cancel` — `McpSignInCancel` *(app → gateway)*
+`name`, `id`. Stops a sign-in that is waiting on the browser; the card's
+row returns to `needs_auth`. Answered with `mcp.servers`. With no sign-in
+in flight it changes nothing.
+
+#### `mcp.signin_dismiss` — `McpSigninDismiss` *(app → gateway)*
+`card`, `id`. The person closed the card. Answered by `mcp.signin` for
+that card with `dismissed: true`. The server gets no further card in the
+session, except once, under a tool call that fails for want of its
+sign-in. An unknown `card` is ignored.
+
 ## Plugins *(v0.18)*
 
 Settings' Plugins tab lists the plugins installed for the agent and what
@@ -2049,6 +2100,51 @@ or already closing), `chat.busy` (a `session.log` is running in it), and
 the log step's own when it cannot start (`engine.start_failed`,
 `engine.send_failed`).
 
+## Diagnostics *(v0.37, `diagnostics.v1`)*
+
+Settings turns the diagnostics record on and off, deletes it, and takes a
+capture of the app's state. When `hello` lists `diagnostics.v1` the app
+may send the requests below. Each is answered with `diagnostics.state`
+carrying the request's `id`, or with `error` carrying the `id`
+(`diagnostics.failed` when the folder could not be changed). The gateway
+sends `diagnostics.state` only to an app whose `hello` declared
+`diagnostics.v1`.
+
+The switch is the file `<home>/diagnostics/on`, the one the command line
+writes (`portico-gateway diagnostics on | off | clear | status`), so the
+two always agree; the app reads that file itself to start and stop
+writing. The app writes the record (the trace, the recordings, the
+captures) and keeps the folder under `limit_bytes`. The gateway writes
+nothing there but the switch and a README.
+
+### `diagnostics.get` — `DiagnosticsGet` *(app → gateway)*
+`id`. Read the switch and the record as they are on disk now.
+
+### `diagnostics.set` — `DiagnosticsSet` *(app → gateway)*
+`on: bool`, `id`. Turning it off keeps what was recorded.
+
+### `diagnostics.delete` — `DiagnosticsDelete` *(app → gateway)*
+`id`. Delete everything recorded. If recording is on it stays on, on a
+new record.
+
+### `diagnostics.capture` — `DiagnosticsCapture` *(app → gateway)*
+`capture` (the name of a folder the app has just written directly inside
+`<home>/diagnostics/captures/`; letters, digits, `.`, `_` and `-`), `id`.
+Answered at once. The reference gateway then runs the deployment's
+`[diagnostics] capture_command`, if it names one, with
+`PORTICO_CAPTURE_DIR` set to that folder and thirty seconds to finish,
+and pushes `diagnostics.state` (no `id`) when it has. Error:
+`diagnostics.no_capture` when there is no such folder (a link is not
+followed).
+
+### `diagnostics.state` — `DiagnosticsState`
+`on: bool`; `since?` (when recording was turned on); `bytes` (what is
+kept, not counting the switch and the README); `first?`, `last?` (when
+the oldest kept file was made and the newest last written);
+`limit_bytes?` (the size the record is kept under); `last_capture?`
+(when the newest capture was taken). Times are UTC instants, absent when
+there is nothing to date. Not chat-scoped: no `seq`, not replayed.
+
 ## The Board *(v0.36, `board.v1`)*
 
 Every piece of work a conversation hands off, across Main and its threads, as
@@ -2083,6 +2179,16 @@ that started it, a `turn.stop` for the turn that started it, or closing its
 thread. Every other end that is not `done` or `failed` is `ended`: the
 conversation's engine closed or went away, the gateway restarted, or the
 engine stopped the work by itself.
+
+*(v0.37)* An `ended` task, and each `ended` agent on it, may say why in
+`ended_why`, where the gateway saw the reason: `restart` (the gateway was
+being stopped, or had restarted with the work still open) or `engine`
+(the conversation's engine went away by itself). It is absent for every
+other end, and for an `ended` one whose reason was not seen (the engine
+stopped the work by itself; the gateway closed the engine for another
+reason; a list kept by an earlier version). On a task with both, `restart`
+is named. An app words it; an app that does not know the field shows the
+end as before.
 
 Finished tasks stay until the person begins a new Main session
 (`session.renew` on Main): then every finished task leaves at once

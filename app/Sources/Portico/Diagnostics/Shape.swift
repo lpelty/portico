@@ -68,6 +68,7 @@ extension EntryShape {
         case .filesCreated: return EntryShape(id: id, kind: .notice)
         case .agents: return EntryShape(id: id, kind: .agents)
         case .signinContinued: return EntryShape(id: id, kind: .signin)
+        case .mcpSignin: return EntryShape(id: id, kind: .card)
         }
     }
 

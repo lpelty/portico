@@ -506,6 +506,10 @@ struct GatewaySettingsTab: View {
                     .frame(minHeight: 80, maxHeight: 220)
                 }
             }
+            // v0.37 (PORT-169): where the gateway offers the switch.
+            if model.diagnosticsOffered {
+                DiagnosticsSection()
+            }
             // Moved here from General with clearer wording (v0.9 decision 7, AE2).
             SettingsSection(
                 "When \(model.brand.name) quits", footnote: Settings.QuitBehaviour.caption(brand: model.brand.name)
