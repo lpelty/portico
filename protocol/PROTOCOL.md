@@ -2403,7 +2403,10 @@ calls this until it has its answer. Answers `200` with `{"state":
 "waiting" | "answered" | "gone", "answer": <text or null>,
 "stop_requested": <bool>}`: `waiting` until the person answers; `answered`
 with what they said, handed out until the run's next report; `gone` when
-the question was replaced or the run has ended.
+the question was replaced, the run has ended, or the gateway knows no such
+run. The answer is the option the person chose or the words they typed.
+It is held in memory: an answer the run had not collected when the
+gateway restarted reads `gone`.
 
 ### `board.task` for a run — `BoardTaskRow` *(gateway → app)*
 The row of a run has no `chat`, no `thread`, and never `owner_closed`. It
@@ -2430,16 +2433,29 @@ Soonest first, then the jobs with no `next_run`, by name. A job whose
 
 ### `board.answer` — `BoardAnswer` *(app → gateway)*
 `task`, `where: "thread" | "main"`, `id`. The person will answer a run's
-question (a row with `can_answer`) in a new thread or in Main. The gateway
-puts the question in that conversation as a question card (`card.ask`),
-titled with the run's name, and the row then says `asked_in`. The person's
-answer on the card goes back to the run; no model turn is spent. If the
-card is cancelled before it is answered (its thread closed, Main renewed),
-the row says `can_answer` again and the run keeps waiting. Errors:
-`board.unknown` (no such task), `board.no_question` (it has no question
-open, or the question is already in a conversation), `thread.limit`
-(`thread` with no thread free; nothing is opened), `threads.off` (`thread`
-where the deployment has no threads).
+question (a row with `can_answer`) in a new thread or in Main (in
+`multiple` presentation, where there is no Main, the newest live
+conversation). The gateway puts the question in that conversation as a
+question card (`card.ask`, with no `tool_use_id`): one question, its
+`header` and the card's `title` the run's name, its `question` the run's
+`title`, its `detail?` the run's `detail`, its `options` the answers the
+run offered (the person may always type another). The row then says
+`asked_in`. For `thread`, the new thread's `chat.state idle` carries this
+`id`, then `chat.list`, as for a thread the person opened; the thread is
+empty but for the card, and stays open after it is answered. The person's
+answer on the card goes back to the run and the row returns to `working`;
+no model turn is spent and the conversation's agent is not involved. If
+the card closes any other way before it is answered (the person dismissed
+or skipped it, its thread closed, Main was renewed, nobody was attached
+for the card's hold), the row says `can_answer` again and the run keeps
+waiting. When the run ends or asks something else, the card is cancelled
+(`card.cancel`). Errors:
+`board.unknown` (no such task; also when the Board is off),
+`board.no_question` (it has no question open, the question is already in a
+conversation or on its way into one, or the task is a conversation's),
+`thread.limit` (`thread` with no thread free; nothing is opened),
+`threads.off` (`thread` where the deployment has no threads),
+`board.no_conversation` (no conversation is live to answer in).
 
 ### `board.earlier` — `BoardEarlier` *(app → gateway)*
 `cursor?`, `id`. Asks for one page (20) of the runs that have left the

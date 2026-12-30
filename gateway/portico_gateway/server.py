@@ -181,7 +181,7 @@ from .artifacts import (
     is_viewable,
     media_for,
 )
-from .cards import CardBroker
+from .cards import CardBroker, question_card
 from .chats import Chat, ChatRegistry, UnknownChat, title_from
 from .cc_version import PROMPT_CHANGED, CachedVersion
 from .config import MODELS_CAPABILITY, SPACES_CAPABILITY, Config, ConfigError, ConfigLayers, hello_for, read_config_layers, local_config_path, with_default_spaces
@@ -247,6 +247,7 @@ from .messages import (
     BOARD_CAPABILITY,
     BOARD2_CAPABILITY,
     MCP_PLUGINS_CAPABILITY,
+    BoardAnswer,
     BoardCleared,
     BoardEarlier,
     BoardEarlierRow,
@@ -257,6 +258,7 @@ from .messages import (
     BoardStop,
     BoardTaskChanged,
     BoardTaskRow,
+    RunAnswerRequest,
     RunAsk,
     RunReport,
     ScheduleReport,
@@ -717,6 +719,19 @@ def _hello_sent(conn: ServerConnection) -> bool:
 
 def _capabilities(conn: ServerConnection) -> frozenset[str]:
     return getattr(conn, _CAPABILITIES_ATTR, frozenset())
+
+
+def _answer_text(answer: CardAnswer) -> str | None:
+    """What the person answered on a one-question card, as text; none when it was cancelled, declined or left empty."""
+    body = answer.answer
+    if body.get("cancelled") is True or "declined" in body:
+        return None
+    answers = body.get("answers")
+    if not isinstance(answers, dict) or not answers:
+        return None
+    value = next(iter(answers.values()))
+    text = ", ".join(str(part) for part in value) if isinstance(value, list) else str(value)
+    return text.strip() or None
 
 
 async def _never() -> bool:
@@ -1379,6 +1394,14 @@ class GatewayServer:
         self._run_stops: dict[str, float] = {}
         # The waiting jobs as last sent to the app, so only a change is sent.
         self._schedule_sent: list[BoardJobRow] | None = None
+        # A run's question in a conversation: run -> (the conversation, the card's id) while that
+        # card is open, the runs whose question is being put in one now, and run -> (the
+        # question's id, what the person answered), handed to the run until its next report.
+        # None of it outlives the gateway: the card does not either, and the board puts the
+        # question back in no conversation when it loads.
+        self._run_cards: dict[str, tuple[int, str]] = {}
+        self._run_placing: set[str] = set()
+        self._run_answers: dict[str, tuple[str, str]] = {}
         self.board.thread_of = self._board_thread
         self.board_feed = BoardFeed(self.board)
         # Changes go out together, this long after the first of them.
@@ -1463,6 +1486,7 @@ class GatewayServer:
             ("PUT", "/v1/board/schedule"): self._board_schedule_put,
             ("GET", "/v1/board/schedule"): self._board_schedule_get,
             ("POST", "/v1/board/run"): self._board_run_post,
+            ("POST", "/v1/board/run/answer"): self._board_run_answer_post,
         }
         # v0.12: the agent's viewer tools. Until an app sends ``viewer.settings`` the
         # deployment's defaults apply; acts go only to apps that declared ``viewer.v1``.
@@ -1491,6 +1515,7 @@ class GatewayServer:
         self.register("idle.settings", self.on_idle_settings)
         self.register("board.stop", self.on_board_stop)
         self.register("board.earlier", self.on_board_earlier)
+        self.register("board.answer", self.on_board_answer)
         self.register("viewer.result", self.on_viewer_result)
         self.register("artifact.opened", self.on_artifact_opened)
         self.register("card.answer", self.on_card_answer)
@@ -2278,6 +2303,8 @@ class GatewayServer:
         task = self.board.run_task(run)
         if task is not None and task.state == "finished":
             raise ended
+        # The run has gone on: an answer it was being handed is not kept past its next report.
+        self._run_answers.pop(run, None)
         try:
             if task is None:
                 if report.pid is None or report.name is None or report.owner is None:
@@ -2322,7 +2349,151 @@ class GatewayServer:
         open_now = self.board.run_question(run)
         if open_now is not None and open_now[0] == ask.id:
             return
+        # A second question replaces the first: the first one's card, if it is in a conversation, goes.
+        await self._withdraw_run_card(run, "the run asked something else")
         self.board.run_asked(run, ask.id, ask.title, ask.detail, ts=_now(), options=list(ask.options))
+
+    async def _board_run_answer_post(self, request: HttpRequest) -> HttpResponse:
+        """``POST /v1/board/run/answer``: a run that asked calls this until it has its answer.
+
+        ``waiting`` while the question is open; ``answered`` with what the
+        person said, until the run's next report; ``gone`` when the question
+        was replaced, the run has ended, or there is no such run.
+        """
+        self._board_http(request)
+        asked: RunAnswerRequest = self._http_body(RunAnswerRequest, request)
+        kept = self._run_answers.get(asked.run)
+        open_now = self.board.run_question(asked.run)
+        if kept is not None and kept[0] == asked.ask:
+            state, answer = "answered", kept[1]
+        elif open_now is not None and open_now[0] == asked.ask:
+            state, answer = "waiting", None
+        else:
+            state, answer = "gone", None
+        return HttpResponse.json(
+            http.HTTPStatus.OK,
+            {"state": state, "answer": answer, "stop_requested": self.board.run_stop_requested_at(asked.run) is not None},
+        )
+
+    async def on_board_answer(self, msg: BoardAnswer, conn: ServerConnection) -> None:
+        """The person will answer a run's question in a new thread or in Main: put it there as a question card.
+
+        Checked here, done from a task (opening a thread waits its turn), so
+        the handler returns at once. The answers are the frames that follow:
+        for a thread, its ``chat.state idle`` with the request's ``id`` and
+        ``chat.list``; then ``card.ask`` in that conversation and the run's
+        ``board.task`` naming it in ``asked_in``.
+        """
+        task = self.board.task(msg.task) if self.config.board.enabled else None
+        if task is None:
+            raise ProtocolError("board.unknown", "that work is no longer on the Board")
+        question = self.board.run_question(task.run) if task.run is not None else None
+        if task.run is None or question is None or task.asked_in is not None or task.run in self._run_placing:
+            raise ProtocolError("board.no_question", "it has no question waiting to be put in a conversation")
+        if msg.where == "thread":
+            if not self.threads_on():
+                raise ProtocolError("threads.off", "this deployment has threads off")
+            if self.registry.free_slot(self.config.threads.max) is None:
+                # An app does not offer a thread at the limit; this is the guard. Nothing is opened.
+                raise ProtocolError("thread.limit", limit_message(self.config.threads.max))
+        main = self.registry.main()
+        if main is None:
+            raise ProtocolError("board.no_conversation", "there is no conversation to answer it in yet: start a session first")
+        self._run_placing.add(task.run)
+        self._spawn(self._answer_task(task.run, question[0], msg, main, conn), name=f"portico-run-answer-{task.run}")
+
+    async def _answer_task(self, run: str, ask: str, msg: BoardAnswer, main: Chat, conn: ServerConnection) -> None:
+        """Open the thread when one was asked for, put the question's card in the conversation, wait for its answer."""
+        try:
+            chat = main
+            if msg.where == "thread":
+                async with self._thread_lock:
+                    slot = self.registry.free_slot(self.config.threads.max)
+                    if slot is None:
+                        raise ProtocolError("thread.limit", limit_message(self.config.threads.max))
+                    if main.ended is not None:
+                        raise ProtocolError("board.no_conversation", "Main's session ended meanwhile; say again where to answer it")
+                    chat = await self._create_thread(main, None, slot, msg.id, conn)
+            elif main.ended is not None:
+                raise ProtocolError("board.no_conversation", "Main's session ended meanwhile; say again where to answer it")
+            task = self.board.run_task(run)
+            question = self.board.run_question(run)
+            if task is None or question is None or question[0] != ask or task.asked_in is not None:
+                # The run asked something else, or went, while a place was being made for this one.
+                raise ProtocolError("board.no_question", "that question is no longer waiting")
+            card = question_card(chat.number, [{
+                "question": question[1], "header": task.name, "detail": task.detail,
+                "options": [{"label": option, "description": ""} for option in task.options],
+            }])
+            self._run_cards[run] = (chat.number, card.id)
+            self.board.run_placed(run, chat.number)
+            self._board_changed()
+        except ProtocolError as e:
+            await self._send(conn, self.error(e.code, e.message, id=msg.id))
+            return
+        except Exception as e:
+            log.exception("board: putting run %s's question in a conversation failed", run)
+            await self._send(conn, self.error("gateway.error", f"board.answer failed: {e}", id=msg.id))
+            return
+        finally:
+            self._run_placing.discard(run)
+        await self._run_card(run, ask, chat, card)
+
+    async def _run_card(self, run: str, ask: str, chat: Chat, card: CardAsk) -> None:
+        """Ask ``card`` in ``chat`` and take what comes of it to the run.
+
+        The card is the gateway's own: no engine asked it and no model turn
+        is spent. Answered, the words are kept for the run and its task goes
+        back to working. Closed any other way (the person dismissed it, its
+        thread closed, Main was renewed, nobody was there), the question goes
+        back to no conversation and the Board offers Answer again. A card
+        withdrawn because the run ended or asked something else has nothing
+        left to put back.
+        """
+        mine = (chat.number, card.id)
+
+        async def send(to: Chat, frame: ServerMessage) -> ServerMessage:
+            stamped = await self._emit_card(to, frame)
+            if isinstance(frame, CardAsk) and self._run_cards.get(run) != mine:
+                # Withdrawn while the card was on its way out, before the broker had it to cancel:
+                # cancel it as soon as it does.
+                self._spawn(self._cancel_card(to, card.id, "the run no longer asks this"), name="portico-run-card-cancel")
+            return stamped
+
+        try:
+            answer = await self.cards.ask(chat, card, send)
+        finally:
+            withdrawn = self._run_cards.get(run) != mine
+            if not withdrawn:
+                del self._run_cards[run]
+        if chat.ended is None and chat.state == "waiting on you" and not self.cards.open_cards(chat):
+            # Nobody else puts the conversation back: no turn of its own was waiting on this card.
+            turn = self._runs.get(chat.number)
+            await self.set_state(chat, "working" if turn is not None and not turn.idle else "idle")
+        question = self.board.run_question(run)
+        if withdrawn or question is None or question[0] != ask:
+            return
+        said = _answer_text(answer)
+        if said is None:
+            self.board.run_placed(run, None)
+        else:
+            self._run_answers[run] = (ask, said)
+            self.board.run_answered(run, ask)
+        self._board_changed()
+
+    async def _cancel_card(self, chat: Chat, card_id: str, reason: str) -> None:
+        await self.cards.cancel(chat, card_id, reason, self.emit)
+
+    async def _withdraw_run_card(self, run: str, reason: str) -> None:
+        """Take away the card of ``run``'s question, if it is in a conversation (``card.cancel`` there)."""
+        placed = self._run_cards.pop(run, None)
+        if placed is None:
+            return
+        try:
+            chat = self.registry.get(placed[0])
+        except ProtocolError:
+            return
+        await self.cards.cancel(chat, placed[1], reason, self.emit)
 
     async def _watch_runs(self) -> None:
         """Look at every open run's process, again and again: a run ends when the gateway sees its process gone."""
@@ -2371,6 +2542,8 @@ class GatewayServer:
         """The gateway saw ``run``'s process gone: the run has ended, and what was kept for it is dropped."""
         self.board.run_gone(run, ts=_now())
         self._run_stops.pop(run, None)
+        self._run_answers.pop(run, None)
+        await self._withdraw_run_card(run, "the run ended")
 
     async def _stop_run(self, task: BoardTask) -> None:
         """Stop a run (``board.stop``): SIGTERM now, SIGKILL from the watch if it is still there later.
