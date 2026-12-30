@@ -946,8 +946,17 @@ def stop_targets(task: BoardTask, agent_id: str | None) -> list[str]:
     return targets
 
 
-def row(task: BoardTask, *, owner_closed: bool = False, engine_alive: bool = True) -> BoardTaskRow:
-    """``task`` in its wire form."""
+def row(
+    task: BoardTask, *, owner_closed: bool = False, engine_alive: bool = True, schedule_words: str | None = None
+) -> BoardTaskRow:
+    """``task`` in its wire form.
+
+    ``owner_closed`` and ``engine_alive`` are about the owning conversation,
+    so a run (v0.38) takes neither: it has no conversation to have ended, and
+    it can be stopped for as long as it is open. ``schedule_words`` is the
+    schedule of the job a run is a run of, in the deployment's words.
+    """
+    is_run = task.run is not None
     return BoardTaskRow(
         id=task.id,
         chat=task.chat,
@@ -955,19 +964,27 @@ def row(task: BoardTask, *, owner_closed: bool = False, engine_alive: bool = Tru
         state=task.state,
         started=task.started,
         thread=task.thread,
-        owner_closed=owner_closed,
+        owner_closed=owner_closed and not is_run,
         outcome=task.outcome,
         ended=task.ended,
         ended_why=task.ended_why,  # type: ignore[arg-type]
         line=task.line,
-        asks=list(task.asks),
+        # A run's question is not a card of any conversation until the person says where to answer it.
+        asks=[] if is_run else list(task.asks),
         counts=task.counts(),
         models=task.models(),
+        owner=task.owner,
+        job=task.job,
+        when=schedule_words if is_run else None,
+        detail=task.detail,
+        can_answer=is_run and bool(task.asks) and task.asked_in is None,
+        asked_in=task.asked_in,
+        can_stop=is_run and task.state != "finished",
         agents=[
             BoardAgentRow(
                 id=a.id, kind=a.kind, description=a.description, state=a.state, started=a.started, ended=a.ended,
                 agent_type=a.agent_type, step=a.step if a.open else None, model=a.model, parent=a.parent,
-                reason=a.reason, can_stop=engine_alive and stoppable(a),
+                reason=a.reason, can_stop=(engine_alive or is_run) and stoppable(a),
                 ended_why=a.ended_why if a.state == "ended" else None,  # type: ignore[arg-type]
             )
             for a in task.agents.values()

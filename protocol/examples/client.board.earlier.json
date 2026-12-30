@@ -1,0 +1,6 @@
+{
+  "before": "2026-12-22T15:04:10Z",
+  "id": "req-earlier",
+  "ts": "2026-10-27T12:00:00Z",
+  "type": "board.earlier"
+}

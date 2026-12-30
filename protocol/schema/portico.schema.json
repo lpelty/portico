@@ -1153,7 +1153,7 @@
     },
     "BoardAgentRow": {
       "additionalProperties": false,
-      "description": "One agent or process on a task (v0.36).\n\n``kind``: ``agent`` (a subagent), ``shell`` (a background command),\n``monitor``, or ``workflow`` (an agent of a workflow). ``state`` is\nobserved: ``working``; ``needs_you`` while a card of its own is open;\nthen one end: ``done``, ``failed`` (``reason`` says why, in a few words),\n``stopped`` (the person stopped it, or closed its conversation) or\n``ended`` (it ended without the person: its engine closed or crashed,\nthe gateway restarted, or the engine stopped it by itself). ``started``\nand ``ended`` are ISO 8601 UTC. ``description`` and ``step`` are labels\nfrom the agent or the engine. ``model`` only when the engine named it;\n``agent_type`` is the engine's name for a subagent's type. ``parent``\nis the ``id`` of the agent on this task that started it. ``can_stop``:\n``board.stop`` with this ``agent`` would be accepted.",
+      "description": "One agent or process on a task (v0.36).\n\n``kind``: ``agent`` (a subagent), ``shell`` (a background command),\n``monitor``, ``workflow`` (an agent of a workflow), or ``run`` (v0.38: a\ndeployment's run, the one row on its task). ``state`` is\nobserved: ``working``; ``needs_you`` while a card of its own is open;\nthen one end: ``done``, ``failed`` (``reason`` says why, in a few words),\n``stopped`` (the person stopped it, or closed its conversation) or\n``ended`` (it ended without the person: its engine closed or crashed,\nthe gateway restarted, or the engine stopped it by itself). ``started``\nand ``ended`` are ISO 8601 UTC. ``description`` and ``step`` are labels\nfrom the agent or the engine. ``model`` only when the engine named it;\n``agent_type`` is the engine's name for a subagent's type. ``parent``\nis the ``id`` of the agent on this task that started it. ``can_stop``:\n``board.stop`` with this ``agent`` would be accepted.",
       "properties": {
         "agent_type": {
           "anyOf": [
@@ -1213,7 +1213,8 @@
             "agent",
             "shell",
             "monitor",
-            "workflow"
+            "workflow",
+            "run"
           ],
           "title": "Kind",
           "type": "string"
@@ -1293,6 +1294,77 @@
       "title": "BoardAgentRow",
       "type": "object"
     },
+    "BoardAnswer": {
+      "additionalProperties": false,
+      "description": "v0.38 (``board.v2``): the person will answer a run's question, in a new thread or in Main.\n\n``task`` is a run's task whose row has ``can_answer``. The gateway puts\nthe question in that conversation as a question card; the row then names\nit in ``asked_in``. Errors: ``board.unknown`` (no such task),\n``board.no_question`` (it has no question, or its question is already in\na conversation), ``thread.limit`` (``thread`` with no thread free; nothing\nis opened), ``threads.off`` (``thread`` where the deployment has no threads).",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "task": {
+          "title": "Task",
+          "type": "string"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "board.answer",
+          "default": "board.answer",
+          "title": "Type",
+          "type": "string"
+        },
+        "where": {
+          "enum": [
+            "thread",
+            "main"
+          ],
+          "title": "Where",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "task",
+        "where"
+      ],
+      "title": "BoardAnswer",
+      "type": "object"
+    },
     "BoardCleared": {
       "additionalProperties": false,
       "description": "v0.36 (``board.v1``): these tasks left the Board (the person began a new Main session).",
@@ -1356,6 +1428,317 @@
         "ts"
       ],
       "title": "BoardCleared",
+      "type": "object"
+    },
+    "BoardEarlier": {
+      "additionalProperties": false,
+      "description": "v0.38 (``board.v2``): ask for one page of the runs that have left the Board, newest first.\n\n``before`` is the ``ended`` of the last row the app has; without it the\npage starts at the newest. Answered by ``board.history`` with this ``id``.",
+      "properties": {
+        "before": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Before"
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "board.earlier",
+          "default": "board.earlier",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "BoardEarlier",
+      "type": "object"
+    },
+    "BoardEarlierRow": {
+      "additionalProperties": false,
+      "description": "v0.38: one finished run that has left the Board. ``reason`` is why it failed, in a few words.",
+      "properties": {
+        "ended": {
+          "title": "Ended",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "done",
+            "failed",
+            "stopped",
+            "ended"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "started": {
+          "title": "Started",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "owner",
+        "outcome",
+        "started",
+        "ended"
+      ],
+      "title": "BoardEarlierRow",
+      "type": "object"
+    },
+    "BoardHistory": {
+      "additionalProperties": false,
+      "description": "v0.38 (``board.v2``): one page of earlier runs, newest first, in answer to ``board.earlier`` (with its ``id``).\n\n``more``: there are older ones; ask again with ``before`` the last row's ``ended``.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "more": {
+          "default": false,
+          "title": "More",
+          "type": "boolean"
+        },
+        "runs": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BoardEarlierRow"
+          },
+          "title": "Runs",
+          "type": "array"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "board.history",
+          "default": "board.history",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "BoardHistory",
+      "type": "object"
+    },
+    "BoardJobRow": {
+      "additionalProperties": false,
+      "description": "v0.38: one piece of scheduled work, as the deployment described it.\n\n``next_run`` is an ISO 8601 UTC instant, ``when`` the deployment's own\nwords for the schedule (\"Weekdays 7:00 AM\"); a job has at least one of\nthem. Every field is a label: the gateway runs nothing from this list.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "next_run": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Next Run"
+        },
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "When"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "owner"
+      ],
+      "title": "BoardJobRow",
+      "type": "object"
+    },
+    "BoardSchedule": {
+      "additionalProperties": false,
+      "description": "v0.38 (``board.v2``): the scheduled work waiting to run, whole; it replaces what the app holds.\n\nSent after ``board.snapshot`` and whenever the list changes. A job with a\nrun on the Board now is left out until that run leaves. Soonest first,\nthen the jobs with no ``next_run``, by name. Not stamped: a reading.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "jobs": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BoardJobRow"
+          },
+          "title": "Jobs",
+          "type": "array"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "board.schedule",
+          "default": "board.schedule",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "BoardSchedule",
       "type": "object"
     },
     "BoardSnapshot": {
@@ -1569,7 +1952,7 @@
     },
     "BoardTaskRow": {
       "additionalProperties": false,
-      "description": "One task on the Board (v0.36): a piece of work a conversation handed off.\n\n``chat`` is the conversation that owns it (Main or a thread); ``thread``\nis that thread's number, absent for Main (it stays after the thread\ncloses, when ``chat`` no longer says); ``owner_closed`` when that conversation has ended (its number may be in\nuse again by a newer thread). ``state``: ``needs_you`` while any agent on\nit has a card open, else ``working`` while any has not ended, else\n``finished`` with ``outcome`` (``failed`` if any agent failed, else\n``stopped`` if the person stopped any, else ``ended``, else ``done``).\n``line`` is one line of what is happening: what is asked, the latest\nstep, or why it failed. ``asks`` are the open cards' ids, to be answered\nin the conversation. ``counts`` has the number of agents in each state\n(states with none are left out); ``models`` the models named.",
+      "description": "One task on the Board (v0.36): a piece of work a conversation handed off.\n\n``chat`` is the conversation that owns it (Main or a thread); ``thread``\nis that thread's number, absent for Main (it stays after the thread\ncloses, when ``chat`` no longer says); ``owner_closed`` when that conversation has ended (its number may be in\nuse again by a newer thread). ``state``: ``needs_you`` while any agent on\nit has a card open, else ``working`` while any has not ended, else\n``finished`` with ``outcome`` (``failed`` if any agent failed, else\n``stopped`` if the person stopped any, else ``ended``, else ``done``).\n``line`` is one line of what is happening: what is asked, the latest\nstep, or why it failed. ``asks`` are the open cards' ids, to be answered\nin the conversation. ``counts`` has the number of agents in each state\n(states with none are left out); ``models`` the models named.\n\nv0.38 (``board.v2``): a task with no ``chat`` is a **run**, work a\ndeployment started outside any conversation. It has one agent, of kind\n``run``; it is ``working`` while the gateway finds its process alive and\n``finished`` when it does not, whatever the run reported. ``owner`` is\nthe name of the agent it runs as, ``job`` the scheduled job it is a run\nof, and ``when`` that job's schedule in the deployment's words; all\nthree are labels. While it asks, ``line`` is the question and ``detail``\nits longer text; ``can_answer`` says the question is in no conversation\nyet (``board.answer`` puts it in one) and ``asked_in`` names the\nconversation it is in once it is. A run's question is never among\n``asks``. ``can_stop``: ``board.stop`` for this task would be accepted\n(a run only; a conversation's work is stopped by its agents' own\n``can_stop``).",
       "properties": {
         "agents": {
           "default": [],
@@ -1579,6 +1962,18 @@
           "title": "Agents",
           "type": "array"
         },
+        "asked_in": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asked In"
+        },
         "asks": {
           "default": [],
           "items": {
@@ -1587,9 +1982,27 @@
           "title": "Asks",
           "type": "array"
         },
+        "can_answer": {
+          "default": false,
+          "title": "Can Answer",
+          "type": "boolean"
+        },
+        "can_stop": {
+          "default": false,
+          "title": "Can Stop",
+          "type": "boolean"
+        },
         "chat": {
-          "title": "Chat",
-          "type": "integer"
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
         },
         "counts": {
           "additionalProperties": {
@@ -1598,6 +2011,18 @@
           "default": {},
           "title": "Counts",
           "type": "object"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
         },
         "ended": {
           "anyOf": [
@@ -1630,6 +2055,18 @@
         "id": {
           "title": "Id",
           "type": "string"
+        },
+        "job": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Job"
         },
         "line": {
           "anyOf": [
@@ -1673,6 +2110,18 @@
           "default": null,
           "title": "Outcome"
         },
+        "owner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner"
+        },
         "owner_closed": {
           "default": false,
           "title": "Owner Closed",
@@ -1702,11 +2151,22 @@
           ],
           "default": null,
           "title": "Thread"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "When"
         }
       },
       "required": [
         "id",
-        "chat",
         "name",
         "state",
         "started"
@@ -3540,6 +4000,12 @@
         },
         {
           "$ref": "#/$defs/BoardStop"
+        },
+        {
+          "$ref": "#/$defs/BoardAnswer"
+        },
+        {
+          "$ref": "#/$defs/BoardEarlier"
         },
         {
           "$ref": "#/$defs/ViewerResult"
@@ -8023,6 +8489,12 @@
         },
         {
           "$ref": "#/$defs/BoardCleared"
+        },
+        {
+          "$ref": "#/$defs/BoardSchedule"
+        },
+        {
+          "$ref": "#/$defs/BoardHistory"
         },
         {
           "$ref": "#/$defs/ChatCompacted"

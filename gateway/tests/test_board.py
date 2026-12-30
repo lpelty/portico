@@ -831,3 +831,142 @@ def test_main_renewal_clears_finished_runs_and_not_working_ones() -> None:
     assert [t.id for t in b.tasks()] == [working_run_id]
     b.run_started("r1", name="Inbox triage", owner="Main", process=REF, job="inbox", line=None, ts=T2)  # its id is free again
     assert b.task("run-r1").state == "working"  # type: ignore[union-attr]
+
+
+# --- v0.38 (PORT-150): board.v2, a run and the schedule on the wire ---------------
+
+from pydantic import ValidationError  # noqa: E402
+
+from portico_gateway.messages import (  # noqa: E402
+    BOARD2_CAPABILITY, BoardAnswer, BoardEarlier, BoardEarlierRow, BoardHistory, BoardJobRow, BoardSchedule,
+    BoardTaskChanged, JobReport, RunAnswerRequest, RunAsk, RunReport, ScheduleReport, dump, parse_client, parse_server,
+)
+
+
+def test_a_runs_row_has_no_chat_and_names_its_owner() -> None:
+    b = run_board(name="Weekly metrics", owner="Metrics agent", job="metrics")
+    r = row(only(b), schedule_words="Weekdays 7:00 AM")
+    assert r.chat is None and r.owner == "Metrics agent" and r.when == "Weekdays 7:00 AM" and r.agents[0].kind == "run"
+    assert (r.id, r.name, r.job, r.state, r.line, r.thread) == ("run-r1", "Weekly metrics", "metrics", "working", "Reading 40 messages", None)
+    assert row(only(b)).when is None
+    wire = dump(BoardTaskChanged(ts=T0, task=r))
+    assert '"chat"' not in wire and parse_server(wire).task == r  # type: ignore[union-attr]
+
+
+def test_a_run_has_no_conversation_to_be_closed_or_without_an_engine() -> None:
+    b = run_board()
+    r = row(only(b), owner_closed=True, engine_alive=False)  # what the gateway finds for a chat that is not there
+    assert r.owner_closed is False and r.can_stop and r.agents[0].can_stop
+
+
+def test_can_answer_only_while_the_question_is_in_no_conversation() -> None:
+    b = run_board()
+    asking = only(b)
+    assert not row(asking).can_answer and row(asking).detail is None
+    b.run_asked("r1", "a1", "Needs you to sign in to the survey tool", "Open the tool and sign in, then say done.", ts=T1)
+    r = row(asking)
+    assert r.can_answer and r.asked_in is None and r.state == "needs_you"
+    assert (r.line, r.detail) == ("Needs you to sign in to the survey tool", "Open the tool and sign in, then say done.")
+    assert r.asks == []  # a run's question is no conversation's card: nothing there names it
+    b.run_placed("r1", 3)
+    assert not row(asking).can_answer and row(asking).asked_in == 3
+    b.run_placed("r1", None)
+    assert row(asking).can_answer
+    b.run_answered("r1", "a1")
+    assert not row(asking).can_answer and row(asking).detail is None
+
+
+def test_a_working_run_can_be_stopped_and_a_finished_one_cannot() -> None:
+    b = run_board()
+    task = only(b)
+    assert row(task).can_stop and stop_targets(task, None) == ["run-r1"]
+    b.run_asked("r1", "a1", "Sign in?", None, ts=T1)
+    assert row(task).can_stop  # asking, it is still running
+    b.run_gone("r1", ts=T2)
+    r = row(task)
+    assert not r.can_stop and not r.agents[0].can_stop and not r.can_answer and stop_targets(task, None) == []
+    assert (r.outcome, r.line, r.ended) == ("failed", "ended without saying why", T2)
+
+
+def test_a_conversations_row_is_as_it_was() -> None:
+    b = board()
+    b.started(1, 3, "a1", "Compare pricing pages", "agent", ts=T0)
+    b.asked(1, "card-1", "Allow?", "a1", ts=T0)
+    r = row(only(b), schedule_words="never for a conversation's work")
+    assert (r.chat, r.asks, r.owner, r.job, r.when, r.detail, r.asked_in) == (1, ["card-1"], None, None, None, None, None)
+    assert not r.can_answer and not r.can_stop  # its agents are stopped one by one, or all, through its engine
+    assert r.agents[0].can_stop and not row(only(b), engine_alive=False).agents[0].can_stop
+
+
+def test_a_job_report_needs_a_time_or_words() -> None:
+    with pytest.raises(ValidationError):
+        JobReport(id="x", name="X", owner="Main")
+    assert JobReport(id="x", name="X", owner="Main", when="Weekdays 7:00 AM").next_run is None
+    job = JobReport(id="x", name="X", owner="Main", next_run="2026-12-24T07:00:00-08:00")
+    assert job.next_run == "2026-12-24T15:00:00Z"  # kept as UTC, as every instant a deployment sends
+    with pytest.raises(ValidationError):
+        JobReport(id="x", name="X", owner="Main", next_run="tomorrow morning")
+    with pytest.raises(ValidationError):
+        JobReport(id="x", name="X", owner="Main", next_run="2026-12-24T07:00:00")  # no offset
+
+
+def test_a_schedule_report_holds_200_jobs_each_id_once() -> None:
+    def jobs(n: int) -> list[dict[str, str]]:
+        return [{"id": f"j{i}", "name": f"Job {i}", "owner": "Main", "when": "Daily"} for i in range(n)]
+
+    assert len(ScheduleReport.model_validate({"jobs": jobs(200)}).jobs) == 200
+    assert ScheduleReport.model_validate({"jobs": []}).jobs == []
+    with pytest.raises(ValidationError):
+        ScheduleReport.model_validate({"jobs": jobs(201)})
+    with pytest.raises(ValidationError):
+        ScheduleReport.model_validate({"jobs": [*jobs(2), jobs(1)[0]]})
+    with pytest.raises(ValidationError):
+        ScheduleReport.model_validate({"jobs": jobs(1), "state": "working"})  # nothing but labels is taken
+
+
+def test_a_run_id_is_plain() -> None:
+    for bad in ("../x", "", "a b", "x/y", ".hidden", "x" * 101, "r1\n"):
+        with pytest.raises(ValidationError):
+            RunReport(run=bad)
+        with pytest.raises(ValidationError):
+            JobReport(id=bad, name="X", owner="Main", when="Daily")
+        with pytest.raises(ValidationError):
+            RunAnswerRequest(run="r1", ask=bad)
+    assert RunReport(run="inbox-2026.12.23_07").run == "inbox-2026.12.23_07"
+    assert RunReport(run="x" * 100).pid is None
+
+
+def test_a_run_report_takes_labels_and_no_state() -> None:
+    report = RunReport.model_validate({
+        "run": "r1", "name": "Inbox triage", "owner": "Main", "pid": 4242, "job": "inbox", "line": "Reading",
+        "outcome": "failed", "reason": "the source site was down",
+        "ask": {"id": "a1", "title": "Sign in?", "detail": "Then say done.", "options": ["Done", "Skip it"]},
+    })
+    assert report.ask == RunAsk(id="a1", title="Sign in?", detail="Then say done.", options=["Done", "Skip it"])
+    for extra in ({"state": "finished"}, {"started": "Wed Dec 23 10:00:00 2026"}, {"outcome": "stopped"}, {"pid": "4242"}, {"pid": 0}):
+        with pytest.raises(ValidationError):
+            RunReport.model_validate({"run": "r1", **extra})
+    for ask in (
+        {"id": "a1", "title": "x" * 121},
+        {"id": "a1", "title": ""},
+        {"id": "a1", "title": "Sign in?", "detail": "x" * 2001},
+        {"id": "a1", "title": "Sign in?", "options": ["1", "2", "3", "4", "5"]},
+    ):
+        with pytest.raises(ValidationError):
+            RunAsk.model_validate(ask)
+
+
+def test_the_new_frames_parse_in_their_direction() -> None:
+    assert BOARD2_CAPABILITY == "board.v2"
+    answer = parse_client('{"type":"board.answer","ts":"%s","id":"req-1","task":"run-r1","where":"thread"}' % T0)
+    assert isinstance(answer, BoardAnswer) and (answer.task, answer.where) == ("run-r1", "thread")
+    earlier = parse_client('{"type":"board.earlier","ts":"%s"}' % T0)
+    assert isinstance(earlier, BoardEarlier) and earlier.before is None
+    schedule = BoardSchedule(ts=T0, jobs=[BoardJobRow(id="inbox", name="Inbox triage", owner="Main", when="Weekdays 7:00 AM")])
+    assert parse_server(dump(schedule)) == schedule
+    history = BoardHistory(ts=T0, more=False, runs=[
+        BoardEarlierRow(id="run-r1", name="Inbox triage", owner="Main", outcome="done", started=T0, ended=T1),
+    ])
+    assert parse_server(dump(history)) == history
+    with pytest.raises(ValidationError):
+        BoardAnswer(ts=T0, task="run-r1", where="elsewhere")  # type: ignore[arg-type]

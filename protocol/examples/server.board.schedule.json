@@ -1,0 +1,25 @@
+{
+  "jobs": [
+    {
+      "id": "inbox",
+      "name": "Inbox triage",
+      "next_run": "2026-12-24T15:00:00Z",
+      "owner": "Main",
+      "when": "Weekdays 7:00 AM"
+    },
+    {
+      "id": "metrics",
+      "name": "Weekly metrics",
+      "next_run": "2026-12-28T16:00:00Z",
+      "owner": "Metrics agent"
+    },
+    {
+      "id": "tidy",
+      "name": "Tidy the downloads folder",
+      "owner": "Main",
+      "when": "When the disk is nearly full"
+    }
+  ],
+  "ts": "2026-10-27T12:00:00Z",
+  "type": "board.schedule"
+}

@@ -15,7 +15,7 @@ import json
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PrivateAttr, TypeAdapter, ValidationError, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PrivateAttr, TypeAdapter, ValidationError, field_validator, model_validator
 from pydantic.json_schema import models_json_schema
 
 PROTOCOL_VERSION = 1
@@ -56,6 +56,10 @@ SPEND_CAPABILITY = "spend.v1"
 IDLE_CAPABILITY = "idle.v1"
 # v0.36: the app shows the Board (``board.snapshot``, ``board.task``, ``board.cleared``) and sends ``board.stop``.
 BOARD_CAPABILITY = "board.v1"
+# v0.38: the app also shows work no conversation owns: a deployment's runs (a ``board.task`` with no
+# ``chat``) and its schedule (``board.schedule``), and sends ``board.answer`` and ``board.earlier``.
+# An app that lists ``board.v1`` alone is sent no such task and none of those frames.
+BOARD2_CAPABILITY = "board.v2"
 # v0.36.3: the app knows the ``plugin`` group of ``mcp.servers``; any other app is sent the list without those rows.
 MCP_PLUGINS_CAPABILITY = "mcp.plugins.v1"
 # v0.37: Settings turns diagnostics on and off, deletes the record and adds to a capture.
@@ -751,6 +755,33 @@ class BoardStop(Envelope):
     agent: str | None = None
 
 
+class BoardAnswer(Envelope):
+    """v0.38 (``board.v2``): the person will answer a run's question, in a new thread or in Main.
+
+    ``task`` is a run's task whose row has ``can_answer``. The gateway puts
+    the question in that conversation as a question card; the row then names
+    it in ``asked_in``. Errors: ``board.unknown`` (no such task),
+    ``board.no_question`` (it has no question, or its question is already in
+    a conversation), ``thread.limit`` (``thread`` with no thread free; nothing
+    is opened), ``threads.off`` (``thread`` where the deployment has no threads).
+    """
+
+    type: Literal["board.answer"] = "board.answer"
+    task: str
+    where: Literal["thread", "main"]
+
+
+class BoardEarlier(Envelope):
+    """v0.38 (``board.v2``): ask for one page of the runs that have left the Board, newest first.
+
+    ``before`` is the ``ended`` of the last row the app has; without it the
+    page starts at the newest. Answered by ``board.history`` with this ``id``.
+    """
+
+    type: Literal["board.earlier"] = "board.earlier"
+    before: str | None = None
+
+
 class IdleSettings(Envelope):
     """v0.35: the person's switch for summarizing long conversations while idle. Answered by ``idle.state``."""
 
@@ -1393,7 +1424,8 @@ class SpendSummary(Envelope):
     as_of: str | None = None
 
 
-BoardAgentKind = Literal["agent", "shell", "monitor", "workflow"]
+# ``run`` (v0.38): a deployment's run outside a conversation; sent only to an app with ``board.v2``.
+BoardAgentKind = Literal["agent", "shell", "monitor", "workflow", "run"]
 BoardAgentState = Literal["needs_you", "working", "done", "failed", "stopped", "ended"]
 BoardTaskState = Literal["needs_you", "working", "finished"]
 BoardOutcome = Literal["done", "failed", "stopped", "ended"]
@@ -1403,7 +1435,8 @@ class BoardAgentRow(Strict):
     """One agent or process on a task (v0.36).
 
     ``kind``: ``agent`` (a subagent), ``shell`` (a background command),
-    ``monitor``, or ``workflow`` (an agent of a workflow). ``state`` is
+    ``monitor``, ``workflow`` (an agent of a workflow), or ``run`` (v0.38: a
+    deployment's run, the one row on its task). ``state`` is
     observed: ``working``; ``needs_you`` while a card of its own is open;
     then one end: ``done``, ``failed`` (``reason`` says why, in a few words),
     ``stopped`` (the person stopped it, or closed its conversation) or
@@ -1447,10 +1480,24 @@ class BoardTaskRow(Strict):
     step, or why it failed. ``asks`` are the open cards' ids, to be answered
     in the conversation. ``counts`` has the number of agents in each state
     (states with none are left out); ``models`` the models named.
+
+    v0.38 (``board.v2``): a task with no ``chat`` is a **run**, work a
+    deployment started outside any conversation. It has one agent, of kind
+    ``run``; it is ``working`` while the gateway finds its process alive and
+    ``finished`` when it does not, whatever the run reported. ``owner`` is
+    the name of the agent it runs as, ``job`` the scheduled job it is a run
+    of, and ``when`` that job's schedule in the deployment's words; all
+    three are labels. While it asks, ``line`` is the question and ``detail``
+    its longer text; ``can_answer`` says the question is in no conversation
+    yet (``board.answer`` puts it in one) and ``asked_in`` names the
+    conversation it is in once it is. A run's question is never among
+    ``asks``. ``can_stop``: ``board.stop`` for this task would be accepted
+    (a run only; a conversation's work is stopped by its agents' own
+    ``can_stop``).
     """
 
     id: str
-    chat: int
+    chat: int | None = None
     name: str
     state: BoardTaskState
     started: str
@@ -1465,6 +1512,14 @@ class BoardTaskRow(Strict):
     counts: dict[str, int] = {}
     models: list[str] = []
     agents: list[BoardAgentRow] = []
+    # v0.38, a run's (see above).
+    owner: str | None = None
+    job: str | None = None
+    when: str | None = None
+    detail: str | None = None
+    can_answer: bool = False
+    asked_in: int | None = None
+    can_stop: bool = False
 
 
 class BoardSnapshot(Envelope):
@@ -1491,6 +1546,141 @@ class BoardCleared(Envelope):
 
     type: Literal["board.cleared"] = "board.cleared"
     tasks: list[str] = []
+
+
+class BoardJobRow(Strict):
+    """v0.38: one piece of scheduled work, as the deployment described it.
+
+    ``next_run`` is an ISO 8601 UTC instant, ``when`` the deployment's own
+    words for the schedule ("Weekdays 7:00 AM"); a job has at least one of
+    them. Every field is a label: the gateway runs nothing from this list.
+    """
+
+    id: str
+    name: str
+    owner: str
+    next_run: str | None = None
+    when: str | None = None
+
+
+class BoardSchedule(Envelope):
+    """v0.38 (``board.v2``): the scheduled work waiting to run, whole; it replaces what the app holds.
+
+    Sent after ``board.snapshot`` and whenever the list changes. A job with a
+    run on the Board now is left out until that run leaves. Soonest first,
+    then the jobs with no ``next_run``, by name. Not stamped: a reading.
+    """
+
+    type: Literal["board.schedule"] = "board.schedule"
+    jobs: list[BoardJobRow] = []
+
+
+class BoardEarlierRow(Strict):
+    """v0.38: one finished run that has left the Board. ``reason`` is why it failed, in a few words."""
+
+    id: str
+    name: str
+    owner: str
+    outcome: BoardOutcome
+    reason: str | None = None
+    started: str
+    ended: str
+
+
+class BoardHistory(Envelope):
+    """v0.38 (``board.v2``): one page of earlier runs, newest first, in answer to ``board.earlier`` (with its ``id``).
+
+    ``more``: there are older ones; ask again with ``before`` the last row's ``ended``.
+    """
+
+    type: Literal["board.history"] = "board.history"
+    runs: list[BoardEarlierRow] = []
+    more: bool = False
+
+
+# --- v0.38: what a deployment reports of its scheduled work and its runs (HTTP bodies) ---
+
+# An id a deployment chooses for a job, a run or a question: 1 to 100 plain characters, the first a letter or a digit.
+ReportId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")]
+# A name shown on a card, as given.
+ReportLabel = Annotated[str, Field(min_length=1, max_length=120)]
+# A line of what is happening, or why a run failed: the Board shows its first line, shortened.
+ReportLine = Annotated[str, Field(max_length=2000)]
+# The most jobs one schedule holds.
+SCHEDULE_LIMIT = 200
+
+
+class JobReport(Strict):
+    """v0.38: one scheduled job in the body of ``PUT /v1/board/schedule``.
+
+    ``next_run`` is the instant it next runs (ISO 8601 with its offset, kept
+    as UTC to the second); ``when`` is the schedule in the deployment's own
+    words. At least one of the two.
+    """
+
+    id: ReportId
+    name: ReportLabel
+    owner: ReportLabel
+    next_run: Annotated[str, BeforeValidator(_instant)] | None = None
+    when: ReportLabel | None = None
+
+    @model_validator(mode="after")
+    def _a_time_or_words(self) -> JobReport:
+        if self.next_run is None and self.when is None:
+            raise ValueError("a job needs a time or words: next_run or when")
+        return self
+
+
+class ScheduleReport(Strict):
+    """v0.38: the body of ``PUT /v1/board/schedule``: every scheduled job the deployment wants shown, each id once."""
+
+    jobs: list[JobReport] = Field(max_length=SCHEDULE_LIMIT)
+
+    @field_validator("jobs")
+    @classmethod
+    def _each_id_once(cls, value: list[JobReport]) -> list[JobReport]:
+        if len({job.id for job in value}) != len(value):
+            raise ValueError("each job id may appear once")
+        return value
+
+
+class RunAsk(Strict):
+    """v0.38: a question a run asks the person. ``options`` are answers to offer; the person may always type another."""
+
+    id: ReportId
+    title: ReportLabel
+    detail: str | None = Field(default=None, max_length=2000)
+    options: list[ReportLabel] = Field(default=[], max_length=4)
+
+
+class RunReport(Strict):
+    """v0.38: the body of ``POST /v1/board/run``: what a deployment says of one run.
+
+    The first report of a ``run`` carries ``pid`` (the process that is the
+    run, alive for the whole of it), ``name`` and ``owner``, and may name its
+    ``job``. Later ones carry what changed: ``line`` (what it is doing),
+    ``outcome`` with ``reason`` (how it is about to end, said before it
+    exits), ``ask`` (a question for the person). Every field is a label.
+    None of them moves the card: the gateway reads the process's start time
+    itself and decides every state by looking at that process.
+    """
+
+    run: ReportId
+    name: ReportLabel | None = None
+    owner: ReportLabel | None = None
+    pid: int | None = Field(default=None, strict=True, ge=1, le=2**31 - 1)
+    job: ReportId | None = None
+    line: ReportLine | None = None
+    outcome: Literal["done", "failed"] | None = None
+    reason: ReportLine | None = None
+    ask: RunAsk | None = None
+
+
+class RunAnswerRequest(Strict):
+    """v0.38: the body of ``POST /v1/board/run/answer``: a run asks whether its question ``ask`` has been answered."""
+
+    run: ReportId
+    ask: ReportId
 
 
 class IdleState(Envelope):
@@ -2411,6 +2601,8 @@ CLIENT_TYPES: tuple[type[Envelope], ...] = (
     SpendSettings,
     IdleSettings,
     BoardStop,
+    BoardAnswer,
+    BoardEarlier,
     ViewerResult,
     SpaceRefresh,
     SpaceAct,
@@ -2491,6 +2683,8 @@ SERVER_TYPES: tuple[type[Envelope], ...] = (
     BoardSnapshot,
     BoardTaskChanged,
     BoardCleared,
+    BoardSchedule,
+    BoardHistory,
     ChatCompacted,
     SessionRenewed,
     FilesResults,
@@ -2564,6 +2758,29 @@ _BOARD_TASK = BoardTaskRow(
             started="2026-12-23T10:00:00Z", ended="2026-12-23T10:02:10Z", agent_type="general-purpose",
         ),
     ],
+)
+
+
+# v0.38: a run that is asking, its question in no conversation yet.
+_BOARD_RUN = BoardTaskRow(
+    id="run-inbox-2026-12-23",
+    name="Inbox triage",
+    state="needs_you",
+    started="2026-12-23T15:00:00Z",
+    line="Needs you to sign in to the survey tool",
+    counts={"needs_you": 1},
+    agents=[
+        BoardAgentRow(
+            id="run-inbox-2026-12-23", kind="run", description="Inbox triage", state="needs_you",
+            started="2026-12-23T15:00:00Z", step="Reading 40 messages", can_stop=True,
+        ),
+    ],
+    owner="Main",
+    job="inbox",
+    when="Weekdays 7:00 AM",
+    detail="Open the survey tool and sign in, then say done.",
+    can_answer=True,
+    can_stop=True,
 )
 
 
@@ -2742,6 +2959,8 @@ def example_messages() -> dict[str, BaseModel]:
         SpendSettings(ts=_TS, enabled=True),
         IdleSettings(ts=_TS, id="req-idle", enabled=False),
         BoardStop(ts=_TS, id="req-stop", task="1:t:14", agent="a9b611506c4b343bd"),
+        BoardAnswer(ts=_TS, id="req-answer", task="run-inbox-2026-12-23", where="thread"),
+        BoardEarlier(ts=_TS, id="req-earlier", before="2026-12-22T15:04:10Z"),
         SpaceRefresh(ts=_TS, id="meeting-prep"),
         SpaceAct(ts=_TS, id="meeting-prep", action="mark-done", item="task-3"),
         SpaceRename(ts=_TS, id="meeting-prep", title="Prep for Priya"),
@@ -2921,6 +3140,29 @@ def example_messages() -> dict[str, BaseModel]:
         BoardSnapshot(ts=_TS, tasks=[_BOARD_TASK], view="tasks"),
         BoardTaskChanged(ts=_TS, task=_BOARD_TASK),
         BoardCleared(ts=_TS, tasks=["1:t:9", "2:w:wf-3"]),
+        BoardSchedule(
+            ts=_TS,
+            jobs=[
+                BoardJobRow(id="inbox", name="Inbox triage", owner="Main", next_run="2026-12-24T15:00:00Z", when="Weekdays 7:00 AM"),
+                BoardJobRow(id="metrics", name="Weekly metrics", owner="Metrics agent", next_run="2026-12-28T16:00:00Z"),
+                BoardJobRow(id="tidy", name="Tidy the downloads folder", owner="Main", when="When the disk is nearly full"),
+            ],
+        ),
+        BoardHistory(
+            ts=_TS,
+            id="req-earlier",
+            runs=[
+                BoardEarlierRow(
+                    id="run-inbox-2026-12-22", name="Inbox triage", owner="Main", outcome="done",
+                    started="2026-12-22T15:00:00Z", ended="2026-12-22T15:03:40Z",
+                ),
+                BoardEarlierRow(
+                    id="run-metrics-2026-12-21", name="Weekly metrics", owner="Metrics agent", outcome="failed",
+                    reason="the source site was down", started="2026-12-21T16:00:00Z", ended="2026-12-21T16:00:12Z",
+                ),
+            ],
+            more=True,
+        ),
         ChatCompacted(ts=_TS, chat=1, seq=52, trigger="auto"),
         SessionRenewed(
             ts=_TS,
@@ -3287,6 +3529,8 @@ def example_messages() -> dict[str, BaseModel]:
 def example_variants() -> dict[str, BaseModel]:
     """Another shape of a type that already has its example, keyed ``<direction>.<type>.<variant>``."""
     return {
+        # v0.38 (PORT-150): a run outside a conversation, as an app with ``board.v2`` is sent it.
+        "server.board.task.run": BoardTaskChanged(ts=_TS, task=_BOARD_RUN),
         # v0.26 (review L5, L8): the note where a turn carried on after a sign-in.
         "server.chat.notice.signin-continued": ChatNotice(
             ts=_TS, chat=1, seq=54, text="Continued after sign-in", kind="signin.continued"

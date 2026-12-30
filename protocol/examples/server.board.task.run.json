@@ -1,0 +1,34 @@
+{
+  "task": {
+    "agents": [
+      {
+        "can_stop": true,
+        "description": "Inbox triage",
+        "id": "run-inbox-2026-12-23",
+        "kind": "run",
+        "started": "2026-12-23T15:00:00Z",
+        "state": "needs_you",
+        "step": "Reading 40 messages"
+      }
+    ],
+    "asks": [],
+    "can_answer": true,
+    "can_stop": true,
+    "counts": {
+      "needs_you": 1
+    },
+    "detail": "Open the survey tool and sign in, then say done.",
+    "id": "run-inbox-2026-12-23",
+    "job": "inbox",
+    "line": "Needs you to sign in to the survey tool",
+    "models": [],
+    "name": "Inbox triage",
+    "owner": "Main",
+    "owner_closed": false,
+    "started": "2026-12-23T15:00:00Z",
+    "state": "needs_you",
+    "when": "Weekdays 7:00 AM"
+  },
+  "ts": "2026-10-27T12:00:00Z",
+  "type": "board.task"
+}
