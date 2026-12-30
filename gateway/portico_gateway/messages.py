@@ -1428,6 +1428,9 @@ class BoardAgentRow(Strict):
     parent: str | None = None
     reason: str | None = None
     can_stop: bool = False
+    # v0.37: on an ``ended`` one, why, where the gateway saw it: ``restart`` (the gateway was
+    # stopping or had restarted) or ``engine`` (its conversation's engine went away by itself).
+    ended_why: Literal["restart", "engine"] | None = None
 
 
 class BoardTaskRow(Strict):
@@ -1455,6 +1458,8 @@ class BoardTaskRow(Strict):
     owner_closed: bool = False
     outcome: BoardOutcome | None = None
     ended: str | None = None
+    # v0.37: with ``outcome`` ``ended``, why, as on an agent; absent when it was not seen.
+    ended_why: Literal["restart", "engine"] | None = None
     line: str | None = None
     asks: list[str] = []
     counts: dict[str, int] = {}
@@ -2645,7 +2650,7 @@ def example_messages() -> dict[str, BaseModel]:
     """One hand-filled example per message type, keyed ``<direction>.<type>``."""
     examples: list[BaseModel] = [
         # app -> gateway
-        HelloClient(ts=_TS, app_version="0.23.0", capabilities=["agents.v1", "queue.v1", "viewer.v1", "spaces.v1", "viewer.marks.v1", "models.v1", "threads.v1", "viewer.show.v1", SERVICES_STUCK_CAPABILITY, "apps.v1", "messages.attachments.v1", "files.extra.v1", "files.edited.v1", TASKS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, COMMENTS_CAPABILITY, SIGNIN_CAPABILITY, TEAM_CAPABILITY, SPEND_CAPABILITY, IDLE_CAPABILITY, BOARD_CAPABILITY, MCP_PLUGINS_CAPABILITY]),
+        HelloClient(ts=_TS, app_version="0.23.0", capabilities=["agents.v1", "queue.v1", "viewer.v1", "spaces.v1", "viewer.marks.v1", "models.v1", "threads.v1", "viewer.show.v1", SERVICES_STUCK_CAPABILITY, "apps.v1", "messages.attachments.v1", "files.extra.v1", "files.edited.v1", TASKS_CAPABILITY, DEPLOYMENT_MESSAGE_CAPABILITY, COMMENTS_CAPABILITY, SIGNIN_CAPABILITY, TEAM_CAPABILITY, SPEND_CAPABILITY, IDLE_CAPABILITY, BOARD_CAPABILITY, MCP_PLUGINS_CAPABILITY, DIAGNOSTICS_CAPABILITY, MCP_SIGNIN_CAPABILITY]),
         ChatNew(ts=_TS, id="req-1", folder=_FOLDER),
         ChatOpen(ts=_TS, chat=1, since=41),
         ChatStop(ts=_TS, chat=1),

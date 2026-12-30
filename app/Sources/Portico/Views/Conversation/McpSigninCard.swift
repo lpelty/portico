@@ -217,7 +217,7 @@ struct McpSigninCardView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Dismiss for this session")
+        .tip("Dismiss for this session")
         .accessibilityLabel("Dismiss")
     }
 }

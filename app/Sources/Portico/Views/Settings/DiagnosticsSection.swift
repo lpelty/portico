@@ -57,7 +57,7 @@ struct DiagnosticsSection: View {
                         Image(systemName: "checkmark").foregroundStyle(Theme.working)
                         Text(DiagnosticsPresentation.savedPrefix).foregroundStyle(Theme.text2)
                         Text(saved.lastPathComponent)
-                            .font(.system(size: 11, design: .monospaced))
+                            .scaledFont(11, design: .monospaced)
                             .foregroundStyle(Theme.text2)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -65,8 +65,7 @@ struct DiagnosticsSection: View {
                         Button(DiagnosticsPresentation.showInFinder) {
                             NSWorkspace.shared.activateFileViewerSelecting([saved])
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Theme.accent)
+                        .buttonStyle(SettingsButtonStyle(kind: .quiet))
                     }
                     .scaledFont(12)
                     .settingsRowInsets()
