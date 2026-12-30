@@ -2,12 +2,15 @@ import Foundation
 
 // The Board's frames (v0.36, `board.v1`): every piece of work a
 // conversation handed off, as the gateway observed it. The app draws these
-// and decides nothing: every state here is the gateway's.
+// and decides nothing: every state here is the gateway's. v0.38 (`board.v2`)
+// adds work no conversation starts: runs, the schedule, and earlier runs.
 
 /// One agent or process on a task.
 struct BoardAgentRow: Codable, Equatable, Sendable, Identifiable {
     enum Kind: String, Codable, Sendable {
         case agent, shell, monitor, workflow
+        /// v0.38: a run outside any conversation, the one agent on its task.
+        case run
     }
 
     /// Observed by the gateway. `stopped` is only ever the person;
@@ -94,8 +97,8 @@ struct BoardTaskRow: Codable, Equatable, Sendable, Identifiable {
     }
 
     var id: String
-    /// The conversation that owns it.
-    var chat: Int
+    /// The conversation that owns it; `nil` for a run (v0.38), which no conversation owns.
+    var chat: Int?
     var name: String
     var state: State
     var started: String
@@ -114,18 +117,42 @@ struct BoardTaskRow: Codable, Equatable, Sendable, Identifiable {
     var counts: [String: Int] = [:]
     var models: [String] = []
     var agents: [BoardAgentRow] = []
+    // v0.38 (`board.v2`), a run's row. All of them are labels or the
+    // gateway's own reading; on a conversation's task they are absent or false.
+    /// The agent a run runs as, by the name the person knows.
+    var owner: String? = nil
+    /// The scheduled job this is a run of.
+    var job: String? = nil
+    /// That job's schedule in the deployment's own words.
+    var when: String? = nil
+    /// The open question's longer text; the question itself is `line`.
+    var detail: String? = nil
+    /// A question is open and is in no conversation yet: the card offers Answer.
+    var canAnswer: Bool = false
+    /// The conversation the question is in, once the person chose one.
+    var askedIn: Int? = nil
+    /// `board.stop` for this task would be accepted.
+    var canStop: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case id, chat, name, state, started, thread, outcome, ended, line, asks, counts, models, agents
+        case owner, job, when, detail
         case ownerClosed = "owner_closed"
         case endedWhy = "ended_why"
+        case canAnswer = "can_answer"
+        case askedIn = "asked_in"
+        case canStop = "can_stop"
     }
 
+    /// A run: work outside any conversation (v0.38).
+    var isRun: Bool { chat == nil }
+
     init(
-        id: String, chat: Int, name: String, state: State, started: String, thread: Int? = nil,
+        id: String, chat: Int?, name: String, state: State, started: String, thread: Int? = nil,
         ownerClosed: Bool = false, outcome: Outcome? = nil, ended: String? = nil, line: String? = nil,
         asks: [String] = [], counts: [String: Int]? = nil, models: [String] = [], agents: [BoardAgentRow] = [],
-        endedWhy: BoardAgentRow.EndedWhy? = nil
+        endedWhy: BoardAgentRow.EndedWhy? = nil, owner: String? = nil, job: String? = nil, when: String? = nil,
+        detail: String? = nil, canAnswer: Bool = false, askedIn: Int? = nil, canStop: Bool = false
     ) {
         self.id = id
         self.chat = chat
@@ -142,12 +169,19 @@ struct BoardTaskRow: Codable, Equatable, Sendable, Identifiable {
         self.models = models
         self.agents = agents
         self.endedWhy = endedWhy
+        self.owner = owner
+        self.job = job
+        self.when = when
+        self.detail = detail
+        self.canAnswer = canAnswer
+        self.askedIn = askedIn
+        self.canStop = canStop
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        chat = try c.decode(Int.self, forKey: .chat)
+        chat = try c.decodeIfPresent(Int.self, forKey: .chat)
         name = try c.decode(String.self, forKey: .name)
         state = try c.decode(State.self, forKey: .state)
         started = try c.decode(String.self, forKey: .started)
@@ -162,6 +196,13 @@ struct BoardTaskRow: Codable, Equatable, Sendable, Identifiable {
         counts = try c.decodeIfPresent([String: Int].self, forKey: .counts) ?? [:]
         models = try c.decodeIfPresent([String].self, forKey: .models) ?? []
         agents = try c.decodeIfPresent([BoardAgentRow].self, forKey: .agents) ?? []
+        owner = try c.decodeIfPresent(String.self, forKey: .owner)
+        job = try c.decodeIfPresent(String.self, forKey: .job)
+        when = try c.decodeIfPresent(String.self, forKey: .when)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        canAnswer = try c.decodeIfPresent(Bool.self, forKey: .canAnswer) ?? false
+        askedIn = try c.decodeIfPresent(Int.self, forKey: .askedIn)
+        canStop = try c.decodeIfPresent(Bool.self, forKey: .canStop) ?? false
     }
 
     /// How many agents on it are in `state`.
@@ -209,4 +250,93 @@ struct BoardStop: Codable, Equatable, Sendable {
     var agent: String? = nil
     var id: String? = nil
     var ts: String = ProtocolClock.now()
+}
+
+// MARK: - v0.38 (`board.v2`): work outside a conversation
+
+/// One scheduled job waiting to run. At least one of `nextRun` and `when`.
+struct BoardJobRow: Codable, Equatable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    /// The agent that runs it, by the name the person knows.
+    var owner: String
+    /// When it next runs, a UTC instant, kept as it came.
+    var nextRun: String? = nil
+    /// The schedule in the deployment's own words, shown as given.
+    var when: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, owner, when
+        case nextRun = "next_run"
+    }
+
+    var nextRunDate: Date? { SessionTime.parse(nextRun) }
+}
+
+/// `board.schedule`: the scheduled work waiting to run, whole. It replaces
+/// what the app holds. Only a gateway with `board.v2` sends one.
+struct BoardSchedule: Codable, Equatable, Sendable {
+    static let messageType = "board.schedule"
+    /// On both sides: the app reads runs, the schedule and earlier; the
+    /// gateway takes `board.answer` and `board.earlier`.
+    static let capability = "board.v2"
+
+    var jobs: [BoardJobRow]
+    var ts: String = ProtocolClock.now()
+
+    var envelope: Envelope { Envelope(chat: nil, id: nil, seq: nil) }
+}
+
+/// `board.answer`: the person will answer a run's question in a new thread
+/// or in Main. Answered by the frames that follow (the run's `board.task`
+/// naming the conversation in `asked_in`), or an `error` (`board.unknown`,
+/// `board.no_question`, `thread.limit`, `threads.off`, `board.no_conversation`).
+struct BoardAnswer: Codable, Equatable, Sendable {
+    static let messageType = "board.answer"
+
+    enum Where: String, Codable, Sendable {
+        case thread, main
+    }
+
+    var task: String
+    var `where`: Where
+    var id: String? = nil
+    var ts: String = ProtocolClock.now()
+}
+
+/// `board.earlier`: one page of the runs that have left the Board, newest
+/// first. `cursor` is the last `board.history`'s, sent back as it came.
+struct BoardEarlier: Codable, Equatable, Sendable {
+    static let messageType = "board.earlier"
+    var cursor: String? = nil
+    var id: String? = nil
+    var ts: String = ProtocolClock.now()
+}
+
+/// One run that left the Board. A deployment may use a run's id again, so
+/// `id` alone does not tell two rows apart: `key` does.
+struct BoardEarlierRow: Codable, Equatable, Sendable {
+    var id: String
+    var name: String
+    var owner: String
+    var outcome: BoardTaskRow.Outcome
+    /// Why it failed, in a few words.
+    var reason: String? = nil
+    var started: String
+    var ended: String
+
+    var key: String { "\(id)|\(ended)" }
+}
+
+/// `board.history`: one page, in answer to `board.earlier`. With `more`,
+/// `cursor` asks for the next; the app reads nothing from it.
+struct BoardHistory: Codable, Equatable, Sendable {
+    static let messageType = "board.history"
+    var runs: [BoardEarlierRow]
+    var more: Bool = false
+    var cursor: String? = nil
+    var id: String? = nil
+    var ts: String = ProtocolClock.now()
+
+    var envelope: Envelope { Envelope(chat: nil, id: id, seq: nil) }
 }

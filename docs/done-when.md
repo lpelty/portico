@@ -308,3 +308,69 @@ each was demonstrated live on 2026-10-28 (25 live tests, every one passed,
 listed above) — and the "busy port" reading of 8. The window checks need a
 provider credential in the environment (`~/.portico/env` or the shell); the
 busy-port question needs only a decision.
+
+## v0.38.0: scheduled work and runs on the Board
+
+Eight checks for a person at the screen, with the app open on a session
+(Main), the Board on (`board.enabled`, the default) and threads on at
+their default limit of two (`[threads] max`). Nothing here needs a model: the stand-in job is
+`examples/board-sample/run.sh`, and each call it makes is
+`bin/portico-gateway board …` (`examples/board-sample/README.md`). The
+script names itself as its run's process (`$$` inside the script file):
+`board run start` needs `--pid`, the process given is the one Stop ends,
+and the gateway refuses a terminal's own shell. None is
+ticked: the gateway and app tests cover each half
+(`gateway/tests/test_board_runs_server.py`,
+`gateway/tests/test_board_answer_server.py`,
+`gateway/tests/test_run_command.py`, `app/Tests/PorticoTests/BoardTests.swift`),
+and these are what the window itself owes.
+
+Before the first: on a state folder no schedule was ever sent to, the
+Board has three columns and no Scheduled.
+
+- [ ] **1. Put the schedule.** Send three jobs:
+
+  ```sh
+  bin/portico-gateway board schedule - <<'JOBS'
+  {"jobs": [
+    {"id": "sample-inbox", "name": "Inbox triage", "owner": "Mail agent", "when": "Weekdays 7:00 AM"},
+    {"id": "sample-metrics", "name": "Weekly metrics", "owner": "Metrics agent", "when": "Mondays 9:00 AM"},
+    {"id": "sample-tidy", "name": "Tidy the downloads folder", "owner": "Main", "when": "Every night"}
+  ]}
+  JOBS
+  ```
+
+  Three cards appear in Scheduled, between Working and Finished, each with
+  its words for when it runs and its agent. Made narrow, the Board lists
+  Needs you, Working, Scheduled, Finished, with Scheduled folded.
+- [ ] **2. Start the sample run.** `BOARD_SAMPLE_PAUSE=30 examples/board-sample/run.sh`
+  in a terminal. Inbox triage leaves Scheduled; a card appears in Working
+  that names Mail agent and says "Reading 40 messages".
+- [ ] **3. Kill the run's process.** From another terminal, while the card
+  is in Working: `pkill -KILL -f examples/board-sample/run.sh`. Within a few
+  seconds the card is in Finished as failed, "ended without saying why",
+  and Inbox triage is back in Scheduled.
+- [ ] **4. Stop it from its page.** Start the run again, open its card and
+  press Stop. The script's process is gone from `ps`, and the card says
+  Stopped by you.
+- [ ] **5. Let it ask.** Start the run with `BOARD_SAMPLE_PAUSE=3`. After
+  its second line the card moves to Needs you with "Answer in a new
+  thread". Press it: a thread opens with the question "Two messages look
+  urgent. Draft replies?" as a card. Answer "Draft both": the terminal
+  prints `the person answered: Draft both`, the card returns to Working,
+  and the thread holds a line with the question and the answer. Leave the
+  thread: it stays in the list.
+- [ ] **6. At the thread limit.** With two threads open, start the run
+  again and let it ask. The card's button reads Answer, opens the menu
+  only, "Answer in a new thread" is disabled, and the card says why
+  ("Two threads are open. Answer in Main, or close a thread first."). Answer
+  in Main works: the card is in Main, and the answer reaches the script.
+- [ ] **7. A new Main session.** With one or more runs in Finished, start
+  a new session in Main. The finished runs leave the column; the link
+  under Finished opens Earlier runs, which lists them with how and when
+  each ended.
+- [ ] **8. Restart the gateway under a run.** Start the run with
+  `BOARD_SAMPLE_PAUSE=120`, then stop and start the gateway (the app's
+  Gateway row, or `bin/portico-gateway stop` and `bin/portico-gateway run`). The card is still
+  in Working when the Board comes back, and Scheduled still lists the
+  other two jobs.

@@ -36,6 +36,11 @@ their behaviour notes when that task lands.
 - v0.30.1: two HTTP calls for a deployment's spend source, `POST /v1/spend`
   and `GET /v1/spend`, with the same `Authorization: Bearer <token>`. See
   [`spend.summary`](#spendsummary--spendsummary-v0301-spendv1).
+- v0.38: four HTTP calls for a deployment's scheduled work and its runs
+  outside a conversation, `PUT` and `GET /v1/board/schedule`,
+  `POST /v1/board/run` and `POST /v1/board/run/answer`, with the same
+  `Authorization: Bearer <token>`. See
+  [Work outside a conversation](#work-outside-a-conversation-v038-boardv2).
 - `GET /v1/health` answers `{"epoch": "...", "protocol": 1}` without a token,
   so the app can tell a live gateway from a stale ledger. Plain HTTP shares
   the WebSocket port; an unknown route is 404 with `{"error": "..."}`.
@@ -920,7 +925,7 @@ otherwise, and from an older gateway.
 ### `card.ask` — `CardAsk`
 `chat`, `seq`, `id`, `kind: permission | question | form`, `title`, and one of
 `permission {tool, summary, input}`,
-`questions: [{question, header, options: [{label, description, preview?}], multi_select}]`,
+`questions: [{question, header, options: [{label, description, preview?}], multi_select, detail?}]`,
 `form: [{key, label, kind: text | choice | toggle, options?}]`.
 A `permission` card's `title` is a plain question about the step (v0.3:
 `Save changes to Q3-synthesis.md?`, `Run git status?`, else `Use <tool>?`;
@@ -935,7 +940,12 @@ question tool field for field (`multiSelect` → `multi_select`) and its
 the question tool's row. An option's `preview?` (v0.16) is the option's
 preview string as the engine sent it, Markdown (the app renders it as
 Markdown, never HTML); a non-string preview is dropped. The engine does
-not offer previews to an SDK agent unless asked, so most cards have none. `form` is defined for a
+not offer previews to an SDK agent unless asked, so most cards have none.
+A question's `detail?` *(v0.38)* is more about the question, to show
+beneath it: only the card `board.answer` puts in a conversation for a
+run's question has one, and it is sent only to an app whose `hello` lists
+`board.v2` (another app gets the same card without it, live and in a
+`chat.history`). `form` is defined for a
 deployment's gateway; the reference gateway never sends one.
 
 While a card is open the chat's state is `waiting on you` (sent right
@@ -2082,8 +2092,8 @@ row with the name.
 `chat` (the thread), `id`. Takes away an open thread nothing was sent to:
 it leaves the list and its slot, no log step runs and nothing is written
 to History. Answered with `chat.list`. Errors: `thread.not_open`,
-`thread.used` (something was sent to it, or a turn is running: it closes
-with `thread.close`).
+`thread.used` (something was sent to it, a turn is running, or v0.38 a
+run's question was answered in it: it closes with `thread.close`).
 
 ### `thread.dismiss` — `ThreadDismiss` *(app → gateway)*
 `chat` (Main's), `proposal`, `id`. "Not now": the proposal becomes
@@ -2195,7 +2205,7 @@ Finished tasks stay until the person begins a new Main session
 (`board.cleared`), whoever owned it, and Main's own running work, which ends
 with its engine, leaves with them. Work running in a thread stays. (In
 `multiple` presentation, where there is no Main, a session's renewal clears
-that session's finished tasks.) The list is kept in the state directory
+that session's finished tasks, and *(v0.38)* the finished runs.) The list is kept in the state directory
 (`board.json`), so it outlives the gateway: after a restart whatever was open
 is `ended`, because the engines that ran it are gone.
 
@@ -2240,6 +2250,269 @@ when the Board is off), `board.not_running` (nothing there is still
 running, or its conversation's engine is gone), `board.stop_failed` (the
 engine refused one or more; the message says how many of how many, and
 why. The others were stopped).
+
+## Work outside a conversation *(v0.38, `board.v2`)*
+
+A deployment may have work no conversation starts: jobs on a schedule, and
+each **run** of one. It tells the gateway about them over HTTP, and the
+Board shows them: the schedule as a list of what is waiting, each run as a
+task. Portico starts none of this work and needs none of it: with nothing
+reported, the Board is as it was in v0.36.
+
+`portico-gateway board` is these routes as a command, for a scheduler
+written in shell (`CONFIGURATION.md`, "Work outside a conversation";
+`examples/board-sample/`). It finds the gateway as any producer does:
+`ledger.json` in the state directory for the host and port, `token` for the
+bearer token.
+
+A `board.v1` app is sent no task without a `chat` and none of the frames in
+this section. They go only to an app whose `hello` lists `board.v2`, when
+the gateway's `hello.capabilities` lists it too (it does whenever it lists
+`board.v1`). An app that lists `board.v2` and meets a gateway that does not
+is never sent a `board.schedule`, and shows no schedule.
+
+An app that lists `board.v1` and not `board.v2` is sent exactly what v0.37
+sent it: no run in a `board.snapshot` or as a `board.task`, no run's id in
+a `board.cleared` (and no `board.cleared` that would hold only runs), no
+`board.schedule`, no `board.history`, and each `BoardTaskRow` without the
+keys this section adds (`owner`, `job`, `when`, `detail`, `can_answer`,
+`asked_in`, `can_stop`), the false ones included.
+
+**A run is a task with no `chat`**, with one agent of kind `run`, so every
+rule of the Board holds for it unchanged. **Its states are observed too.**
+When a run is first reported the gateway reads, itself, the time the
+process with that id started, and from then on it looks at that process:
+
+- the run is `working` while that process is alive, whatever the run has
+  reported;
+- it is `needs_you` while a question it asked is open;
+- it is `finished` when the gateway finds the process gone, with `outcome`:
+  `stopped` if the person pressed Stop, else what the run reported before
+  it went (`done`, or `failed` with its few words), else `failed` with the
+  line `ended without saying why`.
+
+The gateway looks every two seconds. A process that has exited is gone,
+whether or not the process that started it has collected it yet. A look
+that failed (`ps` could not be run, or timed out) says nothing: the run
+stays as it was and is looked at again two seconds later.
+
+A process id is used again after its process ends. A later process with
+the same id started at another time, so it is not the run: the run's card
+finishes, and Stop never signals the newcomer. Nothing a deployment sends
+moves a card. A name, an owner, a line, a schedule's words and a reported
+outcome are labels, shown as given.
+
+A run is not ended by a gateway restart: the gateway looks at its process
+again when it starts, before any app is sent the Board, and the run is
+still `working` (or `needs_you`) if that process is alive, and `failed` if
+it went meanwhile. That the person pressed Stop, and when, is kept with
+the run: a run stopped just before a restart still ends as `stopped`.
+Finished runs leave with the rest of Finished when the person begins a new
+Main session (`board.cleared`), and are kept, the newest 500, for
+`board.earlier` (in the state directory, `board-earlier.json`).
+
+### What a deployment sends *(HTTP)*
+
+Each call carries `Authorization: Bearer <token>`, the producer's token; the
+host and port are in `ledger.json` (see [Transport](#transport)). Refusals
+are `{"error": "..."}`: `401` without the token; `404` when the Board is off
+(`board.enabled = false`); `400` when the body is not JSON or does not fit,
+naming each field at fault. A refused body changes nothing. The calls work
+while no app is attached.
+
+An **id** (of a job, a run or a question) is the deployment's own: 1 to 100
+characters from `A-Z a-z 0-9 . _ -`, the first a letter or a digit. A
+**name** is 1 to 120 characters. Any field not listed is refused.
+
+```sh
+port=$(sed -n 's/.*"port": *\([0-9]*\).*/\1/p' ~/.portico/ledger.json)
+auth="Authorization: Bearer $(cat ~/.portico/token)"
+```
+
+#### `PUT /v1/board/schedule`
+The body is `{"jobs": [...]}`: every scheduled job the deployment wants
+shown, up to 200, each id once. It replaces the list the gateway holds,
+which is kept in the state directory (`schedule.json`) and so outlives the
+gateway. The first one, an empty list included, is what makes the gateway
+send `board.schedule` at all. Answers `200` with `{"jobs": <how many>}`.
+
+| Field | | |
+|---|---|---|
+| `id` | required | The job's id. A run names it in `job`. |
+| `name` | required | What the card is called. |
+| `owner` | required | The name of the agent that runs it, as the person knows it. |
+| `next_run` | one of the two | When it next runs: ISO 8601 with its offset (`2026-12-24T07:00:00-08:00`). Kept and sent on as UTC to the second. |
+| `when` | one of the two | The schedule in the deployment's own words (`Weekdays 7:00 AM`), up to 120 characters. Shown as given. |
+
+```sh
+curl -s -X PUT "http://127.0.0.1:$port/v1/board/schedule" -H "$auth" \
+  -H "Content-Type: application/json" \
+  -d '{"jobs": [{"id": "inbox", "name": "Inbox triage", "owner": "Main",
+                 "next_run": "2026-12-24T15:00:00Z", "when": "Weekdays 7:00 AM"}]}'
+```
+
+#### `GET /v1/board/schedule`
+Answers `200` with `{"jobs": [...]}`: the list as last accepted.
+
+```sh
+curl -s "http://127.0.0.1:$port/v1/board/schedule" -H "$auth"
+```
+
+#### `POST /v1/board/run`
+One report about one run. Answers `200` with `{"run": <id>, "state":
+"working" | "needs_you", "stop_requested": <bool>}`: `stop_requested` is
+true once the person has pressed Stop, for a run that wants to end tidily
+before the signal's ten seconds are up.
+
+| Field | | |
+|---|---|---|
+| `run` | required | The run's id. Two reports with one id are about one run. |
+| `pid` | first report | The id of the process that is the run. It must be alive now and for the whole run: when it is gone, the run has ended. It is the process Stop ends, so never a shell somebody types into: a terminal's own shell is refused (below). |
+| `name` | first report | What the card is called. |
+| `owner` | first report | The name of the agent it runs as. |
+| `job` | optional, first report | The id of the scheduled job this is a run of. That job is left out of the schedule until the run has finished. |
+| `line` | optional | What it is doing now. The Board shows its first line, up to 120 characters. |
+| `outcome` | optional | `done` or `failed`: how the run is about to end, said before it exits. It finishes nothing: the card moves when the process is gone. |
+| `reason` | optional | With `failed`, why, in a few words. |
+| `ask` | optional | A question for the person: `{id, title, detail?, options?}`. `title` is up to 120 characters, `detail` up to 2,000, `options` up to four answers to offer (the person may always type another). One question is open per run: a second replaces the first. |
+
+The first report of a run must carry `pid`, `name` and `owner` (`400`
+when it carries some of them and not all); `409` with `no process with
+that id` when there is none running, and `400` when the id is the
+gateway's own or a terminal's own shell (a process with a controlling
+terminal that leads the terminal's session or is a login shell, its name
+beginning with `-`; a shell started by hand inside a terminal is not
+recognised). A report with none of the three for a run the gateway has
+never heard of is `404` with `"code": "board.unknown_run"` beside the
+`error`: its first report was sent while no gateway ran. That is not a
+refusal of the job's work, and `portico-gateway board` treats it as it
+treats no gateway (`line` and `end` exit 0, `ask` exits 6). When the
+gateway could not look at the process (`ps` could not be run, or timed
+out), the first report is `503` and nothing is recorded: send it again. A second report with
+the same `run` while it is open changes its labels only (`name`, `owner`,
+`line`): its process and its job stand. A question asked again with the
+`id` of the one still open changes nothing. A report for a run that has
+ended is `409` with `that run has ended` and changes nothing, until that
+run has left the Board; after that the id names a new run. At most 200
+runs are open at once (`400` past that).
+
+The first report is sent by the script that does the work, in a file of
+its own. There `$$` is the script itself; typed at a prompt it would be the
+terminal's shell, which the gateway refuses when it can recognise it.
+
+```sh
+#!/bin/sh
+port=$(sed -n 's/.*"port": *\([0-9]*\).*/\1/p' ~/.portico/ledger.json)
+auth="Authorization: Bearer $(cat ~/.portico/token)"
+curl -s -X POST "http://127.0.0.1:$port/v1/board/run" -H "$auth" \
+  -H "Content-Type: application/json" \
+  -d "{\"run\": \"inbox-$(date +%Y%m%d-%H%M)\", \"pid\": $$, \"name\": \"Inbox triage\",
+       \"owner\": \"Main\", \"job\": \"inbox\", \"line\": \"Reading 40 messages\"}"
+# ... the work ...
+```
+
+**Stop.** `board.stop` for a run's task (with or without `agent`, its one
+agent) sends `SIGTERM`, and `SIGKILL` ten seconds later if the process is
+still there. The signal goes to the run's whole process group when the run
+leads it (the group's id is the run's process id) and the group is not the
+gateway's own; otherwise to the one process, since the rest of that group
+is not the run. So a run should be one process that lives for the whole
+run, leads its own process group, and ends what it started when it is told
+to terminate. The ten seconds are counted from when the person pressed
+Stop, across a gateway restart. `board.not_running` when the run has
+finished; `board.stop_failed` when the gateway may not signal that process
+(the run is then not marked as stopped), and also when it could not look
+at the process: then no signal is sent, this press is not kept, and the
+person presses Stop again. A run found already gone is finished at once.
+
+#### `POST /v1/board/run/answer`
+The body is `{"run": <id>, "ask": <the question's id>}`. A run that asked
+calls this until it has its answer. Answers `200` with `{"state":
+"waiting" | "answered" | "gone", "answer": <text or null>,
+"stop_requested": <bool>}`: `waiting` until the person answers; `answered`
+with what they said, handed out until the run's next report; `gone` when
+the question was replaced, the run has ended, or the gateway knows no such
+run. The answer is the option the person chose or the words they typed.
+It is held in memory: an answer the run had not collected when the
+gateway restarted reads `gone`.
+
+### `board.task` for a run — `BoardTaskRow` *(gateway → app)*
+The row of a run has no `chat`, no `thread`, and never `owner_closed`. It
+adds: `owner?` (the agent it runs as), `job?` (the scheduled job's id),
+`when?` (that job's schedule in the deployment's words, when the job gave
+them), `detail?` (the open question's longer text; the question itself is
+`line`), `can_answer` (a question is open and is in no conversation yet),
+`asked_in?` (the conversation the question is in, once the person chose
+one), `can_stop` (`board.stop` for this task would be accepted). Its one
+agent has `kind: "run"`. A run's question is never among `asks`: it is no
+conversation's card until `board.answer` puts it in one. On a conversation's
+task these fields are absent, and `can_answer` and `can_stop` are false.
+
+### `board.schedule` — `BoardSchedule` *(gateway → app)*
+`jobs: [BoardJobRow]`: the scheduled work waiting to run, whole. Sent only
+once a deployment has reported a schedule to the gateway: a `PUT
+/v1/board/schedule` in this launch, or a `schedule.json` kept from an
+earlier one. From then on it is sent after `board.snapshot` and whenever
+the list changes, and a reported schedule with nothing in it is sent as an
+empty list. A gateway no deployment has reported a schedule to sends none,
+and the app, which shows Scheduled only once a `board.schedule` has
+arrived, shows the Board without it. It replaces what the app holds. A job
+with a run that has not finished is left out until that run finishes.
+Soonest first, then the jobs with no `next_run`, by name. A job whose
+`next_run` has passed is still listed; the app says so.
+
+`BoardJobRow`: `id`, `name`, `owner`, `next_run?` (a UTC instant), `when?`
+(the deployment's words). At least one of the last two.
+
+### `board.answer` — `BoardAnswer` *(app → gateway)*
+`task`, `where: "thread" | "main"`, `id`. The person will answer a run's
+question (a row with `can_answer`) in a new thread or in Main (in
+`multiple` presentation, where there is no Main, the newest live
+conversation). The gateway puts the question in that conversation as a
+question card (`card.ask`, with no `tool_use_id`): one question, its
+`header` and the card's `title` the run's name, its `question` the run's
+`title`, its `detail?` the run's `detail`, its `options` the answers the
+run offered (the person may always type another). The row then says
+`asked_in`. For `thread`, the new thread's `chat.state idle` carries this
+`id`, then `chat.list`, as for a thread the person opened; the thread is
+empty but for the card, and stays open after it is answered. The person's
+answer on the card goes back to the run and the row returns to `working`;
+no model turn is spent and the conversation's agent is not involved. The
+conversation keeps a record: a `chat.notice` whose text is the run's name,
+` asked: `, the question, a line break, `You answered: ` and the answer as
+it is handed to the run. From that answer on the thread is one something
+was sent to: `thread.discard` is refused with `thread.used`, and it closes
+with `thread.close`. The notice is of this gateway launch, as any notice
+is. If
+the card closes any other way before it is answered (the person dismissed
+or skipped it, its thread closed, Main was renewed, nobody was attached
+for the card's hold), the row says `can_answer` again and the run keeps
+waiting. When the run ends or asks something else, the card is cancelled
+(`card.cancel`). Errors:
+`board.unknown` (no such task; also when the Board is off),
+`board.no_question` (it has no question open, the question is already in a
+conversation or on its way into one, or the task is a conversation's),
+`thread.limit` (`thread` with no thread free; nothing is opened),
+`threads.off` (`thread` where the deployment has no threads),
+`board.no_conversation` (no conversation is live to answer in).
+
+### `board.earlier` — `BoardEarlier` *(app → gateway)*
+`cursor?`, `id`. Asks for one page (20) of the runs that have left the
+Board, newest first: the newest with no `cursor`, or the page after the
+`board.history` that gave this `cursor`. Answered by `board.history`.
+Error: `board.unknown` when the Board is off.
+
+### `board.history` — `BoardHistory` *(gateway → app)*
+`runs: [BoardEarlierRow]`, `more: bool`, `cursor?`, `id`. One page, in
+answer to `board.earlier`. `more`: there are older ones, and `cursor` is
+then present: the app sends it back, as it came, in the next
+`board.earlier`. The cursor is the gateway's own and an app reads nothing
+from it; a time would not do, since runs that ended in the same second
+would be skipped or sent twice at a page's edge.
+
+`BoardEarlierRow`: `id`, `name`, `owner`, `outcome`, `reason?` (why it
+failed, in a few words), `started`, `ended`. Only runs are kept here: a
+conversation's finished work is in that conversation's history.
 
 ## Subagents and workflows *(v0.10)*
 

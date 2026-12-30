@@ -4,6 +4,8 @@ import Foundation
 // every piece of work a conversation handed off, and the agents on it.
 // The gateway observes; this file holds what it sent and works out the
 // words and the groupings the screens draw. Nothing here decides a state.
+// v0.38 adds work no conversation starts (DA2a): the Scheduled column, a
+// run's card with Answer, and the runs that left the Board earlier.
 
 /// The Board as the gateway last sent it.
 struct BoardState: Equatable {
@@ -14,6 +16,20 @@ struct BoardState: Equatable {
     private(set) var received = false
     /// The view the deployment opens first: `tasks` or `agents`.
     private(set) var deploymentView = "tasks"
+    /// v0.38: the scheduled work waiting to run, in the gateway's order.
+    private(set) var jobs: [BoardJobRow] = []
+    /// A `board.schedule` has arrived on this connection. A gateway
+    /// without `board.v2`, or one no deployment has reported a schedule to,
+    /// never sends one, and the Board has no Scheduled column.
+    private(set) var scheduleKnown = false
+    /// v0.38: the runs that left the Board, newest first, as far back as was asked for.
+    private(set) var earlier: [BoardEarlierRow] = []
+    /// The gateway has older ones than these.
+    private(set) var earlierMore = false
+    /// The last page's cursor, sent back as it came for the next page.
+    private(set) var earlierCursor: String?
+    /// A first page has arrived: an empty list is then known to be empty.
+    private(set) var earlierLoaded = false
 
     mutating func replace(with snapshot: BoardSnapshot) {
         tasks = snapshot.tasks
@@ -35,13 +51,45 @@ struct BoardState: Equatable {
         tasks.removeAll { gone.contains($0.id) }
     }
 
+    /// The schedule, whole: it replaces what was held.
+    mutating func replaceSchedule(_ jobs: [BoardJobRow]) {
+        self.jobs = jobs
+        scheduleKnown = true
+    }
+
+    /// One more page of earlier runs, older than those held.
+    mutating func addEarlier(_ page: BoardHistory) {
+        earlier += page.runs
+        earlierCursor = page.cursor
+        // Without a cursor there is no way to ask for the next page.
+        earlierMore = page.more && page.cursor != nil
+        earlierLoaded = true
+    }
+
+    /// The earlier list is out of date (runs just left the Board): it is asked for again.
+    mutating func forgetEarlier() {
+        earlier = []
+        earlierMore = false
+        earlierCursor = nil
+        earlierLoaded = false
+    }
+
     /// The connection went: what is held may no longer be so.
     mutating func lost() {
         tasks = []
         received = false
+        jobs = []
+        scheduleKnown = false
+        forgetEarlier()
     }
 
     func task(_ id: String) -> BoardTaskRow? { tasks.first { $0.id == id } }
+}
+
+/// v0.38: the gateway refused an Answer for `task`, and why.
+struct BoardAnswerRefusal: Equatable {
+    let task: String
+    let message: String
 }
 
 /// The two views of the board (rule 27).
@@ -97,6 +145,7 @@ enum BoardPresentation {
         switch column {
         case .needsYou: "Work that has stopped to ask you something: a question, or an OK before it goes on."
         case .working: "Work an agent has handed off, such as a batch of subagents or a long job in the background."
+        case .scheduled: "Work that runs on a schedule. Each card says when it runs next."
         case .finished:
             single
                 ? "What is done, failed or stopped. It clears when you start a new session in Main."
@@ -108,9 +157,9 @@ enum BoardPresentation {
     static func nameColoured(_ column: Column, count: Int) -> Bool { column == .needsYou && count > 0 }
     /// A column's dot keeps its colour only while the column has a card.
     static func dotColoured(count: Int) -> Bool { count > 0 }
-    /// The headline shows only when every column is empty.
-    static func showsHeadline(_ tasks: [BoardTaskRow]) -> Bool {
-        Column.allCases.allSatisfy { cards($0, in: tasks).isEmpty }
+    /// The headline shows only when every column is empty, Scheduled included.
+    static func showsHeadline(_ tasks: [BoardTaskRow], jobs: [BoardJobRow] = []) -> Bool {
+        jobs.isEmpty && Column.allCases.allSatisfy { cards($0, in: tasks).isEmpty }
     }
     /// Narrow: a section with nothing in it is always open, so its line shows.
     static func sectionFolded(_ column: Column, folded: Set<Column>, count: Int) -> Bool {
@@ -153,17 +202,29 @@ enum BoardPresentation {
     // MARK: - the task board (rules 6 to 11)
 
     enum Column: String, CaseIterable, Identifiable {
-        case needsYou, working, finished
+        /// In the order drawn (rule 6, without To do). Scheduled holds
+        /// jobs, not tasks: `cards` has none for it.
+        case needsYou, working, scheduled, finished
         var id: String { rawValue }
 
         var title: String {
             switch self {
             case .needsYou: "Needs you"
             case .working: "Working"
+            case .scheduled: "Scheduled"
             case .finished: "Finished"
             }
         }
     }
+
+    /// The columns drawn (v0.38): Scheduled only where the gateway sent a
+    /// schedule. An older gateway never does, and the Board is as it was.
+    static func columns(scheduleKnown: Bool) -> [Column] {
+        Column.allCases.filter { $0 != .scheduled || scheduleKnown }
+    }
+
+    /// Narrow, the sections that start folded (rule 32).
+    static let sectionsStartFolded: Set<Column> = [.scheduled, .finished]
 
     /// How many finished cards show before "N earlier" (rule 11).
     static let finishedShown = 8
@@ -174,6 +235,7 @@ enum BoardPresentation {
         switch column {
         case .needsYou: tasks.filter { $0.state == .needsYou }.sorted { $0.started < $1.started }
         case .working: tasks.filter { $0.state == .working }.sorted { $0.started > $1.started }
+        case .scheduled: []
         case .finished: tasks.filter { $0.state == .finished }.sorted { ($0.ended ?? $0.started) > ($1.ended ?? $1.started) }
         }
     }
@@ -188,16 +250,223 @@ enum BoardPresentation {
     /// that thread is gone, so the card is not taken for a newer thread's.
     /// `chatTitle` names a conversation where there is no Main.
     static func owner(_ task: BoardTaskRow, single: Bool, chatTitle: String? = nil) -> String {
+        // A run's owner is the agent it runs as, named by the deployment (v0.38).
+        guard let chat = task.chat else { return task.owner ?? "" }
         if let thread = task.thread {
             return "Thread \(thread)" + (task.ownerClosed ? ", closed" : "")
         }
-        if single { return "Main" }
-        let name = chatTitle.flatMap { $0.isEmpty ? nil : $0 } ?? "Conversation \(task.chat)"
+        if single { return mainName }
+        let name = chatTitle.flatMap { $0.isEmpty ? nil : $0 } ?? "Conversation \(chat)"
         return name + (task.ownerClosed ? ", closed" : "")
     }
 
+    static let mainName = "Main"
+    static let mainIcon = "bubble.left"
+    /// A purpose-built agent's mark (DA2a), on a run's card and a scheduled job's.
+    static let agentIcon = "person.crop.square"
+
     static func ownerIcon(_ task: BoardTaskRow) -> String {
-        task.thread == nil ? "bubble.left" : "arrow.triangle.branch"
+        if task.isRun { return ownerIcon(named: task.owner ?? "") }
+        return task.thread == nil ? mainIcon : "arrow.triangle.branch"
+    }
+
+    /// The mark for an owner the deployment named: Main's own where it says Main.
+    static func ownerIcon(named owner: String) -> String {
+        owner.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(mainName) == .orderedSame ? mainIcon : agentIcon
+    }
+
+    // MARK: - scheduled work (rule 10, DA2a)
+
+    /// When a job next runs (rule 10): the deployment's own words where it
+    /// gave any, shown as given; else its time, as "Today 2:30 PM",
+    /// "Tomorrow 8:00 AM", a weekday within a week, then the date. A time
+    /// that has passed says "Was due" first: the job is still listed.
+    static func whenLine(_ job: BoardJobRow, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        if let words = words(job) { return words }
+        guard let date = job.nextRunDate else { return "" }
+        let time = SessionTime.clock(date, calendar: calendar, locale: locale)
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        let dated = "\(SessionTime.day(date, withYear: !sameYear, calendar: calendar, locale: locale)), \(time)"
+        if date < now {
+            switch days {
+            case 0: return "Was due today \(time)"
+            case -1: return "Was due yesterday \(time)"
+            default: return "Was due \(dated)"
+            }
+        }
+        switch days {
+        case 0: return "Today \(time)"
+        case 1: return "Tomorrow \(time)"
+        case 2...6:
+            let weekday = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).weekday(.wide)
+            return "\(weekday.format(date)) \(time)"
+        default: return dated
+        }
+    }
+
+    /// The mark before it: a repeat for a schedule in words, a calendar for a single time.
+    static func whenSymbol(_ job: BoardJobRow) -> String { words(job) == nil ? "calendar" : "repeat" }
+
+    private static func words(_ job: BoardJobRow) -> String? {
+        let said = job.when?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return said.isEmpty ? nil : said
+    }
+
+    // MARK: - answering a run's question (rule 14a)
+
+    typealias AnswerChoice = BoardAnswer.Where
+
+    /// Where Answer goes when the person just presses it: a new thread
+    /// while a slot is free; nothing at the limit, where they must choose;
+    /// Main where the deployment has no threads.
+    static func answerDefault(threadsOpen: Int, limit: Int, threadsOn: Bool) -> AnswerChoice? {
+        guard threadsOn else { return .main }
+        return threadsOpen < limit ? .thread : nil
+    }
+
+    /// The Answer button's words, and each menu row's. Without a default it
+    /// only opens the menu. `single`: there is a Main to name.
+    static func answerTitle(_ choice: AnswerChoice?, single: Bool) -> String {
+        switch choice {
+        case .thread: "Answer in a new thread"
+        case .main: single ? "Answer in \(mainName)" : "Answer in a conversation"
+        case nil: "Answer"
+        }
+    }
+
+    /// The Answer button's hover: where the question will open. With no
+    /// choice, the menu's.
+    static func answerTip(_ choice: AnswerChoice?, single: Bool) -> String {
+        switch choice {
+        case .thread: "The question opens in a new thread"
+        case .main: single ? "The question opens in \(mainName)" : "The question opens in your newest conversation"
+        case nil: "Choose where to answer"
+        }
+    }
+
+    /// Under the card's line at the thread limit: why there is no default.
+    static func answerAtLimit(limit: Int) -> String {
+        let words = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
+        let number = (1...words.count).contains(limit) ? words[limit - 1] : "\(limit)"
+        return "\(number) \(limit == 1 ? "thread is" : "threads are") open. Answer in \(mainName), or close a thread first."
+    }
+
+    /// One row of the Answer menu. At the thread limit the new thread's
+    /// row is there and cannot be chosen.
+    struct AnswerRow: Equatable, Identifiable {
+        let choice: AnswerChoice
+        let title: String
+        let enabled: Bool
+        var id: String { choice.rawValue }
+    }
+
+    /// What a card, and the opened task, offer for a run's question.
+    enum AnswerOffer: Equatable {
+        /// Nothing to answer from the Board.
+        case none
+        /// The question is in no conversation yet. `title` is the button's
+        /// words; pressing it answers in `choice`, or with none only opens
+        /// the menu. `menu` is empty where there is one place to answer in.
+        /// `note` says why there is no default.
+        case choose(title: String, choice: AnswerChoice?, menu: [AnswerRow], note: String?)
+        /// The question waits in this conversation: the card goes there.
+        case goTo(chat: Int)
+    }
+
+    static func answerOffer(_ task: BoardTaskRow, threadsOpen: Int, limit: Int, threadsOn: Bool, single: Bool) -> AnswerOffer {
+        guard task.isRun, task.state == .needsYou else { return .none }
+        if let chat = task.askedIn { return .goTo(chat: chat) }
+        guard task.canAnswer else { return .none }
+        let choice = answerDefault(threadsOpen: threadsOpen, limit: limit, threadsOn: threadsOn)
+        guard threadsOn else { return .choose(title: answerTitle(choice, single: single), choice: choice, menu: [], note: nil) }
+        let menu = [
+            AnswerRow(choice: .thread, title: answerTitle(.thread, single: single), enabled: choice != nil),
+            AnswerRow(choice: .main, title: answerTitle(.main, single: single), enabled: true),
+        ]
+        return .choose(
+            title: answerTitle(choice, single: single), choice: choice, menu: menu,
+            note: choice == nil ? answerAtLimit(limit: limit) : nil)
+    }
+
+    /// What a key does on a run's opened task: Return answers where the
+    /// default is (or goes to the question); `menu` is the key that asks
+    /// for the menu, which Return also opens when there is no default.
+    enum AnswerKey: Equatable {
+        case answer(AnswerChoice)
+        case openMenu
+        case goTo
+    }
+
+    static func answerKey(_ offer: AnswerOffer, menu wantsMenu: Bool) -> AnswerKey? {
+        switch offer {
+        case .none: return nil
+        case .goTo: return wantsMenu ? nil : .goTo
+        case .choose(_, let choice, let menu, _):
+            if wantsMenu { return menu.isEmpty ? nil : .openMenu }
+            if let choice { return .answer(choice) }
+            return menu.isEmpty ? nil : .openMenu
+        }
+    }
+
+    /// The menu's row the keyboard starts on: the first that can be chosen.
+    static func answerMenuStart(_ rows: [AnswerRow]) -> Int { rows.firstIndex { $0.enabled } ?? 0 }
+
+    /// The next row that can be chosen from `index` by `delta`; where there is none, `index`.
+    static func answerMenuStep(from index: Int, by delta: Int, in rows: [AnswerRow]) -> Int {
+        var next = index + delta
+        while rows.indices.contains(next) {
+            if rows[next].enabled { return next }
+            next += delta
+        }
+        return index
+    }
+
+    // MARK: - earlier runs (rule 38)
+
+    /// The link under Finished, and the page's name.
+    static let earlierTitle = "Earlier runs"
+    static let earlierEmpty = "No earlier runs"
+    static let earlierEmptyDetail = "Scheduled work that has left Finished is kept here."
+    static let earlierMore = "Show more"
+    /// How many runs a page of earlier holds; the gateway's own figure.
+    static let earlierPage = 20
+
+    /// The link shows only where the gateway keeps earlier runs (`board.v2`).
+    static func showsEarlierLink(runsOffered: Bool) -> Bool { runsOffered }
+
+    static func mark(_ outcome: BoardTaskRow.Outcome) -> Mark {
+        switch outcome {
+        case .done: .done
+        case .failed: .failed
+        case .stopped: .stopped
+        case .ended: .ended
+        }
+    }
+
+    /// How and when an earlier run ended: today by the clock, else with its date.
+    static func earlierLine(
+        _ run: BoardEarlierRow, now: Date, calendar: Calendar = .current, locale: Locale = .current
+    ) -> String {
+        var text: String
+        switch run.outcome {
+        case .done: text = "Done"
+        case .failed: text = "Failed"
+        case .stopped: text = stoppedByYou
+        case .ended: text = interrupted
+        }
+        if let date = SessionTime.parse(run.ended) {
+            let time = SessionTime.clock(date, calendar: calendar, locale: locale)
+            if calendar.isDate(date, inSameDayAs: now) {
+                text += " \(time)"
+            } else {
+                let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+                text += " \(SessionTime.day(date, withYear: !sameYear, calendar: calendar, locale: locale)), \(time)"
+            }
+        }
+        let why = run.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if run.outcome == .failed, !why.isEmpty { text += ": " + why }
+        return text
     }
 
     /// "38 agents" on a card: only for work in progress (rule 7).
@@ -314,6 +583,9 @@ enum BoardPresentation {
     /// only where the gateway named any; cost is not reported, so none.
     static func metaLine(_ task: BoardTaskRow, owner: String, now: Date) -> String {
         var parts = ["Started by \(owner)"]
+        // A run of a scheduled job says on what schedule, in the deployment's words (rule 21).
+        let schedule = task.when?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if task.isRun, !schedule.isEmpty { parts[0] += ", on a schedule: \(schedule)" }
         if let running = running(task, now: now) {
             parts.append("running \(running)")
         } else if let start = SessionTime.parse(task.started), let end = SessionTime.parse(task.ended) {
@@ -425,13 +697,15 @@ enum BoardPresentation {
         }
     }
 
-    /// An agent's kind in a word (rule 24).
-    static func kind(_ agent: BoardAgentRow) -> String {
+    /// An agent's kind in a word (rule 24). A run is the purpose-built
+    /// agent it runs as, by name: `task` is the run's own.
+    static func kind(_ agent: BoardAgentRow, in task: BoardTaskRow? = nil) -> String {
         switch agent.kind {
         case .agent: "Subagent"
         case .workflow: "Workflow agent"
         case .shell: "Process"
         case .monitor: "Monitor"
+        case .run: task?.owner.flatMap { $0.isEmpty ? nil : $0 } ?? "Run"
         }
     }
 
@@ -452,7 +726,7 @@ enum BoardPresentation {
     }
 
     /// Whether Stop all is offered: something on the task can still be stopped.
-    static func canStopAll(_ task: BoardTaskRow) -> Bool { task.agents.contains { $0.canStop } }
+    static func canStopAll(_ task: BoardTaskRow) -> Bool { task.canStop || task.agents.contains { $0.canStop } }
 
     /// Stop all asks first (rule 26).
     static func stopAllQuestion(_ task: BoardTaskRow) -> String {
@@ -507,8 +781,8 @@ enum BoardPresentation {
     }
 
     /// An agent card's second line: its model where named, else its kind.
-    static func agentCardNote(_ agent: BoardAgentRow) -> String {
-        agent.model.map(modelName) ?? kind(agent)
+    static func agentCardNote(_ agent: BoardAgentRow, in task: BoardTaskRow? = nil) -> String {
+        agent.model.map(modelName) ?? kind(agent, in: task)
     }
 
     /// An agent card's words: what it needs or why it stopped, with what it is.
@@ -558,6 +832,17 @@ extension AppModel {
     /// What the board draws: nothing while it cannot know (rule 41).
     var boardTasks: [BoardTaskRow] { boardKnown ? board.tasks : [] }
 
+    /// v0.38: the gateway reports work outside a conversation (`board.v2`).
+    var boardRunsOffered: Bool { boardOffered && hello?.capabilities.contains(BoardSchedule.capability) == true }
+
+    /// The scheduled work waiting to run; nothing while the board cannot know.
+    var boardJobs: [BoardJobRow] { boardKnown ? board.jobs : [] }
+
+    /// The columns drawn: Scheduled only once the gateway has sent a schedule.
+    var boardColumns: [BoardPresentation.Column] {
+        BoardPresentation.columns(scheduleKnown: boardKnown && board.scheduleKnown)
+    }
+
     var boardView: BoardViewKind {
         BoardPresentation.view(chosen: settings.boardView, deployment: board.deploymentView)
     }
@@ -577,10 +862,12 @@ extension AppModel {
         if openSpace != nil { setOpenSpace(nil) }
         showBoard()
         boardTaskOpen = nil
+        boardEarlierOpen = false
         boardStopProblem = nil
         if viewerFocus == nil, let chat = shownChat {
             toggleFocus(chat: chat)
             boardBeganFocus = true
+            boardFocusChats = [chat]
         }
     }
 
@@ -589,8 +876,9 @@ extension AppModel {
         guard boardOpen else { return }
         hideBoard()
         boardTaskOpen = nil
+        boardEarlierOpen = false
         boardStopAllAsking = nil
-        if boardBeganFocus { endFocus() }
+        if boardBeganFocus { endBoardFocus() }
         boardBeganFocus = false
     }
 
@@ -598,31 +886,139 @@ extension AppModel {
     func showBoardTask(_ id: String?) {
         boardTaskOpen = id
         boardStopProblem = nil
+        if id != nil { boardEarlierOpen = false }
     }
 
     /// Tasks that left the Board: a page open on one goes back to the board.
     func boardTasksLeft(_ ids: [String]) {
         if let open = boardTaskOpen, ids.contains(open) { boardTaskOpen = nil }
         if let asking = boardStopAllAsking, ids.contains(asking) { boardStopAllAsking = nil }
+        let gone = Set(ids)
+        boardAnswersPending = boardAnswersPending.filter { !gone.contains($0.value.task) }
+        if let refused = boardAnswerRefused, gone.contains(refused.task) { boardAnswerRefused = nil }
+        // v0.38: the runs among them are now earlier ones, so the list held is out of date.
+        guard boardRunsOffered else { return }
+        board.forgetEarlier()
+        boardEarlierAsked = nil
+        if boardEarlierOpen { loadEarlier() }
     }
 
     /// Whether the conversation that owns `task` can be shown: it is in
     /// the list still (a closed thread's is in History).
     func canOpenConversation(of task: BoardTaskRow) -> Bool {
-        chats.contains { $0.chat == task.chat }
+        // No conversation owns a run (rule 25).
+        guard let chat = task.chat else { return false }
+        return chats.contains { $0.chat == chat }
     }
 
     /// Go to the conversation that owns `task`: where its question waits
     /// (rule 14a), or a closed thread in History (rule 38). The Board
     /// stays where it is, as wide as it was.
     func openConversation(of task: BoardTaskRow) {
-        guard canOpenConversation(of: task) else { return }
+        guard canOpenConversation(of: task), let chat = task.chat else { return }
+        showConversationBesideBoard(chat)
+    }
+
+    /// Show `chat` with the Board where it is, as wide as it was.
+    private func showConversationBesideBoard(_ chat: Int) {
         let wide = layoutFocused
         closeDocumentView()
-        if shownChat != task.chat { open(chat: task.chat) }
-        if wide, viewerFocus == nil, let chat = shownChat { toggleFocus(chat: chat) }
+        if shownChat != chat { open(chat: chat) }
+        if wide, viewerFocus == nil, let shown = shownChat {
+            toggleFocus(chat: shown)
+            if boardBeganFocus { boardFocusChats.insert(shown) }
+        }
         // The question is answered there: the composer is ready to type in.
         requestComposerFocus()
+    }
+
+    // MARK: v0.38: a run's question (rule 14a)
+
+    /// Where Answer goes when the person just presses it; `nil` at the thread limit.
+    var boardAnswerDefault: BoardPresentation.AnswerChoice? {
+        BoardPresentation.answerDefault(threadsOpen: threads.open.count, limit: threads.limit, threadsOn: threadsOn)
+    }
+
+    /// The thread limit is reached: Answer has no default, and the card says why.
+    var boardAnswerAtLimit: Bool { threadsOn && boardAnswerDefault == nil }
+
+    /// What `task`'s card and page offer for its question, as things stand in this window.
+    func boardAnswerOffer(_ task: BoardTaskRow) -> BoardPresentation.AnswerOffer {
+        let offer = BoardPresentation.answerOffer(
+            task, threadsOpen: threads.open.count, limit: threads.limit, threadsOn: threadsOn, single: isSinglePresentation)
+        // A conversation that is no longer listed cannot be gone to.
+        if case .goTo = offer, boardQuestionChat(of: task) == nil { return .none }
+        return offer
+    }
+
+    /// The conversation a run's question was put in, where it can be gone to.
+    func boardQuestionChat(of task: BoardTaskRow) -> Int? {
+        guard task.isRun, task.state == .needsYou, let chat = task.askedIn, chats.contains(where: { $0.chat == chat }) else { return nil }
+        return chat
+    }
+
+    /// That conversation by the name the person knows: Main, or a thread by number.
+    func boardConversationName(_ chat: Int) -> String {
+        let summary = chats.first { $0.chat == chat }
+        if let slot = summary?.thread?.slot { return "Thread \(slot)" }
+        if isSinglePresentation { return BoardPresentation.mainName }
+        return summary?.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Conversation \(chat)"
+    }
+
+    /// Go to the conversation a run's question is waiting in.
+    func openBoardQuestion(of task: BoardTaskRow) {
+        guard let chat = boardQuestionChat(of: task) else { return }
+        showConversationBesideBoard(chat)
+    }
+
+    /// Answer a run's question in a new thread or in Main. The gateway
+    /// puts the question there; the row that names the conversation then
+    /// takes the person to it.
+    func answerOnBoard(_ task: String, where choice: BoardPresentation.AnswerChoice) {
+        guard boardKnown, board.task(task)?.canAnswer == true, !isAnsweringOnBoard(task) else { return }
+        if boardAnswerRefused?.task == task { boardAnswerRefused = nil }
+        let id = Self.requestId()
+        boardAnswersPending[id] = BoardAnswer(task: task, where: choice, id: id)
+        send(.boardAnswer(BoardAnswer(task: task, where: choice, id: id)))
+    }
+
+    /// An Answer for this task is out and the gateway has not said where the question is.
+    func isAnsweringOnBoard(_ task: String) -> Bool {
+        boardAnswersPending.values.contains { $0.task == task }
+    }
+
+    /// Why the gateway refused the last Answer for this task.
+    func boardAnswerProblem(_ task: String) -> String? {
+        boardAnswerRefused?.task == task ? boardAnswerRefused?.message : nil
+    }
+
+    // MARK: v0.38: earlier runs (rule 38)
+
+    /// Open the page of runs that left the Board, or go back to the board.
+    func showBoardEarlier(_ shown: Bool = true) {
+        guard shown else { boardEarlierOpen = false; return }
+        guard boardRunsOffered else { return }
+        boardTaskOpen = nil
+        boardEarlierOpen = true
+        if !board.earlierLoaded { loadEarlier() }
+    }
+
+    /// Ask for the next page of earlier runs: the newest first, then older
+    /// with the cursor the last page gave. One page is asked for at a time.
+    func loadEarlier() {
+        guard boardKnown, boardRunsOffered, boardEarlierAsked == nil else { return }
+        guard !board.earlierLoaded || board.earlierMore else { return }
+        let id = Self.requestId()
+        boardEarlierAsked = id
+        send(.boardEarlier(BoardEarlier(cursor: board.earlierCursor, id: id)))
+    }
+
+    /// A page arrived. Only the one this window asked for is added: its
+    /// cursor is the one the next page is asked with.
+    func boardHistoryArrived(_ page: BoardHistory) {
+        guard let asked = boardEarlierAsked, page.id == asked else { return }
+        boardEarlierAsked = nil
+        board.addEarlier(page)
     }
 
     /// Who has `task`, as its card says.
@@ -663,12 +1059,25 @@ extension AppModel {
             if let agent = stop.agent { return stoppable.contains(agent) }
             return !stoppable.isEmpty
         }
+        // v0.38: an Answer is answered once the question is in a conversation
+        // (or is no longer asked): this window's own Answer then goes there.
+        guard !task.canAnswer else { return }
+        let answered = boardAnswersPending.filter { $0.value.task == task.id }
+        if boardAnswerRefused?.task == task.id { boardAnswerRefused = nil }
+        guard !answered.isEmpty else { return }
+        for id in answered.keys { boardAnswersPending[id] = nil }
+        openBoardQuestion(of: task)
     }
 
     /// The gateway refused a stop: its reason shows on the task's page.
     func applyBoardError(_ error: ErrorMessage) {
-        guard let id = error.id, boardStopsPending.removeValue(forKey: id) != nil else { return }
-        boardStopProblem = error.message
+        guard let id = error.id else { return }
+        if boardStopsPending.removeValue(forKey: id) != nil { boardStopProblem = error.message }
+        // v0.38: a refused Answer says why on its card; a refused page of earlier just ends its wait.
+        if let answer = boardAnswersPending.removeValue(forKey: id) {
+            boardAnswerRefused = BoardAnswerRefusal(task: answer.task, message: error.message)
+        }
+        if boardEarlierAsked == id { boardEarlierAsked = nil }
     }
 
     /// The connection went: the board no longer knows (rule 41).
@@ -676,5 +1085,8 @@ extension AppModel {
         board.lost()
         boardStopsPending = [:]
         boardStopAllAsking = nil
+        boardAnswersPending = [:]
+        boardAnswerRefused = nil
+        boardEarlierAsked = nil
     }
 }

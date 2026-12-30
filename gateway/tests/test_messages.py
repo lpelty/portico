@@ -90,6 +90,11 @@ EXPECTED_KEYS = {
     "server.board.snapshot",
     "server.board.task",
     "server.board.cleared",
+    # v0.38: board.v2
+    "client.board.answer",
+    "client.board.earlier",
+    "server.board.schedule",
+    "server.board.history",
     "client.viewer.result",
     # v0.12 spaces
     "server.spaces.list",
@@ -194,7 +199,8 @@ def test_every_type_has_schema_def_and_example():
     # v0.36's board.stop, board.snapshot, board.task, board.cleared
     # v0.37's diagnostics.get, diagnostics.set, diagnostics.delete, diagnostics.capture, diagnostics.state
     # v0.37's mcp.sign_in_cancel, mcp.signin_dismiss, mcp.signin
-    assert len(ex) == 143
+    # v0.38's board.answer, board.earlier, board.schedule, board.history
+    assert len(ex) == 147
     assert set(ex) == EXPECTED_KEYS
 
 

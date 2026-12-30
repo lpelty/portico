@@ -320,9 +320,12 @@ struct Question: Codable, Equatable, Sendable {
     var header: String
     var options: [Option]
     var multiSelect: Bool
+    /// v0.38: more about the question, drawn beneath it. Only a run's
+    /// question has one (the card `board.answer` puts in a conversation).
+    var detail: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case question, header, options
+        case question, header, options, detail
         case multiSelect = "multi_select"
     }
 }
@@ -380,7 +383,7 @@ struct HelloClient: Codable, Equatable, Sendable {
         Service.stuckCapability, AppOpen.capability, UserText.attachmentsCapability,
         FilesRootsSet.capability, FilesEdited.capability, AgentActivity.tasksCapability,
         DeploymentMessage.capability, commentsCapability, SigninWait.capability, TeamState.capability,
-        SpendSummary.capability, IdleState.capability, BoardSnapshot.capability,
+        SpendSummary.capability, IdleState.capability, BoardSnapshot.capability, BoardSchedule.capability,
         McpServers.pluginsCapability, DiagnosticsState.capability, McpSignin.capability,
     ]
 
@@ -2554,6 +2557,8 @@ enum ClientMessage: Codable, Equatable, Sendable {
     case spendSettings(SpendSettings)
     case idleSettings(IdleSettings)
     case boardStop(BoardStop)
+    case boardAnswer(BoardAnswer)
+    case boardEarlier(BoardEarlier)
     case viewerResult(ViewerResult)
     case spaceRefresh(SpaceRefresh)
     case spaceAct(SpaceAct)
@@ -2637,6 +2642,8 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .spendSettings: SpendSettings.messageType
         case .idleSettings: IdleSettings.messageType
         case .boardStop: BoardStop.messageType
+        case .boardAnswer: BoardAnswer.messageType
+        case .boardEarlier: BoardEarlier.messageType
         case .viewerResult: ViewerResult.messageType
         case .spaceRefresh: SpaceRefresh.messageType
         case .spaceAct: SpaceAct.messageType
@@ -2723,6 +2730,8 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case SpendSettings.messageType: self = .spendSettings(try SpendSettings(from: decoder))
         case IdleSettings.messageType: self = .idleSettings(try IdleSettings(from: decoder))
         case BoardStop.messageType: self = .boardStop(try BoardStop(from: decoder))
+        case BoardAnswer.messageType: self = .boardAnswer(try BoardAnswer(from: decoder))
+        case BoardEarlier.messageType: self = .boardEarlier(try BoardEarlier(from: decoder))
         case ViewerResult.messageType: self = .viewerResult(try ViewerResult(from: decoder))
         case SpaceRefresh.messageType: self = .spaceRefresh(try SpaceRefresh(from: decoder))
         case SpaceAct.messageType: self = .spaceAct(try SpaceAct(from: decoder))
@@ -2811,6 +2820,8 @@ enum ClientMessage: Codable, Equatable, Sendable {
         case .spendSettings(let m): try m.encode(to: encoder)
         case .idleSettings(let m): try m.encode(to: encoder)
         case .boardStop(let m): try m.encode(to: encoder)
+        case .boardAnswer(let m): try m.encode(to: encoder)
+        case .boardEarlier(let m): try m.encode(to: encoder)
         case .viewerResult(let m): try m.encode(to: encoder)
         case .spaceRefresh(let m): try m.encode(to: encoder)
         case .spaceAct(let m): try m.encode(to: encoder)
@@ -2896,6 +2907,8 @@ enum ServerMessage: Codable, Equatable, Sendable {
     case boardSnapshot(BoardSnapshot)
     case boardTask(BoardTaskChanged)
     case boardCleared(BoardCleared)
+    case boardSchedule(BoardSchedule)
+    case boardHistory(BoardHistory)
     case chatCompacted(ChatCompacted)
     case sessionRenewed(SessionRenewed)
     case filesResults(FilesResults)
@@ -2962,6 +2975,8 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .boardSnapshot: BoardSnapshot.messageType
         case .boardTask: BoardTaskChanged.messageType
         case .boardCleared: BoardCleared.messageType
+        case .boardSchedule: BoardSchedule.messageType
+        case .boardHistory: BoardHistory.messageType
         case .chatCompacted: ChatCompacted.messageType
         case .sessionRenewed: SessionRenewed.messageType
         case .filesResults: FilesResults.messageType
@@ -3030,6 +3045,8 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .boardSnapshot(let m): m.envelope
         case .boardTask(let m): m.envelope
         case .boardCleared(let m): m.envelope
+        case .boardSchedule(let m): m.envelope
+        case .boardHistory(let m): m.envelope
         case .chatCompacted(let m): m.envelope
         case .sessionRenewed(let m): m.envelope
         case .filesResults(let m): m.envelope
@@ -3099,6 +3116,8 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case BoardSnapshot.messageType: self = .boardSnapshot(try BoardSnapshot(from: decoder))
         case BoardTaskChanged.messageType: self = .boardTask(try BoardTaskChanged(from: decoder))
         case BoardCleared.messageType: self = .boardCleared(try BoardCleared(from: decoder))
+        case BoardSchedule.messageType: self = .boardSchedule(try BoardSchedule(from: decoder))
+        case BoardHistory.messageType: self = .boardHistory(try BoardHistory(from: decoder))
         case ChatCompacted.messageType: self = .chatCompacted(try ChatCompacted(from: decoder))
         case SessionRenewed.messageType: self = .sessionRenewed(try SessionRenewed(from: decoder))
         case FilesResults.messageType: self = .filesResults(try FilesResults(from: decoder))
@@ -3170,6 +3189,8 @@ enum ServerMessage: Codable, Equatable, Sendable {
         case .boardSnapshot(let m): try m.encode(to: encoder)
         case .boardTask(let m): try m.encode(to: encoder)
         case .boardCleared(let m): try m.encode(to: encoder)
+        case .boardSchedule(let m): try m.encode(to: encoder)
+        case .boardHistory(let m): try m.encode(to: encoder)
         case .chatCompacted(let m): try m.encode(to: encoder)
         case .sessionRenewed(let m): try m.encode(to: encoder)
         case .filesResults(let m): try m.encode(to: encoder)

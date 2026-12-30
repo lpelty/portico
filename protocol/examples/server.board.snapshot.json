@@ -36,6 +36,8 @@
       "asks": [
         "card-7"
       ],
+      "can_answer": false,
+      "can_stop": false,
       "chat": 1,
       "counts": {
         "done": 1,

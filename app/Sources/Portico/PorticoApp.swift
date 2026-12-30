@@ -30,6 +30,9 @@ struct PorticoApp: App {
         model.appVersion = Self.version
         // v0.36.4: a traced click says what the window was showing.
         InputTrace.state = { [weak model] in model?.inputTraceState ?? "" }
+        // v0.38 (PORT-167): and a press that nothing in the window took, what could have taken it away.
+        InputTrace.shown = { [weak model] in model?.shownChat }
+        InputTrace.model = { [weak model] in model?.inputTraceModel(callout: InputTrace.callout) ?? "" }
         // Pasted images never sent go after a week (v0.19 §8.2), off the main thread.
         let home = supervisor.home.url
         // Marks are kept with their page across sessions and restarts (v0.26.5).

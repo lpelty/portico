@@ -90,6 +90,13 @@ struct QuestionDraft: Equatable {
         option.label.trimmingCharacters(in: .whitespaces).hasSuffix("(Recommended)")
     }
 
+    /// v0.38: more about the question, drawn beneath it; `nil` when the
+    /// gateway sent none or only blank space.
+    func detail(_ index: Int) -> String? {
+        let text = question(index)?.detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? nil : text
+    }
+
     /// Whether any option of the question carries a preview: the preview
     /// column shows only then.
     func hasPreviews(_ index: Int) -> Bool {
@@ -354,6 +361,16 @@ struct QuestionCard: View {
 
     private var optionList: some View {
         VStack(alignment: .leading, spacing: 2) {
+            // v0.38: what the person needs to answer it, under the question (a run's question).
+            if let detail = draft.detail(page) {
+                Text(detail)
+                    .scaledFont(13)
+                    .foregroundStyle(Theme.text2)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 8)
+            }
             ForEach(Array(options.enumerated()), id: \.offset) { index, option in
                 optionRow(option, at: index)
             }

@@ -17,6 +17,12 @@ final class BoardTests: XCTestCase {
         var stops: [BoardStop] {
             frames.compactMap { if case .boardStop(let stop) = $0 { stop } else { nil } }
         }
+        var answers: [BoardAnswer] {
+            frames.compactMap { if case .boardAnswer(let answer) = $0 { answer } else { nil } }
+        }
+        var earlier: [BoardEarlier] {
+            frames.compactMap { if case .boardEarlier(let earlier) = $0 { earlier } else { nil } }
+        }
     }
 
     // MARK: - fixtures
@@ -51,11 +57,15 @@ final class BoardTests: XCTestCase {
             endedWhy: endedWhy)
     }
 
-    private static func hello(board: Bool = true, single: Bool = true) -> HelloServer {
+    /// `runs`: the gateway also offers `board.v2` (v0.38); `threads`: it has threads.
+    private static func hello(board: Bool = true, single: Bool = true, runs: Bool = false, threads: Bool = true) -> HelloServer {
+        var capabilities = threads ? ["threads.v1"] : []
+        if board { capabilities.append("board.v1") }
+        if board, runs { capabilities.append("board.v2") }
         var hello = HelloServer(
-            protocol: protocolVersion, gatewayVersion: "0.36.0", epoch: "e-\(board)",
+            protocol: protocolVersion, gatewayVersion: "0.36.0", epoch: "e-\(board)-\(runs)-\(threads)",
             brand: Brand(name: "Portico", agentName: "Acme"), actions: [], roots: [], commands: [],
-            capabilities: board ? ["board.v1", "threads.v1"] : ["threads.v1"])
+            capabilities: capabilities)
         hello.presentation = single ? "single" : nil
         return hello
     }
@@ -196,6 +206,55 @@ final class BoardTests: XCTestCase {
         XCTAssertFalse(model.viewerColumnShown, "and the conversation's own viewer is as it was: closed")
     }
 
+    func testClosingTheBoardAfterAThreadSwitchLeavesNoFocusBehind() {
+        let (model, _) = model(tasks: [Self.task("a", .needsYou, chat: 4, thread: 1)])
+        model.setViewer(visible: true, for: 3)
+        model.openBoard()
+        XCTAssertTrue(model.layoutFocused, "the Board opens wide")
+        // The person looks at the thread while the Board is open, then leaves the Board.
+        model.open(chat: 4)
+        model.closeBoard()
+        XCTAssertFalse(model.layoutFocused)
+        XCTAssertTrue(model.sidebarVisible)
+        model.open(chat: 3)
+        XCTAssertTrue(model.viewerColumnShown, "Main's own viewer is still up")
+        XCTAssertFalse(model.layoutFocused, "Main is not in a Focus the person never asked for")
+        XCTAssertTrue(model.sidebarVisible)
+        XCTAssertEqual(model.keptFocus, [])
+    }
+
+    func testClosingTheBoardAfterGoingToAQuestionLeavesNoFocusBehind() {
+        let (model, _) = model(tasks: [Self.task("a", .needsYou, chat: 4, thread: 1)])
+        model.setViewer(visible: true, for: 3)
+        model.setViewer(visible: true, for: 4)
+        model.openBoard()
+        model.openConversation(of: model.boardTasks[0])
+        XCTAssertEqual(model.shownChat, 4)
+        XCTAssertTrue(model.layoutFocused, "the Board is still wide beside it")
+        model.closeBoard()
+        XCTAssertFalse(model.layoutFocused)
+        XCTAssertTrue(model.sidebarVisible)
+        model.open(chat: 3)
+        XCTAssertFalse(model.layoutFocused)
+        model.open(chat: 4)
+        XCTAssertFalse(model.layoutFocused)
+        XCTAssertTrue(model.sidebarVisible)
+        XCTAssertEqual(model.keptFocus, [])
+    }
+
+    func testFocusThePersonStartedBeforeTheBoardIsKeptAcrossIt() {
+        let (model, _) = model(tasks: [Self.task("a")])
+        model.setViewer(visible: true, for: 3)
+        model.toggleFocus(chat: 3)
+        XCTAssertTrue(model.layoutFocused)
+        model.openBoard()
+        model.open(chat: 4)
+        model.closeBoard()
+        XCTAssertEqual(model.keptFocus, [3], "Main is still remembered as in Focus")
+        model.open(chat: 3)
+        XCTAssertTrue(model.layoutFocused, "the Focus the person began is back with Main")
+    }
+
     func testOpeningASpaceLeavesTheBoardAndTheBoardLeavesASpace() {
         let (model, _) = model(tasks: [Self.task("a")])
         model.spaces = [SpaceInfo(id: "brief", title: "Brief", icon: "doc", location: "/tmp/brief.md", media: "markdown", updated: Self.t0)]
@@ -227,7 +286,9 @@ final class BoardTests: XCTestCase {
             Self.task("f-old", .finished, outcome: .done, ended: "2026-12-23T08:00:00Z"),
             Self.task("f-new", .finished, outcome: .failed, ended: "2026-12-23T09:30:00Z"),
         ]
-        XCTAssertEqual(BoardPresentation.Column.allCases.map(\.title), ["Needs you", "Working", "Finished"])
+        // v0.38 adds Scheduled, which holds jobs and no task; without a schedule the three are as they were.
+        XCTAssertEqual(BoardPresentation.columns(scheduleKnown: false).map(\.title), ["Needs you", "Working", "Finished"])
+        XCTAssertEqual(BoardPresentation.cards(.scheduled, in: tasks), [])
         XCTAssertEqual(BoardPresentation.cards(.needsYou, in: tasks).map(\.id), ["n-old", "n-new"], "the longest waiting first")
         XCTAssertEqual(BoardPresentation.cards(.working, in: tasks).map(\.id), ["w-new", "w-old"])
         XCTAssertEqual(BoardPresentation.cards(.finished, in: tasks).map(\.id), ["f-new", "f-old"], "the most recent first")
@@ -669,5 +730,508 @@ final class BoardTests: XCTestCase {
         let one = [Self.task("a", agents: [Self.agent("w")])]
         XCTAssertEqual(P.headerSummary(one, agents: true), P.agentsLine(one))
         XCTAssertEqual(P.headerSummary(one, agents: false), P.Summary(one).line)
+    }
+
+    // MARK: - v0.38 (PORT-150 to PORT-152): runs, the schedule and earlier
+
+    /// A run's row: no conversation owns it, and its one agent is the run.
+    private static func run(
+        _ state: BoardTaskRow.State = .working, id: String = "run-r1", owner: String? = "Metrics agent", job: String? = nil,
+        when: String? = nil, line: String? = nil, detail: String? = nil, canAnswer: Bool = false, askedIn: Int? = nil,
+        outcome: BoardTaskRow.Outcome? = nil, ended: String? = nil
+    ) -> BoardTaskRow {
+        let open = state != .finished
+        let agentState: BoardAgentRow.State = state == .needsYou ? .needsYou : state == .working ? .working : .done
+        return BoardTaskRow(
+            id: id, chat: nil, name: "Weekly metrics", state: state, started: t0, outcome: outcome, ended: ended, line: line,
+            agents: [BoardAgentRow(id: id, kind: .run, description: "Weekly metrics", state: agentState, started: t0, canStop: open)],
+            owner: owner, job: job, when: when, detail: detail, canAnswer: canAnswer, askedIn: askedIn, canStop: open)
+    }
+
+    private static let jobs = [
+        BoardJobRow(id: "inbox", name: "Inbox triage", owner: "Main", nextRun: "2026-12-24T15:00:00Z", when: "Weekdays 7:00 AM"),
+        BoardJobRow(id: "metrics", name: "Weekly metrics", owner: "Metrics agent", nextRun: "2026-12-28T16:00:00Z"),
+    ]
+
+    /// A connected model whose gateway offers `board.v2`: Main (chat 3) and `threads` open threads beside it.
+    private func runsModel(tasks: [BoardTaskRow] = [], threads: Int = 1, threadsOn: Bool = true) -> (AppModel, Sent) {
+        let model = AppModel(settings: isolatedSettings())
+        let sent = Sent()
+        model.outbound = { sent.frames.append($0) }
+        model.setConnection(.connected)
+        model.apply(.hello(Self.hello(runs: true, threads: threadsOn)))
+        model.apply(.chatList(ChatList(chats: [Self.chat(3)] + (0..<threads).map { Self.chat(4 + $0, slot: 1 + $0) })))
+        model.apply(.boardSnapshot(BoardSnapshot(tasks: tasks)))
+        model.open(chat: 3)
+        return (model, sent)
+    }
+
+    func testTheAppAsksForRunsRightAfterTheBoard() throws {
+        let all = HelloClient.appCapabilities
+        let v1 = try XCTUnwrap(all.firstIndex(of: "board.v1"))
+        XCTAssertEqual(all[v1 + 1], "board.v2")
+    }
+
+    func testARunsRowDecodesWithNoChat() throws {
+        let frame = #"{"type":"board.task","ts":"2026-12-23T15:00:00Z","task":{"id":"run-inbox-2026-12-23","name":"Inbox triage","state":"needs_you","started":"2026-12-23T15:00:00Z","owner":"Main","job":"inbox","when":"Weekdays 7:00 AM","line":"Needs you to sign in to the survey tool","detail":"Open the survey tool and sign in, then say done.","can_answer":true,"can_stop":true,"owner_closed":false,"asks":[],"counts":{"needs_you":1},"models":[],"agents":[{"id":"run-inbox-2026-12-23","kind":"run","description":"Inbox triage","state":"needs_you","started":"2026-12-23T15:00:00Z","can_stop":true}]}}"#
+        guard case .boardTask(let changed) = try JSONDecoder().decode(ServerMessage.self, from: Data(frame.utf8)) else {
+            return XCTFail("board.task decodes into its case")
+        }
+        let task = changed.task
+        XCTAssertNil(task.chat)
+        XCTAssertTrue(task.isRun)
+        XCTAssertEqual([task.owner, task.job, task.when], ["Main", "inbox", "Weekdays 7:00 AM"])
+        XCTAssertEqual(task.detail, "Open the survey tool and sign in, then say done.")
+        XCTAssertTrue(task.canAnswer)
+        XCTAssertTrue(task.canStop)
+        XCTAssertNil(task.askedIn)
+        XCTAssertEqual(task.asks, [], "a run's question is no conversation's card")
+        XCTAssertEqual(task.agents.first?.kind, .run)
+        // Once the person chose where, the row names the conversation.
+        let placed = frame.replacingOccurrences(of: #""can_answer":true"#, with: #""can_answer":false,"asked_in":4"#)
+        guard case .boardTask(let after) = try JSONDecoder().decode(ServerMessage.self, from: Data(placed.utf8)) else {
+            return XCTFail("board.task decodes into its case")
+        }
+        XCTAssertEqual(after.task.askedIn, 4)
+        XCTAssertFalse(after.task.canAnswer)
+    }
+
+    func testAV036RowStillDecodes() throws {
+        let row = #"{"id":"3:t:1","chat":3,"name":"n","state":"working","started":"2026-12-23T10:00:00Z"}"#
+        let task = try JSONDecoder().decode(BoardTaskRow.self, from: Data(row.utf8))
+        XCTAssertEqual(task.chat, 3)
+        XCTAssertFalse(task.isRun)
+        XCTAssertFalse(task.canAnswer)
+        XCTAssertFalse(task.canStop)
+        XCTAssertNil(task.owner)
+        XCTAssertNil(task.askedIn)
+    }
+
+    func testAQuestionsDetailIsReadWhereTheGatewaySendsOne() throws {
+        let with = #"{"question":"Needs you to sign in","header":"Inbox triage","options":[],"multi_select":false,"detail":"Open the tool, then say done."}"#
+        XCTAssertEqual(try JSONDecoder().decode(Question.self, from: Data(with.utf8)).detail, "Open the tool, then say done.")
+        let without = #"{"question":"Which one?","header":"Pick","options":[],"multi_select":false}"#
+        XCTAssertNil(try JSONDecoder().decode(Question.self, from: Data(without.utf8)).detail)
+        // The card draws it beneath the question; blank space is no detail.
+        func card(_ detail: String?) -> CardAsk {
+            let question = Question(question: "Needs you to sign in", header: "Inbox triage", options: [], multiSelect: false, detail: detail)
+            return CardAsk(chat: 3, id: "card-run", kind: .question, title: "Inbox triage", questions: [question])
+        }
+        XCTAssertEqual(QuestionDraft(card: card(" Open the tool, then say done.\n")).detail(0), "Open the tool, then say done.")
+        XCTAssertNil(QuestionDraft(card: card("  ")).detail(0))
+        XCTAssertNil(QuestionDraft(card: card(nil)).detail(0))
+    }
+
+    func testAnswerAndEarlierGoOutAsTheirFrames() throws {
+        let answer = try JSONEncoder().encode(ClientMessage.boardAnswer(BoardAnswer(task: "run-r1", where: .thread, id: "r1", ts: Self.t0)))
+        XCTAssertEqual(
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: answer) as? [String: String]),
+            ["type": "board.answer", "task": "run-r1", "where": "thread", "id": "r1", "ts": Self.t0])
+        let first = try JSONEncoder().encode(ClientMessage.boardEarlier(BoardEarlier(id: "r2", ts: Self.t0)))
+        XCTAssertEqual(
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: first) as? [String: String]),
+            ["type": "board.earlier", "id": "r2", "ts": Self.t0], "the newest page asks with no cursor")
+    }
+
+    func testScheduledColumnOnlyWhenTheGatewaySentASchedule() {
+        typealias P = BoardPresentation
+        XCTAssertEqual(P.columns(scheduleKnown: false), [.needsYou, .working, .finished], "an older gateway: the Board as it was")
+        XCTAssertEqual(P.columns(scheduleKnown: true), [.needsYou, .working, .scheduled, .finished])
+        XCTAssertEqual(P.Column.scheduled.title, "Scheduled")
+        let (model, _) = runsModel()
+        XCTAssertEqual(model.boardColumns, [.needsYou, .working, .finished], "board.v2 offered, but no schedule has come")
+        model.apply(.boardSchedule(BoardSchedule(jobs: [])))
+        XCTAssertEqual(model.boardColumns, [.needsYou, .working, .scheduled, .finished], "an empty schedule is still a schedule")
+    }
+
+    func testWhenLineUsesTheDeploymentsWords() {
+        typealias P = BoardPresentation
+        let job = Self.jobs[0]
+        XCTAssertEqual(P.whenLine(job, now: Self.now, calendar: Self.utc, locale: Self.us), "Weekdays 7:00 AM", "shown as given, whatever the time")
+        XCTAssertEqual(P.whenSymbol(job), "repeat")
+        XCTAssertEqual(P.whenSymbol(Self.jobs[1]), "calendar", "a single time")
+        // Blank words are no words: the time is used.
+        let blank = BoardJobRow(id: "x", name: "X", owner: "Main", nextRun: "2026-12-23T14:30:00Z", when: "  ")
+        XCTAssertEqual(P.whenLine(blank, now: Self.now, calendar: Self.utc, locale: Self.us), "Today 2:30 PM")
+    }
+
+    func testWhenLineSaysTodayTomorrowAndWasDue() {
+        func line(_ stamp: String) -> String {
+            BoardPresentation.whenLine(
+                BoardJobRow(id: "j", name: "J", owner: "Main", nextRun: stamp), now: Self.now, calendar: Self.utc, locale: Self.us)
+        }
+        // Now is Wednesday 2026-12-23, 10:06 AM.
+        XCTAssertEqual(line("2026-12-23T14:30:00Z"), "Today 2:30 PM")
+        XCTAssertEqual(line("2026-12-24T08:00:00Z"), "Tomorrow 8:00 AM")
+        XCTAssertEqual(line("2026-12-28T16:00:00Z"), "Monday 4:00 PM", "a weekday within a week")
+        XCTAssertEqual(line("2026-12-30T08:00:00Z"), "Dec 30, 8:00 AM", "a week out the weekday would be taken for this one")
+        XCTAssertEqual(line("2027-01-04T08:00:00Z"), "Jan 4, 2027, 8:00 AM")
+        XCTAssertEqual(line("2026-12-23T07:00:00Z"), "Was due today 7:00 AM")
+        XCTAssertEqual(line("2026-12-22T07:00:00Z"), "Was due yesterday 7:00 AM")
+        XCTAssertEqual(line("2026-12-15T07:00:00Z"), "Was due Dec 15, 7:00 AM")
+    }
+
+    func testOwnerOfARunIsItsAgent() {
+        typealias P = BoardPresentation
+        XCTAssertEqual(P.owner(Self.run(owner: "Metrics agent"), single: true), "Metrics agent")
+        XCTAssertEqual(P.owner(Self.run(owner: "Main"), single: false), "Main", "as the deployment named it, whatever the presentation")
+        XCTAssertEqual(P.ownerIcon(Self.run(owner: "Main")), P.ownerIcon(Self.task("a")), "Main's own mark")
+        XCTAssertEqual(P.ownerIcon(Self.run(owner: "Metrics agent")), P.agentIcon)
+        XCTAssertNotEqual(P.agentIcon, P.ownerIcon(Self.task("a", thread: 1)))
+        let (model, _) = runsModel(tasks: [Self.run()])
+        XCTAssertEqual(model.boardOwner(model.boardTasks[0]), "Metrics agent")
+        XCTAssertFalse(model.canOpenConversation(of: model.boardTasks[0]), "no conversation owns it")
+        // Its one row is the named agent, not a subagent (rule 24).
+        XCTAssertEqual(P.kind(Self.run().agents[0], in: Self.run()), "Metrics agent")
+        XCTAssertEqual(P.agentsLine([Self.run()]), "1 agent")
+    }
+
+    func testARunsTopLineSaysItsScheduleInTheDeploymentsWords() {
+        typealias P = BoardPresentation
+        XCTAssertEqual(
+            P.metaLine(Self.run(when: "Weekdays 7:00 AM"), owner: "Metrics agent", now: Self.now),
+            "Started by Metrics agent, on a schedule: Weekdays 7:00 AM · running 6 m")
+        XCTAssertEqual(P.metaLine(Self.run(), owner: "Metrics agent", now: Self.now), "Started by Metrics agent · running 6 m")
+    }
+
+    func testAnswerDefaultsToAThreadWhileASlotIsFree() {
+        typealias P = BoardPresentation
+        XCTAssertEqual(P.answerDefault(threadsOpen: 0, limit: 2, threadsOn: true), .thread)
+        XCTAssertEqual(P.answerDefault(threadsOpen: 1, limit: 2, threadsOn: true), .thread)
+        XCTAssertEqual(P.answerTitle(.thread, single: true), "Answer in a new thread")
+        let (model, _) = runsModel(threads: 1)
+        XCTAssertEqual(model.boardAnswerDefault, .thread)
+        XCTAssertFalse(model.boardAnswerAtLimit)
+    }
+
+    func testAnswerHasNoDefaultAtTheLimit() {
+        typealias P = BoardPresentation
+        XCTAssertNil(P.answerDefault(threadsOpen: 2, limit: 2, threadsOn: true), "the person chooses Main or closes a thread first")
+        XCTAssertNil(P.answerDefault(threadsOpen: 3, limit: 2, threadsOn: true))
+        XCTAssertEqual(P.answerTitle(nil, single: true), "Answer")
+        XCTAssertEqual(P.answerAtLimit(limit: 2), "Two threads are open. Answer in Main, or close a thread first.")
+        XCTAssertEqual(P.answerAtLimit(limit: 1), "One thread is open. Answer in Main, or close a thread first.")
+        XCTAssertEqual(P.answerAtLimit(limit: 12), "12 threads are open. Answer in Main, or close a thread first.")
+        let (model, _) = runsModel(threads: 2)
+        XCTAssertNil(model.boardAnswerDefault)
+        XCTAssertTrue(model.boardAnswerAtLimit, "a first-class state, not an error (rule 14a)")
+    }
+
+    func testAnswerIsMainWhenThreadsAreOff() {
+        typealias P = BoardPresentation
+        XCTAssertEqual(P.answerDefault(threadsOpen: 0, limit: 2, threadsOn: false), .main)
+        XCTAssertEqual(P.answerDefault(threadsOpen: 5, limit: 2, threadsOn: false), .main)
+        XCTAssertEqual(P.answerTitle(.main, single: true), "Answer in Main")
+        XCTAssertEqual(P.answerTitle(.main, single: false), "Answer in a conversation", "with several conversations there is no Main to name")
+        XCTAssertEqual(P.answerTip(.thread, single: true), "The question opens in a new thread")
+        XCTAssertEqual(P.answerTip(.main, single: true), "The question opens in Main")
+        XCTAssertEqual(P.answerTip(.main, single: false), "The question opens in your newest conversation")
+        XCTAssertEqual(P.answerTip(nil, single: true), "Choose where to answer")
+        let (model, _) = runsModel(threads: 0, threadsOn: false)
+        XCTAssertEqual(model.boardAnswerDefault, .main)
+        XCTAssertFalse(model.boardAnswerAtLimit)
+    }
+
+    func testBoardScheduleReplacesTheJobs() {
+        let (model, _) = runsModel()
+        XCTAssertFalse(model.board.scheduleKnown)
+        model.apply(.boardSchedule(BoardSchedule(jobs: Self.jobs)))
+        XCTAssertTrue(model.board.scheduleKnown)
+        XCTAssertEqual(model.boardJobs.map(\.name), ["Inbox triage", "Weekly metrics"], "in the gateway's order: soonest first")
+        // A job with a run on the Board is left out by the gateway: the list is taken whole.
+        model.apply(.boardSchedule(BoardSchedule(jobs: [Self.jobs[1]])))
+        XCTAssertEqual(model.boardJobs.map(\.id), ["metrics"])
+        // A new snapshot is about tasks: the schedule stands until the gateway sends it again.
+        model.apply(.boardSnapshot(BoardSnapshot(tasks: [])))
+        XCTAssertEqual(model.boardJobs.map(\.id), ["metrics"])
+        XCTAssertFalse(BoardPresentation.showsHeadline([], jobs: model.boardJobs), "a scheduled card is a card")
+        XCTAssertTrue(BoardPresentation.showsHeadline([], jobs: []))
+    }
+
+    func testLosingTheGatewayForgetsTheSchedule() {
+        let (model, _) = runsModel()
+        model.apply(.boardSchedule(BoardSchedule(jobs: Self.jobs)))
+        model.apply(.boardHistory(BoardHistory(runs: [], more: false)))
+        model.setConnection(.disconnected)
+        XCTAssertEqual(model.boardJobs, [], "nothing stale is shown as current (rule 41)")
+        XCTAssertFalse(model.board.scheduleKnown)
+        XCTAssertEqual(model.boardColumns, [.needsYou, .working, .finished])
+        XCTAssertEqual(model.board.earlier, [])
+        // A gateway that comes back without runs never sends a schedule: no Scheduled column, no error.
+        model.setConnection(.connected)
+        model.apply(.hello(Self.hello(runs: false)))
+        model.apply(.boardSnapshot(BoardSnapshot(tasks: [])))
+        XCTAssertFalse(model.boardRunsOffered)
+        XCTAssertEqual(model.boardColumns, [.needsYou, .working, .finished])
+    }
+
+    func testAnsweringSendsWhereAndTakesThePersonToTheQuestion() throws {
+        let asking = Self.run(.needsYou, line: "Needs you to sign in", detail: "Open the tool.", canAnswer: true)
+        let (model, sent) = runsModel(tasks: [asking])
+        model.openBoard()
+        model.answerOnBoard("run-r1", where: .thread)
+        XCTAssertEqual(sent.answers.map(\.task), ["run-r1"])
+        XCTAssertEqual(sent.answers.map { $0.where }, [.thread])
+        XCTAssertTrue(model.isAnsweringOnBoard("run-r1"))
+        model.answerOnBoard("run-r1", where: .main)
+        XCTAssertEqual(sent.answers.count, 1, "one answer is out: a second press sends nothing")
+        // The gateway opens the thread (chat 5), then says where the question is.
+        model.apply(.chatList(ChatList(chats: [Self.chat(3), Self.chat(4, slot: 1), Self.chat(5, slot: 2)])))
+        model.apply(.boardTask(BoardTaskChanged(task: Self.run(.needsYou, line: "Needs you to sign in", askedIn: 5))))
+        XCTAssertFalse(model.isAnsweringOnBoard("run-r1"))
+        XCTAssertEqual(model.shownChat, 5, "where the question now waits")
+        XCTAssertTrue(model.boardOpen)
+        XCTAssertTrue(model.layoutFocused, "the Board is still wide beside it")
+    }
+
+    func testARowPlacedBySomeoneElseMovesNobody() {
+        let (model, _) = runsModel(tasks: [Self.run(.needsYou, canAnswer: true)])
+        model.apply(.boardTask(BoardTaskChanged(task: Self.run(.needsYou, askedIn: 4))))
+        XCTAssertEqual(model.shownChat, 3, "only this window's own Answer takes the person anywhere")
+    }
+
+    func testARefusedAnswerShowsItsReasonOnThatCard() throws {
+        let (model, sent) = runsModel(tasks: [Self.run(.needsYou, canAnswer: true)])
+        model.answerOnBoard("run-r1", where: .thread)
+        let id = try XCTUnwrap(sent.answers.last?.id)
+        model.apply(.error(ErrorMessage(code: "thread.limit", message: "Two threads are open, which is the most.", id: id)))
+        XCTAssertFalse(model.isAnsweringOnBoard("run-r1"))
+        XCTAssertEqual(model.boardAnswerProblem("run-r1"), "Two threads are open, which is the most.")
+        XCTAssertNil(model.boardAnswerProblem("run-other"))
+        model.answerOnBoard("run-r1", where: .main)
+        XCTAssertNil(model.boardAnswerProblem("run-r1"), "the next answer clears the last one's reason")
+        XCTAssertEqual(sent.answers.map { $0.where }, [.thread, .main])
+        // Nothing is answered from a board that cannot see, or for a card with no question waiting.
+        model.answerOnBoard("run-nobody", where: .main)
+        XCTAssertEqual(sent.answers.count, 2)
+    }
+
+    func testEarlierIsAskedForAPageAtATimeWithTheCursorAsItCame() throws {
+        func row(_ id: String, _ ended: String, _ outcome: BoardTaskRow.Outcome = .done) -> BoardEarlierRow {
+            BoardEarlierRow(id: id, name: "Inbox triage", owner: "Main", outcome: outcome, started: Self.t0, ended: ended)
+        }
+        let (model, sent) = runsModel()
+        model.openBoard()
+        model.showBoardEarlier()
+        XCTAssertTrue(model.boardEarlierOpen)
+        XCTAssertEqual(sent.earlier.count, 1, "opening the page asks for the newest runs")
+        XCTAssertNil(sent.earlier[0].cursor)
+        model.loadEarlier()
+        XCTAssertEqual(sent.earlier.count, 1, "one page is asked for at a time")
+        let cursor = "2026-12-21T16:00:12Z run-b"
+        model.apply(.boardHistory(BoardHistory(
+            runs: [row("run-a", "2026-12-22T15:03:40Z"), row("run-b", "2026-12-21T16:00:12Z", .failed)], more: true, cursor: cursor,
+            id: sent.earlier[0].id)))
+        XCTAssertEqual(model.board.earlier.map(\.id), ["run-a", "run-b"])
+        XCTAssertTrue(model.board.earlierMore)
+        model.loadEarlier()
+        XCTAssertEqual(sent.earlier.last?.cursor, cursor, "sent back exactly as it came")
+        // A deployment may use a run's id again: the same id, ended at another time, is another row.
+        model.apply(.boardHistory(BoardHistory(runs: [row("run-a", "2026-12-20T15:00:00Z")], more: false, id: sent.earlier.last?.id)))
+        XCTAssertEqual(model.board.earlier.count, 3)
+        XCTAssertEqual(Set(model.board.earlier.map(\.key)).count, 3, "a row is told apart by its id and when it ended")
+        XCTAssertFalse(model.board.earlierMore)
+        model.loadEarlier()
+        XCTAssertEqual(sent.earlier.count, 2, "nothing older to ask for")
+        // A page nobody asked for (an answer to another window) is not added.
+        model.apply(.boardHistory(BoardHistory(runs: [row("run-z", "2026-12-01T15:00:00Z")], more: false, id: "someone-else")))
+        XCTAssertEqual(model.board.earlier.count, 3)
+        // Back returns to the board.
+        model.showBoardEarlier(false)
+        XCTAssertFalse(model.boardEarlierOpen)
+        XCTAssertTrue(model.boardOpen)
+    }
+
+    func testAClearingMakesTheEarlierListStale() {
+        let done = Self.run(.finished, id: "run-done", outcome: .done, ended: "2026-12-23T10:05:00Z")
+        let (model, sent) = runsModel(tasks: [done])
+        model.openBoard()
+        model.showBoardEarlier()
+        model.apply(.boardHistory(BoardHistory(runs: [], more: false, id: sent.earlier[0].id)))
+        XCTAssertTrue(model.board.earlierLoaded)
+        // Main is renewed: the finished run leaves the Board and is now among the earlier ones.
+        model.apply(.boardCleared(BoardCleared(tasks: ["run-done"])))
+        XCTAssertEqual(model.boardTasks, [])
+        XCTAssertEqual(sent.earlier.count, 2, "the open page asks again from the newest")
+        XCTAssertNil(sent.earlier[1].cursor)
+    }
+
+    func testAnEarlierRunSaysHowAndWhenItEnded() {
+        typealias P = BoardPresentation
+        func line(_ outcome: BoardTaskRow.Outcome, _ ended: String, reason: String? = nil) -> String {
+            P.earlierLine(
+                BoardEarlierRow(id: "r", name: "N", owner: "Main", outcome: outcome, reason: reason, started: Self.t0, ended: ended),
+                now: Self.now, calendar: Self.utc, locale: Self.us)
+        }
+        XCTAssertEqual(line(.done, "2026-12-22T15:03:40Z"), "Done Dec 22, 3:03 PM")
+        XCTAssertEqual(line(.failed, "2026-12-21T16:00:12Z", reason: "the source site was down"), "Failed Dec 21, 4:00 PM: the source site was down")
+        XCTAssertEqual(line(.stopped, "2026-12-23T09:40:00Z"), "Stopped by you 9:40 AM", "today needs no date")
+        XCTAssertEqual(line(.done, "2025-12-22T15:03:40Z"), "Done Dec 22, 2025, 3:03 PM")
+        XCTAssertEqual(P.mark(.failed), .failed)
+        XCTAssertEqual(P.mark(.done), .done)
+    }
+
+    func testAThreadHoldingAQuestionIsNotUnused() {
+        let (model, _) = runsModel(threads: 0)
+        // The thread the gateway opens for a run's question: no name, no brief, nothing said in it.
+        var thread = Self.chat(4, slot: 1)
+        thread.title = nil
+        model.apply(.chatList(ChatList(chats: [Self.chat(3), thread])))
+        XCTAssertTrue(model.isUnusedThread(chat: 4))
+        let question = Question(question: "Needs you to sign in", header: "Weekly metrics", options: [], multiSelect: false, detail: "Open the tool.")
+        model.apply(.cardAsk(CardAsk(chat: 4, id: "card-run", kind: .question, title: "Weekly metrics", questions: [question])))
+        XCTAssertFalse(model.isUnusedThread(chat: 4), "switching away must not take the run's question with it")
+    }
+
+    private func threadAskedByARun() -> AppModel {
+        let (model, _) = runsModel(threads: 0)
+        var thread = Self.chat(4, slot: 1)
+        thread.title = nil
+        model.apply(.chatList(ChatList(chats: [Self.chat(3), thread])))
+        let question = Question(question: "Needs you to sign in", header: "Weekly metrics", options: [], multiSelect: false)
+        model.apply(.cardAsk(CardAsk(chat: 4, id: "card-run", kind: .question, title: "Weekly metrics", questions: [question])))
+        return model
+    }
+
+    func testAThreadThatAnsweredARunsQuestionIsKept() {
+        let model = threadAskedByARun()
+        model.answerCard(CardAnswer(chat: 4, id: "card-run", answer: ["answers": .object(["Needs you to sign in": .string("Done")])]))
+        XCTAssertEqual(model.openCards[4] ?? [], [])
+        XCTAssertFalse(model.isUnusedThread(chat: 4), "answered, and the gateway's record of it has not arrived yet")
+        // The gateway's record of the question and the answer is a line in the conversation.
+        model.apply(.cardAnswered(CardAnswered(chat: 4, id: "card-run")))
+        model.apply(.chatNotice(ChatNotice(chat: 4, text: "Weekly metrics asked: Needs you to sign in\nYou answered: Done")))
+        XCTAssertFalse(model.isUnusedThread(chat: 4))
+        XCTAssertEqual(model.transcripts[4]?.count, 1, "the thread holds what was asked and answered")
+    }
+
+    func testAThreadWhoseQuestionWasDismissedIsStillUnused() {
+        let model = threadAskedByARun()
+        model.answerCard(CardAnswer(chat: 4, id: "card-run", answer: ["declined": .string("dismissed")]))
+        XCTAssertTrue(model.isUnusedThread(chat: 4), "nothing was said in it: it goes when the person leaves it")
+    }
+
+    // MARK: - v0.38 (PORT-151, PORT-152): what is drawn (DA2a, DA3, DA5)
+
+    func testNarrowSectionsOrderAndWhatIsFolded() {
+        typealias P = BoardPresentation
+        XCTAssertEqual(
+            P.columns(scheduleKnown: true).map(\.title), ["Needs you", "Working", "Scheduled", "Finished"],
+            "the sections of the narrow list, in the columns' order (rule 32)")
+        XCTAssertEqual(P.sectionsStartFolded, [.scheduled, .finished])
+        XCTAssertTrue(P.sectionFolded(.scheduled, folded: P.sectionsStartFolded, count: 3))
+        XCTAssertFalse(P.sectionFolded(.scheduled, folded: P.sectionsStartFolded, count: 0), "empty, its line shows")
+        XCTAssertFalse(P.sectionFolded(.needsYou, folded: P.sectionsStartFolded, count: 2))
+        XCTAssertFalse(P.sectionFolded(.working, folded: P.sectionsStartFolded, count: 2))
+        XCTAssertEqual(P.emptyLine(.scheduled, single: true), "Work that runs on a schedule. Each card says when it runs next.")
+        XCTAssertFalse(P.nameColoured(.scheduled, count: 3), "only Needs you is coloured")
+        // A job is not a task: the arrows and the header's counts pass it by.
+        let (model, _) = runsModel(tasks: [Self.task("a")])
+        model.apply(.boardSchedule(BoardSchedule(jobs: Self.jobs)))
+        XCTAssertEqual(model.boardColumns.flatMap { P.cards($0, in: model.boardTasks).map(\.id) }, ["a"])
+        XCTAssertEqual(P.headerSummary(model.boardTasks, agents: false), "1 working")
+    }
+
+    func testAnswerButtonTitleByChoice() {
+        typealias P = BoardPresentation
+        let asking = Self.run(.needsYou, line: "Needs you to sign in", canAnswer: true)
+        func offer(_ task: BoardTaskRow, open: Int, threadsOn: Bool = true, single: Bool = true) -> P.AnswerOffer {
+            P.answerOffer(task, threadsOpen: open, limit: 2, threadsOn: threadsOn, single: single)
+        }
+        let rows = [
+            P.AnswerRow(choice: .thread, title: "Answer in a new thread", enabled: true),
+            P.AnswerRow(choice: .main, title: "Answer in Main", enabled: true),
+        ]
+        XCTAssertEqual(
+            offer(asking, open: 1), .choose(title: "Answer in a new thread", choice: .thread, menu: rows, note: nil),
+            "a new thread is the default, Main is in the menu (DA2a)")
+        // At the limit there is no default: the button only opens the menu, and the card says why.
+        let limited = [P.AnswerRow(choice: .thread, title: "Answer in a new thread", enabled: false), rows[1]]
+        XCTAssertEqual(
+            offer(asking, open: 2),
+            .choose(title: "Answer", choice: nil, menu: limited, note: "Two threads are open. Answer in Main, or close a thread first."))
+        // No threads in this deployment: Main, and no menu to choose from.
+        XCTAssertEqual(offer(asking, open: 0, threadsOn: false), .choose(title: "Answer in Main", choice: .main, menu: [], note: nil))
+        XCTAssertEqual(
+            offer(asking, open: 0, threadsOn: false, single: false),
+            .choose(title: "Answer in a conversation", choice: .main, menu: [], note: nil))
+        // Once the question is in a conversation the card has no button: it goes there.
+        XCTAssertEqual(offer(Self.run(.needsYou, askedIn: 4), open: 1), .goTo(chat: 4))
+        // Nothing to answer: a working run, and a conversation's own task (answered in its conversation).
+        XCTAssertEqual(offer(Self.run(), open: 1), .none)
+        XCTAssertEqual(offer(Self.task("a", .needsYou), open: 1), .none)
+
+        let (model, _) = runsModel(tasks: [asking, Self.run(.needsYou, id: "run-placed", askedIn: 4), Self.run(.needsYou, id: "run-gone", askedIn: 9)])
+        XCTAssertEqual(model.boardAnswerOffer(model.boardTasks[0]), offer(asking, open: 1))
+        XCTAssertEqual(model.boardAnswerOffer(model.boardTasks[1]), .goTo(chat: 4))
+        XCTAssertEqual(model.boardConversationName(4), "Thread 1")
+        XCTAssertEqual(model.boardConversationName(3), "Main")
+        XCTAssertEqual(model.boardAnswerOffer(model.boardTasks[2]), .none, "a conversation that is not listed cannot be gone to")
+    }
+
+    func testARunsTaskPageOffersNoOpenConversation() {
+        typealias P = BoardPresentation
+        let working = Self.run(when: "Weekdays 7:00 AM")
+        let (model, sent) = runsModel(tasks: [working, Self.run(.needsYou, id: "run-placed", askedIn: 4)])
+        XCTAssertFalse(model.canOpenConversation(of: working), "no conversation owns a run (rule 25)")
+        XCTAssertFalse(model.canOpenConversation(of: model.boardTasks[1]), "even once its question is in one")
+        XCTAssertTrue(P.canStopAll(working), "Stop is offered while the gateway would take it")
+        XCTAssertFalse(P.canStopAll(Self.run(.finished, outcome: .done)))
+        XCTAssertEqual(P.stateLine(working), "Working")
+        XCTAssertEqual(
+            P.metaLine(working, owner: model.boardOwner(working), now: Self.now),
+            "Started by Metrics agent, on a schedule: Weekdays 7:00 AM · running 6 m")
+        // Its question's conversation is gone to with the Board still open.
+        model.openBoard()
+        model.openBoardQuestion(of: model.boardTasks[1])
+        XCTAssertEqual(model.shownChat, 4)
+        XCTAssertTrue(model.boardOpen)
+        // Stop for a run is the same frame as for any task.
+        model.stopBoardAgent(task: "run-r1", agent: "run-r1")
+        XCTAssertEqual(sent.stops.map(\.task), ["run-r1"])
+    }
+
+    func testTheKeyboardAnswersARunsQuestion() {
+        typealias P = BoardPresentation
+        let asking = Self.run(.needsYou, canAnswer: true)
+        func offer(open: Int) -> P.AnswerOffer { P.answerOffer(asking, threadsOpen: open, limit: 2, threadsOn: true, single: true) }
+        XCTAssertEqual(P.answerKey(offer(open: 0), menu: false), .answer(.thread), "Return takes the default")
+        XCTAssertEqual(P.answerKey(offer(open: 0), menu: true), .openMenu)
+        XCTAssertEqual(P.answerKey(offer(open: 2), menu: false), .openMenu, "with no default, Return opens the menu to choose from")
+        XCTAssertEqual(P.answerKey(.goTo(chat: 4), menu: false), .goTo)
+        XCTAssertNil(P.answerKey(.goTo(chat: 4), menu: true))
+        XCTAssertNil(P.answerKey(.none, menu: false))
+        let noThreads = P.answerOffer(asking, threadsOpen: 0, limit: 2, threadsOn: false, single: true)
+        XCTAssertEqual(P.answerKey(noThreads, menu: false), .answer(.main))
+        XCTAssertNil(P.answerKey(noThreads, menu: true), "one place to answer in: no menu")
+        // In the menu the arrows pass a row that cannot be chosen.
+        let rows = [P.AnswerRow(choice: .thread, title: "t", enabled: false), P.AnswerRow(choice: .main, title: "m", enabled: true)]
+        XCTAssertEqual(P.answerMenuStart(rows), 1)
+        XCTAssertEqual(P.answerMenuStep(from: 1, by: -1, in: rows), 1)
+        let both = rows.map { P.AnswerRow(choice: $0.choice, title: $0.title, enabled: true) }
+        XCTAssertEqual(P.answerMenuStart(both), 0)
+        XCTAssertEqual(P.answerMenuStep(from: 0, by: 1, in: both), 1)
+        XCTAssertEqual(P.answerMenuStep(from: 1, by: 1, in: both), 1)
+    }
+
+    func testEarlierLinkOnlyWithV2() {
+        typealias P = BoardPresentation
+        XCTAssertTrue(P.showsEarlierLink(runsOffered: true))
+        XCTAssertFalse(P.showsEarlierLink(runsOffered: false))
+        XCTAssertEqual(P.earlierTitle, "Earlier runs")
+        let (old, sentOld) = model(tasks: [Self.task("d", .finished, outcome: .done)])
+        XCTAssertFalse(old.boardRunsOffered, "a gateway with board.v1 only keeps no earlier runs")
+        old.openBoard()
+        old.showBoardEarlier()
+        XCTAssertFalse(old.boardEarlierOpen)
+        XCTAssertEqual(sentOld.earlier.count, 0)
+        let (new, _) = runsModel()
+        XCTAssertTrue(new.boardRunsOffered)
+        // Opening a task, or the Board again, leaves the earlier page.
+        new.openBoard()
+        new.showBoardEarlier()
+        XCTAssertTrue(new.boardEarlierOpen)
+        new.openBoard()
+        XCTAssertFalse(new.boardEarlierOpen)
     }
 }

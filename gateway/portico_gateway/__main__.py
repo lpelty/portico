@@ -429,6 +429,52 @@ def cmd_message(args: argparse.Namespace) -> int:
     return 0
 
 
+def _board_state(args: argparse.Namespace) -> Path:
+    """The state folder ``board`` looks in for the running gateway. Not made when it is missing."""
+    from portico_gateway.state import StateDir
+
+    return Path(args.state).expanduser() if args.state else StateDir.default_path()
+
+
+def cmd_board_schedule(args: argparse.Namespace) -> int:
+    """v0.38: put the deployment's scheduled work (a JSON file of jobs) on the Board."""
+    from portico_gateway import board_report
+
+    return board_report.schedule(_board_state(args), args.file)
+
+
+def cmd_board_run_start(args: argparse.Namespace) -> int:
+    """v0.38: a run began. ``--pid`` names its process; without it, a usage error (exit 2)."""
+    from portico_gateway import board_report
+
+    return board_report.run_start(
+        _board_state(args), args.run, args.name, args.owner, pid=args.pid, job=args.job, line=args.line
+    )
+
+
+def cmd_board_run_line(args: argparse.Namespace) -> int:
+    """v0.38: what a run is doing now."""
+    from portico_gateway import board_report
+
+    return board_report.run_line(_board_state(args), args.run, args.text)
+
+
+def cmd_board_run_end(args: argparse.Namespace) -> int:
+    """v0.38: how a run is about to end, said before it exits."""
+    from portico_gateway import board_report
+
+    return board_report.run_end(_board_state(args), args.run, args.outcome, args.reason)
+
+
+def cmd_board_run_ask(args: argparse.Namespace) -> int:
+    """v0.38: a run asks the person something and waits; the answer is printed."""
+    from portico_gateway import board_report
+
+    return board_report.run_ask(
+        _board_state(args), args.run, args.title, detail=args.detail, options=args.option, timeout=args.timeout, poll=args.poll
+    )
+
+
 def cmd_capture_prompt(args: argparse.Namespace) -> int:
     """v0.24: copy Claude Code's own system prompt to a file, the start of a custom prompt (one small model request)."""
     from portico_gateway.config import ConfigError, load_config
@@ -571,6 +617,51 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--space", help="the id of a space the app offers to open with the message")
     p.add_argument("--state", help="state directory (default: $PORTICO_HOME, the checkout's .portico-home, or ~/.portico)")
     p.set_defaults(func=cmd_message)
+
+    BOARD_HELP = (
+        "tell the running gateway about work outside a conversation (v0.38): the schedule, and each run. "
+        "Exit 0 with one line on stderr when no gateway runs (ask: 6)."
+    )
+    state_help = "state directory (default: $PORTICO_HOME, the checkout's .portico-home, or ~/.portico)"
+    p = sub.add_parser("board", help=BOARD_HELP, description=BOARD_HELP)
+    board_sub = p.add_subparsers(dest="board_command", required=True)
+    c = board_sub.add_parser("schedule", help="put the scheduled jobs in a JSON file on the Board; it replaces the list shown")
+    c.add_argument("file", help='a file holding {"jobs": [...]} or the list alone; - reads standard input')
+    c.add_argument("--state", help=state_help)
+    c.set_defaults(func=cmd_board_schedule)
+    c = board_sub.add_parser("run", help="report one run: start, line, end, ask")
+    run_sub = c.add_subparsers(dest="run_command", required=True)
+    r = run_sub.add_parser("start", help="a run began; it is on the Board for as long as its process lives")
+    r.add_argument("run", help="the run's id, the deployment's own (letters, digits, . _ -)")
+    r.add_argument("--name", required=True, help="what the card is called")
+    r.add_argument("--owner", required=True, help="the name of the agent it runs as")
+    r.add_argument("--job", help="the id of the scheduled job this is a run of")
+    r.add_argument("--pid", type=int, help="required: the process that does the work, which Stop ends (in a script: --pid $$)")
+    r.add_argument("--line", help="what it is doing now")
+    r.add_argument("--state", help=state_help)
+    r.set_defaults(func=cmd_board_run_start)
+    r = run_sub.add_parser("line", help="what the run is doing now")
+    r.add_argument("run")
+    r.add_argument("text")
+    r.add_argument("--state", help=state_help)
+    r.set_defaults(func=cmd_board_run_line)
+    r = run_sub.add_parser("end", help="how the run is about to end; said before it exits, it only names the end")
+    r.add_argument("run")
+    r.add_argument("outcome", choices=["done", "failed"])
+    r.add_argument("--reason", help="with failed: why, in a few words")
+    r.add_argument("--state", help=state_help)
+    r.set_defaults(func=cmd_board_run_end)
+    r = run_sub.add_parser(
+        "ask", help="ask the person something and wait; prints the answer (exit 3 stopped, 4 timeout, 5 the question is gone, 6 no gateway)"
+    )
+    r.add_argument("run")
+    r.add_argument("--title", required=True, help="the question, up to 120 characters")
+    r.add_argument("--detail", help="more about it, shown beneath")
+    r.add_argument("--option", action="append", help="an answer to offer (up to four; the person may always type another)")
+    r.add_argument("--timeout", type=float, help="give up after this many seconds (default: wait)")
+    r.add_argument("--poll", type=float, default=2.0, help="seconds between looks for the answer (default 2)")
+    r.add_argument("--state", help=state_help)
+    r.set_defaults(func=cmd_board_run_ask)
 
     p = sub.add_parser("capture-prompt", help="copy Claude Code's own system prompt to a file, to start a custom prompt (one small model request)")
     p.add_argument("--out", help="the file to write (default: <state>/prompts/claude-code-<version>.md); never inside the checkout")
