@@ -409,7 +409,7 @@ from .board import (
     Board, BoardFeed, CloseCause, BoardTask, Earlier, RunEnded, RunUnknown, Schedule, ScheduledJob, is_run_id,
     row as board_row, stop_targets,
 )
-from .runs import ProcessRef, alive as process_alive, identify as identify_process, signal_run
+from .runs import LookFailed, ProcessRef, alive as process_alive, identify as identify_process, signal_run
 from .state import PromptRecord, ProposalRecord, QuestionOutcome, ShareCardRecord, StateDir
 from .threads import (
     CLOSE_LOGGING,
@@ -744,6 +744,15 @@ def run_answer_notice(card: CardAsk, said: str) -> str:
 async def _never() -> bool:
     """A run with no process on record is never alive."""
     return False
+
+
+def _look(ref: ProcessRef) -> bool | None:
+    """Whether ``ref``'s process is alive; none when the look failed, which says nothing of it."""
+    try:
+        return process_alive(ref)
+    except LookFailed as e:
+        log.warning("board: %s; looking again at the next turn", e)
+        return None
 
 
 def _is_agent_frame(msg: Any) -> bool:
@@ -1117,12 +1126,13 @@ class HttpResponse:
 
 
 class HttpError(Exception):
-    """A route's refusal; becomes ``{"error": message}`` with the status."""
+    """A route's refusal; becomes ``{"error": message}`` with the status, and ``"code"`` when one is given."""
 
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(self, status: int, message: str, *, code: str | None = None) -> None:
         super().__init__(message)
         self.status = int(status)
         self.message = message
+        self.code = code
 
 
 HttpHandler = Callable[[HttpRequest], Awaitable[HttpResponse]]
@@ -1223,7 +1233,7 @@ class _Connection(ServerConnection):
             request = await self._read_request(head)
             response = await self._http_handler(request)
         except HttpError as e:
-            response = HttpResponse.json(e.status, {"error": e.message})
+            response = HttpResponse.json(e.status, {"error": e.message} | ({"code": e.code} if e.code else {}))
         except TimeoutError:
             response = HttpResponse.json(http.HTTPStatus.REQUEST_TIMEOUT, {"error": "request body did not arrive"})
         except Exception:
@@ -2318,6 +2328,11 @@ class GatewayServer:
         self._run_answers.pop(run, None)
         try:
             if task is None:
+                if report.pid is None and report.name is None and report.owner is None:
+                    # Not a first report: its start was sent while no gateway ran. Not the job's failure.
+                    raise HttpError(
+                        http.HTTPStatus.NOT_FOUND, "this gateway was never told that run's start", code="board.unknown_run"
+                    )
                 if report.pid is None or report.name is None or report.owner is None:
                     raise HttpError(http.HTTPStatus.BAD_REQUEST, "pid, name and owner are required in a run's first report")
                 if report.pid == os.getpid():
@@ -2327,7 +2342,14 @@ class GatewayServer:
                     raise HttpError(
                         http.HTTPStatus.BAD_REQUEST, f"{self.run_limit} runs are open already; no more are taken until one ends"
                     )
-                ref = await asyncio.to_thread(identify_process, report.pid)
+                try:
+                    ref = await asyncio.to_thread(identify_process, report.pid)
+                except LookFailed:
+                    # Nothing is known of the process: the run is not recorded, alive or dead.
+                    raise HttpError(
+                        http.HTTPStatus.SERVICE_UNAVAILABLE,
+                        "the gateway could not look at that process just now; report the run again",
+                    ) from None
                 if ref is None:
                     raise HttpError(http.HTTPStatus.CONFLICT, "no process with that id")
                 # Reported twice at once: the first to get here made the run, and this one's are labels.
@@ -2522,21 +2544,27 @@ class GatewayServer:
                 log.exception("board: looking at the runs' processes failed; trying again")
 
     async def _check_runs(self) -> None:
-        """One look: a run whose process is gone has ended; one asked to stop long enough ago is killed."""
+        """One look: a run whose process is gone has ended; one asked to stop long enough ago is killed.
+
+        A run whose look failed is left exactly as it was, for the next look.
+        """
         watched = [(task.run, ProcessRef(*task.process) if task.process else None) for task in self.board.open_runs()]
         if not watched:
             return
         living = await asyncio.gather(
-            *(asyncio.to_thread(process_alive, ref) if ref is not None else _never() for _, ref in watched)
+            *(asyncio.to_thread(_look, ref) if ref is not None else _never() for _, ref in watched)
         )
         for (run, ref), alive in zip(watched, living):
-            if run is None:
+            if run is None or alive is None:
                 continue
             if not alive or ref is None:
                 await self._run_gone(run)
             elif self._stop_overdue(run):
                 log.info("board: run %s is still there %.0fs after Stop; killing it", run, self.run_kill_after)
-                await asyncio.to_thread(signal_run, ref, signal.SIGKILL)
+                try:
+                    await asyncio.to_thread(signal_run, ref, signal.SIGKILL)
+                except LookFailed:
+                    pass  # nothing was sent; the next look tries again
         self._board_changed()
 
     def _stop_overdue(self, run: str) -> bool:
@@ -2566,20 +2594,33 @@ class GatewayServer:
         The person's asking is recorded first, so the end that follows is
         theirs. The signal goes to the run's process group when the run leads
         it, else to the one process; a later process that took the id is
-        never signalled, and a run already gone is finished at once.
+        never signalled, and a run already gone is finished at once. When
+        the look at the process fails, nothing is signalled and this asking
+        is not kept: ``board.stop_failed``, and the person presses Stop again.
         """
         if task.run is None or task.state == "finished":
             raise ProtocolError("board.not_running", "nothing there is still running")
         run = task.run
+        first = self.board.run_stop_requested_at(run) is None
         try:
             self.board.run_stop_requested(run, ts=_now())
         except (RunEnded, RunUnknown):
             raise ProtocolError("board.not_running", "nothing there is still running") from None
         self._run_stops.setdefault(run, time.monotonic())
         ref = ProcessRef(*task.process) if task.process else None
-        if ref is not None and await asyncio.to_thread(signal_run, ref, signal.SIGTERM):
-            return
-        if ref is not None and await asyncio.to_thread(process_alive, ref):
+        try:
+            if ref is not None and await asyncio.to_thread(signal_run, ref, signal.SIGTERM):
+                return
+            still = ref is not None and await asyncio.to_thread(process_alive, ref)
+        except LookFailed:
+            # Nothing is known of the process and nothing was sent: the run is as it was before this press.
+            if first:
+                self.board.run_stop_withdrawn(run)
+                self._run_stops.pop(run, None)
+            raise ProtocolError(
+                "board.stop_failed", "it could not be stopped: the gateway could not look at its process just now; press Stop again"
+            ) from None
+        if still:
             # Still there and not ours to signal: whatever ends it later was not the person.
             self.board.run_stop_withdrawn(run)
             self._run_stops.pop(run, None)

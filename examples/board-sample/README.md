@@ -29,14 +29,15 @@ as failed, "cut short before it finished".
 
 With Portico closed the script still runs to its end and exits 0. Each call
 says on one line that no gateway is running, and the question goes
-unanswered.
+unanswered. Opened while the script is running, Portico never heard the
+run's start: the script goes on the same way, and that run has no card.
 
 ## The five calls
 
 | Call | When | What the Board does |
 |---|---|---|
 | `board schedule FILE` | whenever the schedule changes | replaces the "Scheduled" list |
-| `board run start RUN --name … --owner … [--job …]` | the run begins | a card, working; its job leaves the list |
+| `board run start RUN --pid … --name … --owner … [--job …]` | the run begins | a card, working; its job leaves the list |
 | `board run line RUN "…"` | as often as is useful | the card's line |
 | `board run ask RUN --title … [--detail …] [--option …]` | the run needs the person | the card needs you; the call waits and prints the answer |
 | `board run end RUN done` or `failed --reason "…"` | just before the process exits | names the end; the card moves when the process is gone |
@@ -50,9 +51,10 @@ the HTTP routes underneath, for a scheduler that would sooner post JSON.
 - **One id for each run.** The sample uses `sample-<pid>`. A scheduler has
   its own run ids; any text of letters, digits, `.`, `_` and `-` will do.
 - **Names its own process.** A run is on the Board for as long as the
-  process it named lives, and Stop signals that process. `run.sh` gives
-  `--pid $$`, the script itself. A job that is one long-lived program gives
-  that program's pid.
+  process it named lives, and Stop signals that process. `--pid` is
+  required: `run.sh` gives `--pid $$`, the script itself. A job that is one
+  long-lived program gives that program's pid. The process given is the one
+  Stop ends, so never give an interactive shell.
 - **Reports the end from an exit trap.** A run that ends without a word is
   shown as failed, "ended without saying why". The trap in `run.sh` says why
   instead.
@@ -61,5 +63,5 @@ the HTTP routes underneath, for a scheduler that would sooner post JSON.
   the person pressed Stop while it waited. There is nothing to report then:
   the Board already shows the run as stopped.
 - **Sends the schedule again** when a job's next time moves, with `next_run`
-  (an ISO 8601 UTC time) so the list can say "in 2 hours", or `when` for the
-  schedule in words.
+  (an ISO 8601 UTC time) so the list can say when ("Today 2:30 PM"), or
+  `when` for the schedule in words.

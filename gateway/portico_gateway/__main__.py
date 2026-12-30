@@ -444,7 +444,7 @@ def cmd_board_schedule(args: argparse.Namespace) -> int:
 
 
 def cmd_board_run_start(args: argparse.Namespace) -> int:
-    """v0.38: a run began. Without ``--pid`` the run is the process that called this command."""
+    """v0.38: a run began. ``--pid`` names its process; without it, a usage error (exit 2)."""
     from portico_gateway import board_report
 
     return board_report.run_start(
@@ -636,7 +636,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--name", required=True, help="what the card is called")
     r.add_argument("--owner", required=True, help="the name of the agent it runs as")
     r.add_argument("--job", help="the id of the scheduled job this is a run of")
-    r.add_argument("--pid", type=int, help="the process that is the run (default: the process that called this command)")
+    r.add_argument("--pid", type=int, help="required: the process that does the work, which Stop ends (in a script: --pid $$)")
     r.add_argument("--line", help="what it is doing now")
     r.add_argument("--state", help=state_help)
     r.set_defaults(func=cmd_board_run_start)

@@ -2292,7 +2292,9 @@ process with that id started, and from then on it looks at that process:
   line `ended without saying why`.
 
 The gateway looks every two seconds. A process that has exited is gone,
-whether or not the process that started it has collected it yet.
+whether or not the process that started it has collected it yet. A look
+that failed (`ps` could not be run, or timed out) says nothing: the run
+stays as it was and is looked at again two seconds later.
 
 A process id is used again after its process ends. A later process with
 the same id started at another time, so it is not the run: the run's card
@@ -2365,7 +2367,7 @@ before the signal's ten seconds are up.
 | Field | | |
 |---|---|---|
 | `run` | required | The run's id. Two reports with one id are about one run. |
-| `pid` | first report | The id of the process that is the run. It must be alive now and for the whole run: when it is gone, the run has ended. |
+| `pid` | first report | The id of the process that is the run. It must be alive now and for the whole run: when it is gone, the run has ended. It is the process Stop ends, so never an interactive shell. |
 | `name` | first report | What the card is called. |
 | `owner` | first report | The name of the agent it runs as. |
 | `job` | optional, first report | The id of the scheduled job this is a run of. That job is left out of the schedule until the run has finished. |
@@ -2375,8 +2377,15 @@ before the signal's ten seconds are up.
 | `ask` | optional | A question for the person: `{id, title, detail?, options?}`. `title` is up to 120 characters, `detail` up to 2,000, `options` up to four answers to offer (the person may always type another). One question is open per run: a second replaces the first. |
 
 The first report of a run must carry `pid`, `name` and `owner` (`400`
-without them); `409` with `no process with that id` when there is none
-running, and `400` when the id is the gateway's own. A second report with
+when it carries some of them and not all); `409` with `no process with
+that id` when there is none running, and `400` when the id is the
+gateway's own. A report with none of the three for a run the gateway has
+never heard of is `404` with `"code": "board.unknown_run"` beside the
+`error`: its first report was sent while no gateway ran. That is not a
+refusal of the job's work, and `portico-gateway board` treats it as it
+treats no gateway (`line` and `end` exit 0, `ask` exits 6). When the
+gateway could not look at the process (`ps` could not be run, or timed
+out), the first report is `503` and nothing is recorded: send it again. A second report with
 the same `run` while it is open changes its labels only (`name`, `owner`,
 `line`): its process and its job stand. A question asked again with the
 `id` of the one still open changes nothing. A report for a run that has
@@ -2401,8 +2410,9 @@ run, leads its own process group, and ends what it started when it is told
 to terminate. The ten seconds are counted from when the person pressed
 Stop, across a gateway restart. `board.not_running` when the run has
 finished; `board.stop_failed` when the gateway may not signal that process
-(the run is then not marked as stopped). A run found already gone is
-finished at once.
+(the run is then not marked as stopped), and also when it could not look
+at the process: then no signal is sent, this press is not kept, and the
+person presses Stop again. A run found already gone is finished at once.
 
 #### `POST /v1/board/run/answer`
 The body is `{"run": <id>, "ask": <the question's id>}`. A run that asked

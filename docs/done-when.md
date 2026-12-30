@@ -315,7 +315,10 @@ Eight checks for a person at the screen, with the app open on a session
 (Main), the Board on (`board.enabled`, the default) and threads on at
 their default limit of two (`[threads] max`). Nothing here needs a model: the stand-in job is
 `examples/board-sample/run.sh`, and each call it makes is
-`bin/portico-gateway board …` (`examples/board-sample/README.md`). None is
+`bin/portico-gateway board …` (`examples/board-sample/README.md`). The
+script starts its run with `--pid $$`, itself: `board run start` needs
+`--pid`, and the process given is the one Stop ends, so never an
+interactive shell. None is
 ticked: the gateway and app tests cover each half
 (`gateway/tests/test_board_runs_server.py`,
 `gateway/tests/test_board_answer_server.py`,

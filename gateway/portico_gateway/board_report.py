@@ -13,16 +13,17 @@ is written there, and the folder is not made when it is missing.
 A scheduled job must not fail because Portico is closed. So every form but
 ``ask`` exits 0, with one line on standard error, when no gateway is running
 or the deployment has the Board off. ``ask`` cannot do that: with nobody to
-answer it exits ``EXIT_NO_GATEWAY``. A report the gateway refuses (a run it
-does not know, a body that does not fit) is exit ``EXIT_REFUSED`` with the
-gateway's own sentence. When all went well nothing is printed, except by
+answer it exits ``EXIT_NO_GATEWAY``. The same holds for a run the gateway
+has never heard of (``404`` with the code ``board.unknown_run``): its
+``start`` was sent while no gateway ran, and Portico was opened during the
+run. A report the gateway refuses (a run that has ended, a body that does
+not fit) is exit ``EXIT_REFUSED`` with the gateway's own sentence. When all went well nothing is printed, except by
 ``ask``, which prints the answer: a script's output stays its own.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import secrets
 import sys
 import time
@@ -132,7 +133,8 @@ def send(state: Path, method: str, path: str, body: Any) -> int:
     if reply.status == 200:
         return EXIT_OK
     if reply.status == 404:
-        _say(f"nothing was reported: {reply.error}")  # the Board is off: not this script's failure
+        # The Board is off, or the gateway never heard of this run: not this script's failure.
+        _say(f"nothing was reported: {reply.error}")
         return EXIT_OK
     _say(f"the gateway refused it: {reply.error}")
     return EXIT_REFUSED
@@ -157,11 +159,15 @@ def schedule(state: Path, file: str) -> int:
 def run_start(state: Path, run: str, name: str, owner: str, *, pid: int | None, job: str | None, line: str | None) -> int:
     """``board run start``: the first report of a run.
 
-    Without ``pid`` the run is the process that called this command: the
-    script, which lives for the whole run. (Called inside ``$(…)`` or a
-    pipeline that is a subshell, which ends at once: give ``--pid $$`` there.)
+    ``pid`` is the process that does the work: the one the gateway watches,
+    and the one Stop ends. It is never guessed. The process that called this
+    command may be a subshell that ends at once, or, typed at a terminal,
+    the person's own shell. Without it: ``EXIT_USAGE``.
     """
-    body: dict[str, Any] = {"run": run, "name": name, "owner": owner, "pid": pid if pid is not None else os.getppid()}
+    if pid is None:
+        _say("run start needs --pid: give the process that does the work (in a script, --pid $$)")
+        return EXIT_USAGE
+    body: dict[str, Any] = {"run": run, "name": name, "owner": owner, "pid": pid}
     if job is not None:
         body["job"] = job
     if line is not None:

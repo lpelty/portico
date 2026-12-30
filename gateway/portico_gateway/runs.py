@@ -6,6 +6,11 @@ id and nothing more; it reads the time that process started itself
 id is used again once its process has ended, so the id alone never says "the
 run": a later process with the same id has another start time and is not it.
 
+Looking at a process has three answers: it is the run, it is gone (or is
+another process now), or the look failed (``LookFailed``: ``ps`` could not be
+run, timed out, or failed for another reason than finding no such process).
+A look that failed says nothing about the process, and is never a death.
+
 Nothing here knows the Board. The functions block for as long as ``ps`` takes
 (at most ``PS_TIMEOUT_SECONDS``), so a caller on the event loop runs them in a
 thread.
@@ -29,8 +34,15 @@ class ProcessRef:
     started: str
 
 
+class LookFailed(Exception):
+    """``ps`` could not be asked about a process: nothing is known of it, alive or gone."""
+
+
 def _started(pid: int) -> str | None:
-    """The start time ``ps`` prints for ``pid``; ``None`` when no such process is running or ``ps`` did not say.
+    """The start time ``ps`` prints for ``pid``; ``None`` when no such process is running. ``LookFailed`` when ``ps`` did not say.
+
+    ``ps -p`` on an id no process has exits 1 and prints nothing: only that
+    is "no such process". Any other failure is a look that failed.
 
     A process that has exited and waits for its parent to collect it (state
     ``Z``) still has its id and its start time, and is not running: it is
@@ -47,10 +59,12 @@ def _started(pid: int) -> str | None:
             # The C locale: the same process must read the same in every launch of the gateway.
             env={**os.environ, "LC_ALL": "C"},
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise LookFailed(f"ps could not be asked about process {pid}: {e}") from None
     if done.returncode != 0:
-        return None
+        if done.returncode == 1 and not done.stdout.strip():
+            return None
+        raise LookFailed(f"ps could not be asked about process {pid}: it exited {done.returncode}")
     state, _, started = done.stdout.strip().partition(" ")
     if state.startswith("Z"):
         return None
@@ -58,13 +72,19 @@ def _started(pid: int) -> str | None:
 
 
 def identify(pid: int) -> ProcessRef | None:
-    """The process running as ``pid`` now; ``None`` when there is none (or only an exited one), or ``pid`` is 1 or less."""
+    """The process running as ``pid`` now; ``None`` when there is none (or only an exited one), or ``pid`` is 1 or less.
+
+    ``LookFailed`` when the look failed.
+    """
     started = _started(pid)
     return ProcessRef(pid, started) if started is not None else None
 
 
 def alive(ref: ProcessRef) -> bool:
-    """Whether ``ref``'s process is still running: the id exists, started when ``ref`` says, and has not exited."""
+    """Whether ``ref``'s process is still running: the id exists, started when ``ref`` says, and has not exited.
+
+    ``LookFailed`` when the look failed: that is neither answer.
+    """
     return _started(ref.pid) == ref.started
 
 
@@ -93,6 +113,7 @@ def signal_run(ref: ProcessRef, sig: int) -> bool:
 
     The process is checked again first, so a later process that took the id is
     never signalled. False when it was already gone, or could not be signalled.
+    ``LookFailed``, and no signal, when that check could not be made.
     """
     if not alive(ref):
         return False

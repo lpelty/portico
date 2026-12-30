@@ -630,7 +630,8 @@ class Board:
         if agent.step == step:
             return
         agent.step, task.last_stepped = step, agent.id
-        self._changed(task, save=False)
+        # Saved: a run outlives the gateway, and comes back showing the line it last reported.
+        self._changed(task, save=True)
 
     def run_reported(self, run: str, outcome: Literal["done", "failed"], reason: str | None) -> None:
         """The run says how it is about to end. Kept for ``run_gone``; no state moves while its process lives."""

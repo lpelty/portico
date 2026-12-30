@@ -8,6 +8,9 @@ import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
+
+import pytest
 
 from portico_gateway import runs
 from portico_gateway.runs import ProcessRef
@@ -155,3 +158,53 @@ def test_a_process_that_does_not_lead_its_group_is_signalled_alone() -> None:
             except (ProcessLookupError, PermissionError):
                 pass
             p.wait()
+
+
+# --- a look that failed is not a death ---------------------------------------------------
+
+
+def _ps_answers(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[int]:
+    """The next ``ps`` is not run: it raises ``answer``, or returns it. Later ones are real. The list fills when it was used."""
+    real, used = subprocess.run, []
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        if used:
+            return real(*args, **kwargs)
+        used.append(1)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(runs.subprocess, "run", run)
+    return used
+
+
+def test_a_ps_that_timed_out_says_nothing_about_the_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    with started(["sleep", "30"]) as p:
+        ref = runs.identify(p.pid)
+        assert ref is not None
+        for look in (lambda: runs.alive(ref), lambda: runs.identify(p.pid), lambda: runs.signal_run(ref, signal.SIGTERM)):
+            used = _ps_answers(monkeypatch, subprocess.TimeoutExpired("ps", runs.PS_TIMEOUT_SECONDS))
+            with pytest.raises(runs.LookFailed):
+                look()
+            assert used and p.poll() is None  # and nothing was signalled
+            assert runs.alive(ref)  # the next look is a real one
+
+
+def test_a_ps_that_could_not_be_run_or_failed_says_nothing_about_the_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    with started(["sleep", "30"]) as p:
+        ref = runs.identify(p.pid)
+        assert ref is not None
+        failed_with_words = subprocess.CompletedProcess(["ps"], 1, stdout="ps: something went wrong\n", stderr="")
+        for answer in (OSError("fork: Resource temporarily unavailable"), subprocess.CompletedProcess(["ps"], 2, "", ""), failed_with_words):
+            _ps_answers(monkeypatch, answer)
+            with pytest.raises(runs.LookFailed):
+                runs.alive(ref)
+
+
+def test_only_ps_finding_no_such_process_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    with started(["sleep", "30"]) as p:
+        ref = runs.identify(p.pid)
+        assert ref is not None
+        _ps_answers(monkeypatch, subprocess.CompletedProcess(["ps"], 1, stdout="", stderr=""))  # what ps says of a free id
+        assert runs.alive(ref) is False

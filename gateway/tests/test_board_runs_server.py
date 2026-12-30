@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 from websockets.asyncio.client import ClientConnection, connect
 
-from portico_gateway import __version__
+from portico_gateway import __version__, runs as process_runs
 from portico_gateway.chats import ChatRegistry
 from portico_gateway.messages import (
     BOARD2_CAPABILITY, BOARD_CAPABILITY, QUEUE_CAPABILITY, BoardCleared, BoardEarlier, BoardHistory, BoardSchedule,
@@ -178,6 +178,20 @@ async def schedule_frame(conn: ClientConnection) -> list[str]:
     return [job.name for job in (await recv_until(conn, BoardSchedule))[-1].jobs]
 
 
+def row_of(server: GatewayServer, run: str = "r1") -> BoardTaskRow:
+    """The row an app is sent for ``run``."""
+    return next(t for t in server.board_snapshot().tasks if t.id == f"run-{run}")
+
+
+async def eventually_finished(server: GatewayServer, run: str = "r1") -> None:
+    for _ in range(200):
+        task = server.board.run_task(run)
+        if task is not None and task.state == "finished":
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"run {run} did not finish")
+
+
 def finished(task: BoardTaskRow) -> bool:
     return task.state == "finished"
 
@@ -303,12 +317,168 @@ async def test_an_unknown_pid_is_refused(server: GatewayServer) -> None:
 
 async def test_a_first_report_needs_the_process_the_name_and_the_owner(server: GatewayServer) -> None:
     with process() as p:
-        for fields in ({"name": "X", "owner": "Main"}, {"pid": p.pid, "owner": "Main"}, {"pid": p.pid, "name": "X"}, {"line": "hello"}):
+        for fields in ({"name": "X", "owner": "Main"}, {"pid": p.pid, "owner": "Main"}, {"pid": p.pid, "name": "X"}, {"pid": p.pid, "line": "hello"}):
             status, body = await report(server, "r9", **fields)
             assert status == 400 and "first report" in body["error"], body
         status, body = await report(server, "r9", name="X", owner="Main", pid=os.getpid())
         assert status == 400 and "gateway" in body["error"]  # Stop would end the gateway itself
     assert server.board.tasks() == []
+
+
+async def test_a_later_report_for_a_run_never_heard_of_is_unknown_not_refused(server: GatewayServer) -> None:
+    # Its start was sent while no gateway ran. That is not the job's mistake, and not "that run has ended".
+    for fields in ({"line": "hello"}, {"outcome": "done"}, {"ask": {"id": "q1", "title": "Carry on?"}}, {}):
+        status, body = await report(server, "r9", **fields)
+        assert status == 404 and body["code"] == "board.unknown_run", body
+        assert "start" in body["error"]
+    assert server.board.tasks() == []
+
+
+# --- a look that failed is not a death -----------------------------------------------
+
+
+class Ps:
+    """``ps`` as the gateway calls it, made to time out while ``failing``; ``looks`` counts the ones that did."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.failing, self.looks, real = False, 0, subprocess.run
+
+        def run(*args: Any, **kwargs: Any) -> Any:
+            if not self.failing:
+                return real(*args, **kwargs)
+            self.looks += 1
+            raise subprocess.TimeoutExpired("ps", 2.0)
+
+        monkeypatch.setattr(process_runs.subprocess, "run", run)
+
+    async def fail_for(self, looks: int) -> None:
+        """Every look fails until ``looks`` of them have; then they are real again."""
+        self.failing, self.looks = True, 0
+        for _ in range(200):
+            if self.looks >= looks:
+                break
+            await asyncio.sleep(0.02)
+        self.failing = False
+        assert self.looks >= looks
+
+
+async def test_a_look_that_failed_leaves_the_run_as_it_was(server: GatewayServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    ps = Ps(monkeypatch)
+    with process() as p:
+        await begin(server, p, line="Reading 40 messages")
+        await ps.fail_for(2)  # the watch could not look, twice
+        task = server.board.run_task("r1")
+        assert task is not None and (task.state, task.outcome, task.line) == ("working", None, "Reading 40 messages")
+        assert await report(server, line="Still here") == (200, {"run": "r1", "state": "working", "stop_requested": False})
+        assert row_of(server).can_stop and p.poll() is None
+        p.kill()
+        p.wait()
+        await eventually_finished(server)  # and the next look that works sees it go
+        assert task.outcome == "failed"
+
+
+async def test_stop_on_a_look_that_failed_signals_nothing_and_records_no_stop(
+    server: GatewayServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ps = Ps(monkeypatch)
+    conn, _ = await attach(server)
+    try:
+        with process() as p:
+            await begin(server, p)
+            await task_frame(conn, lambda t: t.state == "working")
+            ps.failing = True
+            await conn.send(dump(BoardStop(ts=TS, id="s1", task="run-r1")))
+            error = (await recv_until(conn, Error))[-1]
+            assert (error.code, error.id) == ("board.stop_failed", "s1") and "again" in error.message
+            task = server.board.run_task("r1")
+            assert task is not None and (task.state, task.outcome) == ("working", None)
+            assert server.board.run_stop_requested_at("r1") is None and p.poll() is None
+            ps.failing = False
+            await conn.send(dump(BoardStop(ts=TS, id="s2", task="run-r1")))  # pressed again, it stops
+            assert await asyncio.to_thread(p.wait, 5) == -signal.SIGTERM
+            assert (await task_frame(conn, finished)).outcome == "stopped"
+    finally:
+        await conn.close()
+
+
+async def test_a_second_stop_on_a_look_that_failed_keeps_the_first(server: GatewayServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    ps = Ps(monkeypatch)
+    conn, _ = await attach(server)
+    server.run_kill_after = 60.0
+    try:
+        with deaf_process() as p:
+            await begin(server, p)
+            await conn.send(dump(BoardStop(ts=TS, id="s1", task="run-r1")))
+            for _ in range(100):
+                if server.board.run_stop_requested_at("r1") is not None:
+                    break
+                await asyncio.sleep(0.02)
+            asked = server.board.run_stop_requested_at("r1")
+            assert asked is not None
+            ps.failing = True
+            await conn.send(dump(BoardStop(ts=TS, id="s2", task="run-r1")))
+            assert (await recv_until(conn, Error))[-1].code == "board.stop_failed"
+            ps.failing = False
+            assert server.board.run_stop_requested_at("r1") == asked  # the person did ask, the first time
+            p.kill()
+            p.wait()
+            assert (await task_frame(conn, finished)).outcome == "stopped"
+    finally:
+        await conn.close()
+
+
+async def test_the_kill_after_stop_waits_for_a_look_that_works(server: GatewayServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    ps = Ps(monkeypatch)
+    conn, _ = await attach(server)
+    server.run_kill_after = 0.2
+    try:
+        with deaf_process() as p:
+            await begin(server, p)
+            await conn.send(dump(BoardStop(ts=TS, id="s1", task="run-r1")))
+            for _ in range(100):
+                if server.board.run_stop_requested_at("r1") is not None:
+                    break
+                await asyncio.sleep(0.02)
+            await ps.fail_for(8)  # past the wait, with no look that worked
+            task = server.board.run_task("r1")
+            assert task is not None and task.state == "working"
+            assert await asyncio.to_thread(p.wait, 5) == -signal.SIGKILL
+            assert (await task_frame(conn, finished)).outcome == "stopped"
+    finally:
+        await conn.close()
+
+
+async def test_a_first_report_on_a_look_that_failed_is_refused_and_nothing_is_recorded(
+    server: GatewayServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ps = Ps(monkeypatch)
+    with process() as p:
+        ps.failing = True
+        status, body = await report(server, name="Inbox triage", owner="Main", pid=p.pid)
+        ps.failing = False
+        assert status == 503 and "again" in body["error"], body
+        assert server.board.tasks() == [] and p.poll() is None
+        await begin(server, p)  # reported again, it is taken
+        task = server.board.run_task("r1")
+        assert task is not None and task.state == "working"
+
+
+async def test_a_look_that_fails_at_startup_ends_no_run(state_dir: StateDir, monkeypatch: pytest.MonkeyPatch) -> None:
+    ps = Ps(monkeypatch)
+    with process() as p:
+        first = await start(state_dir)
+        await begin(first, p)
+        await first.shutdown()
+        ps.failing = True
+        second = await start(state_dir)
+        try:
+            task = second.board.run_task("r1")
+            assert task is not None and (task.state, task.outcome) == ("working", None)
+            ps.failing = False
+            await asyncio.sleep(0.2)
+            assert task.state == "working" and p.poll() is None
+        finally:
+            await second.shutdown()
 
 
 async def test_a_body_that_does_not_fit_is_refused_naming_the_field(server: GatewayServer) -> None:

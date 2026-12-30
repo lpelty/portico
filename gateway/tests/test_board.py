@@ -590,6 +590,14 @@ def run_board(tmp_path: Path | None = None, **labels: str | None) -> Board:
     return b
 
 
+def test_a_runs_line_is_kept_in_the_file(tmp_path: Path) -> None:
+    b = run_board(tmp_path)
+    b.run_line("r1", "Filing 12 of 40")
+    again = board(tmp_path)  # the gateway restarted under a run that is still alive
+    again.load(now=T3)
+    assert only(again).line == "Filing 12 of 40"
+
+
 def test_a_run_is_a_task_no_conversation_owns() -> None:
     b = board()
     t = b.run_started("r1", name="Inbox triage", owner="Main", process=REF, job="inbox", line="Reading 40 messages", ts=T0)

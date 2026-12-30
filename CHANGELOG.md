@@ -47,11 +47,14 @@ What a deployment does to get it:
   been reported to it (an empty one counts, and keeps the column).
 - `portico-gateway board schedule FILE` puts the schedule, whole, each
   time it changes. `portico-gateway board run start|line|ask|end RUN …`
-  reports one run: its process is what the gateway watches, so the run
-  names it (`--pid`), and `ask` waits and prints the person's answer (exit
+  reports one run: its process is what the gateway watches and what Stop
+  ends, so `start` must name it (`--pid`, in a script `--pid $$`; never an
+  interactive shell), and `ask` waits and prints the person's answer (exit
   3 stopped, 4 timed out, 5 the question is gone, 6 no gateway). With no
   gateway running every form but `ask` exits 0 with one line, so a job
-  does not fail because the app is closed.
+  does not fail because the app is closed. The same holds when Portico is
+  opened during a run: the gateway never heard that run's start, so its
+  later reports exit 0 with one line and `ask` exits 6.
 - The same over HTTP, for a scheduler that would sooner post JSON:
   `PUT` and `GET /v1/board/schedule`, `POST /v1/board/run`,
   `POST /v1/board/run/answer`, with the producer's token.

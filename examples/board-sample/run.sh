@@ -58,7 +58,7 @@ status=$?
 case $status in
   0) echo "the person answered: $answer" ;;
   3) ended=stopped; exit 0 ;;                  # the person pressed Stop: the Board already says so
-  6) echo "no gateway to ask; going on without an answer" ;;
+  6) echo "no gateway to ask, or one that never heard this run begin; going on without an answer" ;;
   *) exit 1 ;;                                 # timed out, or the question is gone: finish reports failed
 esac
 board run line "$run" "Finishing up"
