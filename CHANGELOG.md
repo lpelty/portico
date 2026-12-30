@@ -1,5 +1,100 @@
 # Changelog
 
+## v0.38.0 (2026-12-30)
+
+**The Board shows scheduled work and the runs of it, outside any
+conversation** (PORT-150, PORT-151, PORT-152, PORT-167).
+
+What a person sees, where the deployment reports its scheduled work:
+
+- **Scheduled.** A fourth column between Working and Finished: a card for
+  each job that is waiting, with its name, when it runs next and the agent
+  that runs it. A card there has no button and opens nothing. In the
+  narrow form Scheduled and Finished start folded.
+- **A run is a card.** When a job starts, it leaves Scheduled and is a
+  card in Working that names the agent it runs as and says what it is
+  doing. It is in Finished when its process has gone: done, failed with
+  the run's own few words, or "ended without saying why". A run is not
+  ended by a restart of the gateway.
+- **Stop.** A run's page has Stop. It ends the run's process, and the card
+  says Stopped by you.
+- **Answer in a new thread, or in Main.** A run that needs the person is
+  in Needs you with "Answer in a new thread" and a menu that also offers
+  Main. The question is put in that conversation as a question card; what
+  is answered there goes back to the run and its card returns to Working.
+  No model turn is spent. With every thread taken the button reads Answer,
+  opens the menu only, and the card says why. A card dismissed without an
+  answer puts the question back on the Board.
+- **The conversation keeps the question and the answer.** Once answered,
+  a line in that conversation says what was asked and what was answered,
+  and the thread opened for it stays in the list when the person leaves
+  it.
+- **Earlier runs.** Finished runs leave the column when a new Main session
+  begins. A link under Finished opens Earlier runs: name, agent, how it
+  ended and when, twenty at a time.
+- **Closing the Board leaves no Focus behind.** The Board opens wide by
+  starting Focus. Where another conversation was shown while it was open,
+  the first one came back in Focus later, with the sidebar hidden, though
+  nobody had asked for it. Closing the Board now ends the Focus it began,
+  whichever conversation is shown. Focus the person started before
+  opening the Board is kept.
+
+What a deployment does to get it:
+
+- Nothing changes without a reporter. Portico schedules nothing and runs
+  nothing; a deployment that reports nothing has the three columns it had,
+  and no Scheduled column: the gateway sends a schedule only once one has
+  been reported to it (an empty one counts, and keeps the column).
+- `portico-gateway board schedule FILE` puts the schedule, whole, each
+  time it changes. `portico-gateway board run start|line|ask|end RUN …`
+  reports one run: its process is what the gateway watches, so the run
+  names it (`--pid`), and `ask` waits and prints the person's answer (exit
+  3 stopped, 4 timed out, 5 the question is gone, 6 no gateway). With no
+  gateway running every form but `ask` exits 0 with one line, so a job
+  does not fail because the app is closed.
+- The same over HTTP, for a scheduler that would sooner post JSON:
+  `PUT` and `GET /v1/board/schedule`, `POST /v1/board/run`,
+  `POST /v1/board/run/answer`, with the producer's token.
+  `protocol/PROTOCOL.md`, "Work outside a conversation".
+- `examples/board-sample/run.sh` is one whole run to copy from: a
+  schedule of three, a run with two lines, one question, and its end.
+  `CONFIGURATION.md`, "Work outside a conversation", has the rules.
+- New capability in `hello`: `board.v2`, offered whenever `board.v1` is.
+  New frames: `board.schedule`, `board.answer`, `board.earlier`,
+  `board.history`. A task's row may have no `chat` (a run), with `owner`,
+  `job`, `when`, `detail`, `can_answer`, `asked_in` and `can_stop`. An app
+  with `board.v1` only is sent exactly what v0.37 sent it.
+- `thread.discard` is refused with `thread.used` once a run's question
+  was answered in the thread.
+
+Diagnostics (PORT-167), for the conversation that stops taking presses:
+
+- **A press that lands on the window's root view says what is under it.**
+  When nothing in the window took a press, its line in `trace.log` also
+  says whether the shown conversation was enabled, every view under the
+  point from front to back (class, alpha, hidden, frame; at most 12),
+  and what the app had up that can lie over the window (Focus, the
+  Board's Focus, Quick Open, a callout, a drop highlight, a viewer app,
+  renewing). Any other press adds nothing.
+- **Layout changes and a conversation leaving are lines too**: `layout`
+  each time the sidebar, the viewer column, Focus, the viewer's fit or
+  the screen changes, naming old and new, and `disappear chat=N`.
+- Class names, numbers and flags only, and only while diagnostics are on.
+  This records the cause for next time; it changes nothing about the
+  fault itself.
+
+Known limits:
+
+- An answer the run has not collected yet is lost if the gateway restarts
+  in that moment: the question is back on the Board and is answered again.
+- The line that records a question and its answer is kept for the
+  gateway's launch, as any notice is. After a restart the line is gone,
+  and a thread that holds nothing else is again one that goes when the
+  person leaves it.
+- One process for each run. Work that hands off to a detached process
+  must name the process that lives for the whole run, or its card finishes
+  when the starter returns.
+
 ## v0.37.0 (2026-12-29)
 
 **Session numbers a deployment owns, diagnostics from the app, a sign-in
