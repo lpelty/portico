@@ -42,7 +42,7 @@ class KeyDoc:
 
 # Grouping for ``config show`` and the reference, in the README's order; newer sections last.
 SECTION_ORDER: list[str] = [
-    "general", "brand", "update", "deployment", "team", "actions", "services", "roots", "sessions", "threads", "board",
+    "general", "brand", "update", "deployment", "team", "actions", "services", "roots", "sessions", "diagnostics", "threads", "board",
     "files", "viewer", "links", "apps", "mcp", "spaces", "person", "voice", "signin",
 ]
 
@@ -149,6 +149,11 @@ KEY_DOCS: dict[str, KeyDoc] = {
     # --- sessions ---------------------------------------------------------------------
     "sessions.next_number": KeyDoc("A command whose output is the number the next session shows.", 'next_number = "my-tool next-session"'),
     "sessions.lock_folder": KeyDoc('True fixes "Works in" to the deployment\'s folder.', "lock_folder = false"),
+    # --- diagnostics ------------------------------------------------------------------
+    "diagnostics.capture_command": KeyDoc(
+        "A command run when the person chooses Capture app state; it may add files to $PORTICO_CAPTURE_DIR.",
+        'capture_command = "my-tool capture"',
+    ),
     # --- board ------------------------------------------------------------------------
     "board.enabled": KeyDoc("False leaves the Board out: the app shows no trace of it.", "enabled = true", scope="either"),
     "board.view": KeyDoc('The Board view that opens first, `"tasks"` or `"agents"`; the app remembers the person\'s own choice after that.', 'view = "tasks"', scope="either"),

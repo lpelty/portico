@@ -58,6 +58,8 @@ IDLE_CAPABILITY = "idle.v1"
 BOARD_CAPABILITY = "board.v1"
 # v0.36.3: the app knows the ``plugin`` group of ``mcp.servers``; any other app is sent the list without those rows.
 MCP_PLUGINS_CAPABILITY = "mcp.plugins.v1"
+# v0.37: Settings turns diagnostics on and off, deletes the record and adds to a capture.
+DIAGNOSTICS_CAPABILITY = "diagnostics.v1"
 
 # v0.22: the capability an app lists when it can dock a message from the
 # deployment (``deployment.message``) above the message box. Only such an app
@@ -477,6 +479,32 @@ class ThreadClose(Envelope):
 #
 # Requests from the app (an older app never sends them), each answered with
 # ``mcp.servers`` carrying the request's ``id``, or ``error`` with the ``id``.
+
+
+class DiagnosticsGet(Envelope):
+    """v0.37: whether diagnostics is recording and how much is kept; answered with ``diagnostics.state``."""
+
+    type: Literal["diagnostics.get"] = "diagnostics.get"
+
+
+class DiagnosticsSet(Envelope):
+    """v0.37: turn recording on or off. Off keeps what was recorded."""
+
+    type: Literal["diagnostics.set"] = "diagnostics.set"
+    on: bool
+
+
+class DiagnosticsDelete(Envelope):
+    """v0.37: delete everything recorded. Recording stays on if it was, on a new record."""
+
+    type: Literal["diagnostics.delete"] = "diagnostics.delete"
+
+
+class DiagnosticsCapture(Envelope):
+    """v0.37: the app has written the capture called ``capture``; run the deployment's capture command for it."""
+
+    type: Literal["diagnostics.capture"] = "diagnostics.capture"
+    capture: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 class McpList(Envelope):
@@ -1930,6 +1958,23 @@ class McpServerRow(Strict):
     can_sign_out: bool
 
 
+class DiagnosticsState(Envelope):
+    """v0.37 (``diagnostics.v1``): the diagnostics switch and the record, as Settings shows them.
+
+    The answer to every ``diagnostics.*`` request, and pushed (no ``id``) when a capture's
+    command has finished. Times are UTC instants, absent when there is nothing to date.
+    """
+
+    type: Literal["diagnostics.state"] = "diagnostics.state"
+    on: bool
+    since: str | None = None
+    bytes: int = 0
+    first: str | None = None
+    last: str | None = None
+    limit_bytes: int | None = None
+    last_capture: str | None = None
+
+
 class McpServers(Envelope):
     """v0.18: the answer to every ``mcp.*`` request (with its ``id``), and after a sign-in finishes (no ``id``).
 
@@ -2327,6 +2372,10 @@ CLIENT_TYPES: tuple[type[Envelope], ...] = (
     ThreadClose,
     ThreadDiscard,
     ChatRetitle,
+    DiagnosticsGet,
+    DiagnosticsSet,
+    DiagnosticsDelete,
+    DiagnosticsCapture,
     McpList,
     McpToggle,
     McpReconnect,
@@ -2414,6 +2463,7 @@ SERVER_TYPES: tuple[type[Envelope], ...] = (
     Models,
     ThreadProposal,
     TeamShareCard,
+    DiagnosticsState,
     McpServers,
     PluginsState,
     PluginsDetails,
@@ -2584,6 +2634,10 @@ def example_messages() -> dict[str, BaseModel]:
         ThreadClose(ts=_TS, chat=15, id="req-14"),
         ThreadDiscard(ts=_TS, chat=16, id="req-15"),
         ChatRetitle(ts=_TS, chat=15, id="req-16"),
+        DiagnosticsGet(ts=_TS, id="req-60"),
+        DiagnosticsSet(ts=_TS, id="req-61", on=True),
+        DiagnosticsDelete(ts=_TS, id="req-62"),
+        DiagnosticsCapture(ts=_TS, id="req-63", capture="2026-12-29T19-14-05Z"),
         McpList(ts=_TS, id="req-20"),
         McpToggle(ts=_TS, id="req-21", name="acme-crm", enabled=False),
         McpReconnect(ts=_TS, id="req-22", name="docs"),
@@ -2954,6 +3008,17 @@ def example_messages() -> dict[str, BaseModel]:
             files=[f"{_FOLDER}/pricing.html"],
             state="started",
             thread=15,
+        ),
+        DiagnosticsState(
+            ts=_TS,
+            id="req-60",
+            on=True,
+            since="2026-12-12T16:02:00Z",
+            bytes=53_000_000,
+            first="2026-12-12T16:02:00Z",
+            last="2026-12-29T19:14:00Z",
+            limit_bytes=200_000_000,
+            last_capture="2026-12-29T19:14:05Z",
         ),
         McpServers(
             ts=_TS,

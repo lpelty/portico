@@ -666,7 +666,7 @@ sources. `tests/test_distribution.py` fails if the bundle is out of date.
 bin/portico-gateway status --json      # {"version": 1, "running": true, "pid", "port", "folder", "session",
                                        #  "state", "mode", "started_at", "config_stale"}; exit 0 running, 3 not
 bin/portico-gateway stop               # stop the running gateway (its own stop path); exit 3 when none runs
-bin/portico-gateway diagnostics on     # (v0.26.4, see Diagnostics) on | off | status [--json]: Diagnostics for the deployment's maintainer agent to look at the conversation view's behaviour. Off unless turned on here. Recordings hold sizes, counts and ids, never text, and stay on this machine.
+bin/portico-gateway diagnostics on     # (v0.26.4, see Diagnostics) on | off | clear | status [--json]: Diagnostics for the deployment's maintainer agent to look at the conversation view's behaviour. Off unless turned on here. Recordings hold sizes, counts and ids, never text, and stay on this machine.
 bin/portico-gateway update --check     # [update] check: exit 0 + version, 1 none, 2 not configured, 4 failed
 bin/portico-gateway update             # stop the gateway, run [update] run with its output, exit with its code
 bin/portico-gateway config-value brand.name   # one config value, or nothing
@@ -695,7 +695,7 @@ directory are internal. Keys whose value is unknown are left out.
 
 Diagnostics for the deployment's maintainer agent to look at the conversation view's behaviour. Off unless turned on here. Recordings hold sizes, counts and ids, never text, and stay on this machine.
 
-It is for the deployment's maintainer agent only. There is no setting in the app and nothing the person sees.
+From v0.37 the person turns it on and off in Settings → Gateway ("Record diagnostics"), where the record's size is shown and can be saved as one file or deleted; the commands below do the same and the two agree. Turning it off keeps what was recorded. The app keeps the folder under 200 MB by removing the oldest recordings first.
 
 While it is on, the app writes the scroll trace (`diagnostics/trace.log`) and, per chat, a recording (`diagnostics/recordings/<chat>-<stamp>.jsonl`). A recording holds the conversation's shape (each entry's kind and size metrics), the geometry (window, column, viewer, sidebar, text scale), the inputs (wheel, keys, jumps, scroll phases) and the gateway's events as sizes. It never holds message text, file names, paths, URLs, titles or image content.
 
@@ -704,8 +704,9 @@ Since v0.36.4 the trace also says where each press of the mouse landed and what 
 ```sh
 bin/portico-gateway diagnostics on       # create <home>/diagnostics/ (0700) with the switch file and a README;
                                          # the app notices within a few seconds, no relaunch
-bin/portico-gateway diagnostics off      # delete the whole directory, recordings included; exit 1, naming what
-                                         # it could not delete, if something stays
+bin/portico-gateway diagnostics off      # stop recording; what was recorded is kept (v0.37: before, this deleted it)
+bin/portico-gateway diagnostics clear    # delete the whole directory, recordings included; if recording was on it
+                                         # stays on, on a new record; exit 1, naming what it could not delete
 bin/portico-gateway diagnostics status   # on or off, and the files with their sizes; --json for programs;
                                          # exit 0 on, 3 off
 ```
@@ -730,7 +731,7 @@ To replay a failure:
 4. Post the verdict line and the text of `<home>/diagnostics/evaluations/<file>.txt` (the test prints it too). The first line is the verdict: `red` (a violation reproduced), `green` (none did), or `inconclusive (<reasons>)` (no wheel moved the view though it had room: the harness, not the app, on this Mac; a scrolled-up place not restored, a key step did not move the view, the text scale was not applied, the envelope's phases did not fire, or more than a tenth of the steps' inputs were skipped).
    The test's pass or fail is not the verdict: an `inconclusive` run can still fail it (a harness whose wheels moved nothing lists its `wheelMoves`). Read the first line, not the exit code.
 5. After pulling a fix, run step 3 again on the same recording.
-6. `bin/portico-gateway diagnostics off`
+6. `bin/portico-gateway diagnostics off`, then `bin/portico-gateway diagnostics clear` to delete the record
 
 The evaluation holds counts and ids only: the verdict, the app and macOS versions, whether scroll phases fire and move, whether the envelope's phases fired around each gesture run, the text scale and whether it was applied, any half-written last line dropped (`truncated`), the segments and steps, the keys stepped and how many moved, the recorded event kinds the replay skipped, the entries by kind, a histogram of row heights, the violations (`alternation`, `wheelMoves`, `rowsInView`, `pastEnd`, `estimateDrift`) per segment and per rule, each with its `segment.step` (the first 20 listed), and the failing window's steps with each input's fields and each row's recorded metrics.
 

@@ -145,6 +145,11 @@
 ## True fixes "Works in" to the deployment's folder.
 # lock_folder = false
 
+# [diagnostics]
+## A command run when the person chooses Capture app state; it may add files to
+## $PORTICO_CAPTURE_DIR.
+## e.g. capture_command = "my-tool capture"  (not set by default)
+
 # [threads]
 ## Threads open beside Main, 0 to 2; 0 turns threads off.
 # max = 2

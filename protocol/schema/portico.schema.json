@@ -3539,6 +3539,18 @@
           "$ref": "#/$defs/ChatRetitle"
         },
         {
+          "$ref": "#/$defs/DiagnosticsGet"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsSet"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsDelete"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsCapture"
+        },
+        {
           "$ref": "#/$defs/McpList"
         },
         {
@@ -3892,6 +3904,374 @@
         "text"
       ],
       "title": "DeploymentMessage",
+      "type": "object"
+    },
+    "DiagnosticsCapture": {
+      "additionalProperties": false,
+      "description": "v0.37: the app has written the capture called ``capture``; run the deployment's capture command for it.",
+      "properties": {
+        "capture": {
+          "maxLength": 80,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "title": "Capture",
+          "type": "string"
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "diagnostics.capture",
+          "default": "diagnostics.capture",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "capture"
+      ],
+      "title": "DiagnosticsCapture",
+      "type": "object"
+    },
+    "DiagnosticsDelete": {
+      "additionalProperties": false,
+      "description": "v0.37: delete everything recorded. Recording stays on if it was, on a new record.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "diagnostics.delete",
+          "default": "diagnostics.delete",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "DiagnosticsDelete",
+      "type": "object"
+    },
+    "DiagnosticsGet": {
+      "additionalProperties": false,
+      "description": "v0.37: whether diagnostics is recording and how much is kept; answered with ``diagnostics.state``.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "diagnostics.get",
+          "default": "diagnostics.get",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "DiagnosticsGet",
+      "type": "object"
+    },
+    "DiagnosticsSet": {
+      "additionalProperties": false,
+      "description": "v0.37: turn recording on or off. Off keeps what was recorded.",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "on": {
+          "title": "On",
+          "type": "boolean"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "diagnostics.set",
+          "default": "diagnostics.set",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "on"
+      ],
+      "title": "DiagnosticsSet",
+      "type": "object"
+    },
+    "DiagnosticsState": {
+      "additionalProperties": false,
+      "description": "v0.37 (``diagnostics.v1``): the diagnostics switch and the record, as Settings shows them.\n\nThe answer to every ``diagnostics.*`` request, and pushed (no ``id``) when a capture's\ncommand has finished. Times are UTC instants, absent when there is nothing to date.",
+      "properties": {
+        "bytes": {
+          "default": 0,
+          "title": "Bytes",
+          "type": "integer"
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        },
+        "first": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "First"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "last": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last"
+        },
+        "last_capture": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Capture"
+        },
+        "limit_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Limit Bytes"
+        },
+        "on": {
+          "title": "On",
+          "type": "boolean"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq"
+        },
+        "since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Since"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "diagnostics.state",
+          "default": "diagnostics.state",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "on"
+      ],
+      "title": "DiagnosticsState",
       "type": "object"
     },
     "Entry": {
@@ -7433,6 +7813,9 @@
         },
         {
           "$ref": "#/$defs/TeamShareCard"
+        },
+        {
+          "$ref": "#/$defs/DiagnosticsState"
         },
         {
           "$ref": "#/$defs/McpServers"

@@ -208,11 +208,13 @@ from .engine import (
     transcript_times,
     transcript_tokens,
 )
+from . import diagnostics as diagnostics_mod
 from . import idle as idle_mod
 from . import signin as signin_mod
 from .signin import SIGNIN_EXPIRED, SigninCommand, SigninWaitState, kinds_for, match_kind, poll_interval
 from .images import ATTACHMENT_HEADER, NOT_IMAGE_NOTICE_KIND, image_blocks
 from .lifecycle import CommandFailed, run_lifecycle_command
+from .lifecycle import run_command as run_shell_command
 from .mcp_inventory import CliRunner, SubprocessCli, plugin_paths_for_engine, servers_for_engine
 from .mcp_settings import McpSettings, ToolPolicy, strip_url_queries
 from .plugin_settings import PluginSettings
@@ -292,6 +294,12 @@ from .messages import (
     ModelChoice,
     Models,
     McpAdd,
+    DIAGNOSTICS_CAPABILITY,
+    DiagnosticsCapture,
+    DiagnosticsDelete,
+    DiagnosticsGet,
+    DiagnosticsSet,
+    DiagnosticsState,
     McpList,
     McpServers,
     McpReconnect,
@@ -722,6 +730,8 @@ def for_app(msg: Any, capabilities: frozenset[str]) -> Any:
         return None  # v0.30: an app that did not declare spend.v1 cannot decode spend.summary
     if isinstance(msg, (BoardSnapshot, BoardTaskChanged, BoardCleared)) and BOARD_CAPABILITY not in capabilities:
         return None  # v0.36: an app that did not declare board.v1 cannot decode the board's frames
+    if isinstance(msg, DiagnosticsState) and DIAGNOSTICS_CAPABILITY not in capabilities:
+        return None  # v0.37: an app that did not declare diagnostics.v1 cannot decode diagnostics.state
     if isinstance(msg, IdleState) and IDLE_CAPABILITY not in capabilities:
         return None  # v0.35: an app that did not declare idle.v1 cannot decode idle.state
     if isinstance(msg, ContextUsage) and msg.percent is None and IDLE_CAPABILITY not in capabilities:
@@ -1277,6 +1287,8 @@ class GatewayServer:
         # and the number it gave for the welcome when the gateway started
         # with no live session (``None``: Portico's own counter).
         self.next_number_timeout = NEXT_NUMBER_TIMEOUT
+        # v0.37: how long the deployment's ``[diagnostics] capture_command`` may take.
+        self.capture_command_timeout = 30.0
         # v0.15 (amended 11-02): how long the gateway-start model probe may take.
         self.model_probe_timeout = MODEL_PROBE_TIMEOUT
         self._probe_task: asyncio.Task[None] | None = None
@@ -1445,6 +1457,10 @@ class GatewayServer:
         # v0.18 §3: plugins in Settings (``plugins.v1``).
         self.plugin_settings = PluginSettings(folder=self._probe_folder, cli=self.cli, lock=self.claude_config_lock)
         for type_name, handler in (
+            ("diagnostics.get", self.on_diagnostics_get),
+            ("diagnostics.set", self.on_diagnostics_set),
+            ("diagnostics.delete", self.on_diagnostics_delete),
+            ("diagnostics.capture", self.on_diagnostics_capture),
             ("mcp.list", self.on_mcp_list),
             ("mcp.toggle", self.on_mcp_toggle),
             ("mcp.reconnect", self.on_mcp_reconnect),
@@ -3327,6 +3343,59 @@ class GatewayServer:
         live = [c for c in self.registry.chats() if c.engine is not None and c.ended is None]
         live.sort(key=lambda c: self._engine_started.get(c.number, 0), reverse=True)
         return [(c.folder, c.engine) for c in live]  # type: ignore[misc]
+
+    # --- diagnostics in Settings (v0.37, PORT-169) -------------------------------------
+
+    async def diagnostics_state(self, id: str | None = None) -> DiagnosticsState:
+        """The switch and the record as they are on disk now (the command line may have changed them)."""
+        found = await asyncio.to_thread(diagnostics_mod.summary, self.state)
+        return DiagnosticsState(
+            ts=_now(), id=id, on=found.on, since=found.since, bytes=found.bytes, first=found.first,
+            last=found.last, limit_bytes=diagnostics_mod.LIMIT_BYTES, last_capture=found.last_capture,
+        )
+
+    async def on_diagnostics_get(self, msg: DiagnosticsGet, conn: ServerConnection) -> None:
+        await self._send(conn, await self.diagnostics_state(msg.id))
+
+    async def on_diagnostics_set(self, msg: DiagnosticsSet, conn: ServerConnection) -> None:
+        try:
+            await asyncio.to_thread(diagnostics_mod.turn_on if msg.on else diagnostics_mod.turn_off, self.state)
+        except OSError as e:
+            raise ProtocolError("diagnostics.failed", f"could not turn diagnostics {'on' if msg.on else 'off'}: {e}") from e
+        log.info("diagnostics turned %s from the app", "on" if msg.on else "off")
+        await self._send(conn, await self.diagnostics_state(msg.id))
+
+    async def on_diagnostics_delete(self, msg: DiagnosticsDelete, conn: ServerConnection) -> None:
+        try:
+            removed = await asyncio.to_thread(diagnostics_mod.clear, self.state)
+        except OSError as e:
+            raise ProtocolError("diagnostics.failed", f"could not delete the diagnostics record: {e}") from e
+        log.info("diagnostics record deleted from the app (%d file(s))", removed)
+        await self._send(conn, await self.diagnostics_state(msg.id))
+
+    async def on_diagnostics_capture(self, msg: DiagnosticsCapture, conn: ServerConnection) -> None:
+        """The app wrote a capture: answer at once, then run the deployment's command for it, if it names one."""
+        folder = diagnostics_mod.capture_dir(self.state, msg.capture)
+        if folder is None:
+            raise ProtocolError("diagnostics.no_capture", f"no capture called {msg.capture}")
+        await self._send(conn, await self.diagnostics_state(msg.id))
+        command = self.config.diagnostics.capture_command
+        if command:
+            self._spawn(self._run_capture_command(command, folder), name="portico-diagnostics-capture")
+
+    async def _run_capture_command(self, command: str, folder: Path) -> None:
+        async def unread(_line: str) -> None:
+            return None
+
+        try:
+            code = await run_shell_command(command, unread, self.capture_command_timeout, env={"PORTICO_CAPTURE_DIR": str(folder)})
+            if code != 0:
+                log.warning("diagnostics.capture_command exited %d", code)
+        except TimeoutError:
+            log.warning("diagnostics.capture_command was stopped after %g s", self.capture_command_timeout)
+        except OSError as e:
+            log.warning("diagnostics.capture_command could not start: %s", e)
+        await self.broadcast(await self.diagnostics_state())
 
     async def on_mcp_list(self, msg: McpList, conn: ServerConnection) -> None:
         await self._send(conn, await self.mcp_settings.servers(msg.id))

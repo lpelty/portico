@@ -1,4 +1,4 @@
-"""v0.26.4: ``portico-gateway diagnostics on | off | status`` — the one switch for the diagnostics suite.
+"""v0.26.4, v0.37: ``portico-gateway diagnostics on | off | clear | status``. From v0.37 ``off`` keeps the record and ``clear`` deletes it.
 
 Driven through ``main`` in-process on a throwaway state directory. Everything lives under
 ``<state>/diagnostics/``; nothing is ever written at the state directory's root.
@@ -36,14 +36,16 @@ def test_status_reports_on_off_and_files(tmp_path, capsys):
     assert out["on"] is True and {"name": "recordings/3-x.jsonl", "bytes": 3} in out["files"]
 
 
-def test_off_deletes_everything_and_nothing_at_root(tmp_path):
+def test_clear_deletes_everything_and_nothing_at_root(tmp_path):
     home = tmp_path / "home"
     main(["diagnostics", "on", "--state", str(home)])
     (home / "diagnostics" / "trace.log").write_text("x")
     assert main(["diagnostics", "off", "--state", str(home)]) == 0
+    assert main(["diagnostics", "clear", "--state", str(home)]) == 0
     assert not (home / "diagnostics").exists()
     assert sorted(p.name for p in home.iterdir()) == []  # the switch never touched the root
-    assert main(["diagnostics", "off", "--state", str(home)]) == 0  # absent is fine
+    assert main(["diagnostics", "clear", "--state", str(home)]) == 0  # absent is fine
+    assert main(["diagnostics", "off", "--state", str(home)]) == 0
 
 
 def test_help_carries_the_wording(capsys):
@@ -52,19 +54,19 @@ def test_help_carries_the_wording(capsys):
     assert "Off unless turned on here" in capsys.readouterr().out
 
 
-def test_off_unlinks_a_symlinked_diagnostics_and_leaves_the_target(tmp_path):
+def test_clear_unlinks_a_symlinked_diagnostics_and_leaves_the_target(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     target = tmp_path / "elsewhere"
     target.mkdir()
     (target / "keep.txt").write_text("x")
     (home / "diagnostics").symlink_to(target)
-    assert main(["diagnostics", "off", "--state", str(home)]) == 0
+    assert main(["diagnostics", "clear", "--state", str(home)]) == 0
     assert not (home / "diagnostics").exists() and not (home / "diagnostics").is_symlink()
     assert (target / "keep.txt").read_text() == "x"
 
 
-def test_off_that_cannot_delete_exits_1_and_names_what_remains(tmp_path, capsys):
+def test_clear_that_cannot_delete_exits_1_and_names_what_remains(tmp_path, capsys):
     home = tmp_path / "home"
     main(["diagnostics", "on", "--state", str(home)])
     stuck = home / "diagnostics" / "recordings"
@@ -73,14 +75,14 @@ def test_off_that_cannot_delete_exits_1_and_names_what_remains(tmp_path, capsys)
     stuck.chmod(0o500)
     capsys.readouterr()
     try:
-        assert main(["diagnostics", "off", "--state", str(home)]) == 1
+        assert main(["diagnostics", "clear", "--state", str(home)]) == 1
         err = capsys.readouterr().err
         assert "recordings" in err and "3-x.jsonl" in err
     finally:
         stuck.chmod(0o700)
 
 
-def test_off_removes_the_switch_before_the_folder(tmp_path, monkeypatch):
+def test_clear_removes_the_switch_before_the_folder(tmp_path, monkeypatch):
     """The app polls ``on``: gone first, it stops writing (no ``trace.log`` made again mid-delete).
 
     The delete reports through ``onexc`` (``onerror`` is deprecated in Python 3.12).
@@ -101,6 +103,7 @@ def test_off_removes_the_switch_before_the_folder(tmp_path, monkeypatch):
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(diagnostics.shutil, "rmtree", spy)
-    assert main(["diagnostics", "off", "--state", str(home)]) == 0
+    assert main(["diagnostics", "clear", "--state", str(home)]) == 0
     assert seen == {"on at rmtree": False, "kwargs": ["onexc"]}
-    assert not (home / "diagnostics").exists()
+    assert (home / "diagnostics" / "on").exists(), "v0.37: recording was on and stays on, on a new record"
+    assert not (home / "diagnostics" / "trace.log").exists()

@@ -2059,6 +2059,51 @@ or already closing), `chat.busy` (a `session.log` is running in it), and
 the log step's own when it cannot start (`engine.start_failed`,
 `engine.send_failed`).
 
+## Diagnostics *(v0.37, `diagnostics.v1`)*
+
+Settings turns the diagnostics record on and off, deletes it, and takes a
+capture of the app's state. When `hello` lists `diagnostics.v1` the app
+may send the requests below. Each is answered with `diagnostics.state`
+carrying the request's `id`, or with `error` carrying the `id`
+(`diagnostics.failed` when the folder could not be changed). The gateway
+sends `diagnostics.state` only to an app whose `hello` declared
+`diagnostics.v1`.
+
+The switch is the file `<home>/diagnostics/on`, the one the command line
+writes (`portico-gateway diagnostics on | off | clear | status`), so the
+two always agree; the app reads that file itself to start and stop
+writing. The app writes the record (the trace, the recordings, the
+captures) and keeps the folder under `limit_bytes`. The gateway writes
+nothing there but the switch and a README.
+
+### `diagnostics.get` — `DiagnosticsGet` *(app → gateway)*
+`id`. Read the switch and the record as they are on disk now.
+
+### `diagnostics.set` — `DiagnosticsSet` *(app → gateway)*
+`on: bool`, `id`. Turning it off keeps what was recorded.
+
+### `diagnostics.delete` — `DiagnosticsDelete` *(app → gateway)*
+`id`. Delete everything recorded. If recording is on it stays on, on a
+new record.
+
+### `diagnostics.capture` — `DiagnosticsCapture` *(app → gateway)*
+`capture` (the name of a folder the app has just written directly inside
+`<home>/diagnostics/captures/`; letters, digits, `.`, `_` and `-`), `id`.
+Answered at once. The reference gateway then runs the deployment's
+`[diagnostics] capture_command`, if it names one, with
+`PORTICO_CAPTURE_DIR` set to that folder and thirty seconds to finish,
+and pushes `diagnostics.state` (no `id`) when it has. Error:
+`diagnostics.no_capture` when there is no such folder (a link is not
+followed).
+
+### `diagnostics.state` — `DiagnosticsState`
+`on: bool`; `since?` (when recording was turned on); `bytes` (what is
+kept, not counting the switch and the README); `first?`, `last?` (when
+the oldest kept file was made and the newest last written);
+`limit_bytes?` (the size the record is kept under); `last_capture?`
+(when the newest capture was taken). Times are UTC instants, absent when
+there is nothing to date. Not chat-scoped: no `seq`, not replayed.
+
 ## The Board *(v0.36, `board.v1`)*
 
 Every piece of work a conversation hands off, across Main and its threads, as
