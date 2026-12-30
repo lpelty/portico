@@ -1914,7 +1914,9 @@ When the gateway's `hello` and the app's both list `threads.v1`:
   asks to close a thread at the right count. The limit is on how many
   threads are open, not on their slots: lowering it closes none, and no
   thread opens until fewer are open than the limit (the app and the
-  gateway both count the open threads).
+  gateway both count the open threads). A `thread.start` with `close`
+  that would still leave as many open as the limit is refused
+  (`thread.limit`) and closes nothing.
 - **A thread is a chat** with `ChatSummary.thread` set. It takes the next
   session number as every chat does, has its own transcript and log, and
   survives a gateway restart in `index.json`. A closed thread's slot is

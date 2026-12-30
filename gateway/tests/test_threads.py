@@ -712,6 +712,53 @@ async def test_a_lowered_limit_closes_nothing_and_opens_nothing_until_fewer_are_
         await conn.close()
 
 
+async def test_a_close_and_start_that_cannot_make_room_closes_nothing(
+    state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
+) -> None:
+    # Three open under a limit of two: closing one leaves two, which is still the limit.
+    seed(state_dir, folder, threads=3).record_default_folder(str(folder.resolve()))
+    srv = await threads_server(state_dir, factory, servers, default_folder=str(folder), threads={"max": 2}, log_prompt=LOG)
+    conn = await attach_threads(srv)
+    try:
+        await conn.send(dump(ThreadStart(ts=TS, id="req-1", chat=3, close=4)))
+        err = await recv(conn)
+        assert isinstance(err, Error) and err.code == "thread.limit" and err.id == "req-1"
+        assert err.message == "three threads are open; close one to start another"
+        assert [(t.number, t.ended) for t in srv.registry.open_threads()] == [(4, None), (5, None), (6, None)]
+        assert not [m for t in srv.registry.open_threads() for m in t.ring if isinstance(m, ChatNotice)], "no close began"
+        assert not factory.engines, "no log step ran"
+        # With one closed on its own (two open, the limit), a close-and-start makes room as it always did.
+        await srv.close_thread(srv.registry.get(6), log_step=False)
+        await conn.send(dump(ThreadStart(ts=TS, id="req-2", chat=3, close=4)))
+        got: list[ServerMessage] = []
+        while not any(isinstance(m, ChatState) and m.id == "req-2" for m in got):
+            got.append(await recv(conn, timeout=10))
+        new = [m for m in got if isinstance(m, ChatState) and m.id == "req-2"][0]
+        assert srv.registry.get(4).ended is not None
+        assert [t.number for t in srv.registry.open_threads()] == [new.chat, 5]
+    finally:
+        await conn.close()
+
+
+async def test_at_a_full_limit_of_three_a_close_and_start_closes_one_and_opens_one(
+    state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
+) -> None:
+    seed(state_dir, folder, threads=3).record_default_folder(str(folder.resolve()))
+    srv = await threads_server(state_dir, factory, servers, default_folder=str(folder), threads={"max": 3})
+    conn = await attach_threads(srv)
+    try:
+        await conn.send(dump(ThreadStart(ts=TS, id="req-1", chat=3, close=5)))
+        got: list[ServerMessage] = []
+        while not any(isinstance(m, ChatState) and m.id == "req-1" for m in got):
+            got.append(await recv(conn, timeout=10))
+        new = [m for m in got if isinstance(m, ChatState) and m.id == "req-1"][0]
+        assert srv.registry.get(5).ended is not None, "the named thread closed"
+        assert srv.registry.get(new.chat).thread.slot == 2  # type: ignore[union-attr]
+        assert [t.number for t in srv.registry.open_threads()] == [4, new.chat, 6]
+    finally:
+        await conn.close()
+
+
 async def test_close_and_start_when_the_log_step_cannot_start(
     state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
 ) -> None:

@@ -13,7 +13,9 @@
   plus, the Board's Answer at its limit.
 - Threads open before the update stay open, in their places.
 - Lowering the limit closes no thread. No new thread opens until fewer are
-  open than the limit, and the sentences say how many are open.
+  open than the limit, and the sentences say how many are open. Closing one
+  to start another is refused, and closes nothing, while that would still
+  leave as many open as the limit.
 - `hello.threads_max` is 1 to 3 and a thread's `slot` is 1 to 3. The app
   and the gateway of one release are installed together.
 - Each open thread is its own engine session, started at its first

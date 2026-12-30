@@ -5021,6 +5021,14 @@ class GatewayServer:
             raise ProtocolError("thread.proposal_resolved", f"thread proposal {id} was already {record.state}")
         return record
 
+    def _closing_one_makes_room(self) -> bool:
+        """Whether closing one open thread leaves fewer open than the limit.
+
+        Not so where the limit was lowered under more threads than it allows by two
+        or more: a close-and-start is then refused before anything is closed.
+        """
+        return len(self.registry.open_threads()) - 1 < self.config.threads.max
+
     def _open_thread(self, number: int) -> Chat:
         """The open thread ``number``; ``thread.not_open`` when it is not one (or is closing)."""
         chat = self.registry.get(number)
@@ -5049,7 +5057,7 @@ class GatewayServer:
             # v0.28: the person's own thread opens beside Main, whichever chat they are looking at.
             raise ProtocolError("thread.not_main", f"chat {main.number} is not the main conversation")
         if self.registry.free_slot(self.config.threads.max) is None:
-            if msg.close is None:
+            if msg.close is None or not self._closing_one_makes_room():
                 raise ProtocolError("thread.limit", limit_message(len(self.registry.open_threads())))
             self._open_thread(msg.close)
         if record is not None:
@@ -5063,7 +5071,7 @@ class GatewayServer:
             async with self._thread_lock:
                 slot = self.registry.free_slot(self.config.threads.max)
                 if slot is None:
-                    if msg.close is None:
+                    if msg.close is None or not self._closing_one_makes_room():
                         raise ProtocolError("thread.limit", limit_message(len(self.registry.open_threads())))
                     target = self._open_thread(msg.close)
                     self._closing.add(target.number)
