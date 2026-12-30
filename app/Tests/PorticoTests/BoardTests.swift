@@ -206,6 +206,55 @@ final class BoardTests: XCTestCase {
         XCTAssertFalse(model.viewerColumnShown, "and the conversation's own viewer is as it was: closed")
     }
 
+    func testClosingTheBoardAfterAThreadSwitchLeavesNoFocusBehind() {
+        let (model, _) = model(tasks: [Self.task("a", .needsYou, chat: 4, thread: 1)])
+        model.setViewer(visible: true, for: 3)
+        model.openBoard()
+        XCTAssertTrue(model.layoutFocused, "the Board opens wide")
+        // The person looks at the thread while the Board is open, then leaves the Board.
+        model.open(chat: 4)
+        model.closeBoard()
+        XCTAssertFalse(model.layoutFocused)
+        XCTAssertTrue(model.sidebarVisible)
+        model.open(chat: 3)
+        XCTAssertTrue(model.viewerColumnShown, "Main's own viewer is still up")
+        XCTAssertFalse(model.layoutFocused, "Main is not in a Focus the person never asked for")
+        XCTAssertTrue(model.sidebarVisible)
+        XCTAssertEqual(model.keptFocus, [])
+    }
+
+    func testClosingTheBoardAfterGoingToAQuestionLeavesNoFocusBehind() {
+        let (model, _) = model(tasks: [Self.task("a", .needsYou, chat: 4, thread: 1)])
+        model.setViewer(visible: true, for: 3)
+        model.setViewer(visible: true, for: 4)
+        model.openBoard()
+        model.openConversation(of: model.boardTasks[0])
+        XCTAssertEqual(model.shownChat, 4)
+        XCTAssertTrue(model.layoutFocused, "the Board is still wide beside it")
+        model.closeBoard()
+        XCTAssertFalse(model.layoutFocused)
+        XCTAssertTrue(model.sidebarVisible)
+        model.open(chat: 3)
+        XCTAssertFalse(model.layoutFocused)
+        model.open(chat: 4)
+        XCTAssertFalse(model.layoutFocused)
+        XCTAssertTrue(model.sidebarVisible)
+        XCTAssertEqual(model.keptFocus, [])
+    }
+
+    func testFocusThePersonStartedBeforeTheBoardIsKeptAcrossIt() {
+        let (model, _) = model(tasks: [Self.task("a")])
+        model.setViewer(visible: true, for: 3)
+        model.toggleFocus(chat: 3)
+        XCTAssertTrue(model.layoutFocused)
+        model.openBoard()
+        model.open(chat: 4)
+        model.closeBoard()
+        XCTAssertEqual(model.keptFocus, [3], "Main is still remembered as in Focus")
+        model.open(chat: 3)
+        XCTAssertTrue(model.layoutFocused, "the Focus the person began is back with Main")
+    }
+
     func testOpeningASpaceLeavesTheBoardAndTheBoardLeavesASpace() {
         let (model, _) = model(tasks: [Self.task("a")])
         model.spaces = [SpaceInfo(id: "brief", title: "Brief", icon: "doc", location: "/tmp/brief.md", media: "markdown", updated: Self.t0)]

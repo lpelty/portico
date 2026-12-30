@@ -505,6 +505,9 @@ final class AppModel: ObservableObject {
     @Published var boardStopProblem: String?
     /// Opening the Board made the viewer wide: leaving it puts the window back.
     var boardBeganFocus = false
+    /// The conversations that were shown wide beside the Board because it
+    /// began Focus: none of them is remembered as in Focus once it closes.
+    var boardFocusChats: Set<Int> = []
     /// v0.38: Answers sent for a run's question and not yet placed, by request id.
     @Published var boardAnswersPending: [String: BoardAnswer] = [:]
     /// The gateway's reason for refusing the last Answer, shown on that task's card.
@@ -2655,6 +2658,14 @@ final class AppModel: ObservableObject {
         guard let focus = viewerFocus else { return }
         viewerFocus = nil
         sidebarVisible = focus.sidebarWasVisible
+    }
+
+    /// The Board closed: the Focus it began ends whichever conversation is
+    /// shown, and no conversation shown beside it comes back in Focus.
+    func endBoardFocus() {
+        keptFocus.subtract(boardFocusChats)
+        boardFocusChats = []
+        endFocus()
     }
 
     /// `chat`'s viewer went away: it is in Focus no longer, shown or not.

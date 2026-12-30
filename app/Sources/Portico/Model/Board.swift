@@ -866,6 +866,7 @@ extension AppModel {
         if viewerFocus == nil, let chat = shownChat {
             toggleFocus(chat: chat)
             boardBeganFocus = true
+            boardFocusChats = [chat]
         }
     }
 
@@ -876,7 +877,7 @@ extension AppModel {
         boardTaskOpen = nil
         boardEarlierOpen = false
         boardStopAllAsking = nil
-        if boardBeganFocus { endFocus() }
+        if boardBeganFocus { endBoardFocus() }
         boardBeganFocus = false
     }
 
@@ -922,7 +923,10 @@ extension AppModel {
         let wide = layoutFocused
         closeDocumentView()
         if shownChat != chat { open(chat: chat) }
-        if wide, viewerFocus == nil, let shown = shownChat { toggleFocus(chat: shown) }
+        if wide, viewerFocus == nil, let shown = shownChat {
+            toggleFocus(chat: shown)
+            if boardBeganFocus { boardFocusChats.insert(shown) }
+        }
         // The question is answered there: the composer is ready to type in.
         requestComposerFocus()
     }
