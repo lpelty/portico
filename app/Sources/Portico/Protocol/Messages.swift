@@ -197,6 +197,9 @@ struct ChatSummary: Codable, Equatable, Sendable {
     var logged: Bool? = nil
     /// The session this one followed.
     var parent: Int? = nil
+    /// v0.37: the number to show for this session when it is not `chat`: the deployment's own
+    /// number, or for a thread its Main's. It may repeat; `chat` alone addresses a chat.
+    var sessionNumber: Int? = nil
     /// How many times the engine summarized this session to make room.
     var compactions: Int? = nil
     /// The context window's fullness after the last turn, 0–100 (v0.35: of the model's whole window).
@@ -228,7 +231,11 @@ struct ChatSummary: Codable, Equatable, Sendable {
         case lastReply = "last_reply"
         case contextCompactPercent = "context_compact_percent"
         case workSince = "work_since"
+        case sessionNumber = "session_number"
     }
+
+    /// The number the person sees for this session (v0.37): the deployment's, else the chat's own.
+    var shown: Int { sessionNumber ?? chat }
 
     /// `unlogged`, absent read as false.
     var hasUnloggedWork: Bool { unlogged ?? false }
@@ -1096,6 +1103,8 @@ struct ChatList: Codable, Equatable, Sendable {
     /// The number the next new session will have (v0.11), so the welcome
     /// names it. Absent from an older gateway.
     var nextChat: Int? = nil
+    /// v0.37: the number the next new session will show, when the deployment gave one.
+    var nextSession: Int? = nil
     var chat: Int? = nil
     var id: String? = nil
     var seq: Int? = nil
@@ -1104,6 +1113,7 @@ struct ChatList: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case chats, chat, id, seq, ts
         case nextChat = "next_chat"
+        case nextSession = "next_session"
     }
 
     var envelope: Envelope { Envelope(chat: chat, id: id, seq: seq) }

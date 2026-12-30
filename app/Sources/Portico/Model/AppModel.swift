@@ -193,6 +193,8 @@ final class AppModel: ObservableObject {
     /// The number the gateway will give the next new session (v0.11,
     /// `chat.list`'s `next_chat`); `nil` from an older gateway.
     @Published private(set) var nextChat: Int?
+    /// v0.37: the number the next new session will show, when the deployment numbers its sessions.
+    @Published private(set) var nextSession: Int?
     /// A conversation has been shown in this run (v0.6): from then on, no
     /// selection means the live session, not the welcome.
     private(set) var conversationShown = false
@@ -1361,6 +1363,7 @@ final class AppModel: ObservableObject {
             confirmRemovals(listed: list.chats)
             chats = list.chats
             nextChat = list.nextChat
+            nextSession = list.nextSession
             chatsListed = true
             gaveUpBeforeList = false
             if let selected, !list.chats.contains(where: { $0.chat == selected }) {

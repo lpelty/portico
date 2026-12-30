@@ -10,7 +10,7 @@ struct ChatRow: Equatable, Sendable {
         self.summary = summary
     }
 
-    var number: String { "#\(summary.chat)" }
+    var number: String { "#\(summary.shown)" }
 
     var alias: String? {
         let trimmed = summary.alias?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -64,7 +64,7 @@ struct ChatListView: View {
                 }
             }
         }
-        .alert("Alias for chat #\(aliasTarget ?? 0)", isPresented: aliasPresented) {
+        .alert("Alias for chat #\(model.shownNumber(of: aliasTarget ?? 0))", isPresented: aliasPresented) {
             TextField("Alias", text: $aliasDraft)
             Button("Save") {
                 if let chat = aliasTarget { model.alias(chat: chat, aliasDraft) }
