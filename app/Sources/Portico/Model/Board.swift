@@ -81,6 +81,35 @@ enum BoardPresentation {
 
     static let nothingRunning = "Nothing is running"
     static let emptyDetail = "Work an agent hands off in a conversation shows up here by itself."
+    /// v0.37 (PORT-159): the header's summary with nothing to count.
+    static let nothingRunningSummary = "Nothing running"
+
+    /// v0.37: what lands in a column, shown under its name while it has no card.
+    /// `single`: one conversation and its threads, where a new session in Main clears Finished.
+    static func emptyLine(_ column: Column, single: Bool) -> String {
+        switch column {
+        case .needsYou: "Work that has stopped to ask you something: a question, or an OK before it goes on."
+        case .working: "Work an agent has handed off, such as a batch of subagents or a long job in the background."
+        case .finished:
+            single
+                ? "What is done, failed or stopped. It clears when you start a new session in Main."
+                : "What is done, failed or stopped. It clears when its session ends."
+        }
+    }
+
+    /// v0.37: at zero nothing is coloured. Only Needs you with a card has its name in the waiting colour.
+    static func nameColoured(_ column: Column, count: Int) -> Bool { column == .needsYou && count > 0 }
+    /// A column's dot keeps its colour only while the column has a card.
+    static func dotColoured(count: Int) -> Bool { count > 0 }
+    /// The headline shows only when every column is empty.
+    static func showsHeadline(_ tasks: [BoardTaskRow]) -> Bool {
+        Column.allCases.allSatisfy { cards($0, in: tasks).isEmpty }
+    }
+    /// Narrow: a section with nothing in it is always open, so its line shows.
+    static func sectionFolded(_ column: Column, folded: Set<Column>, count: Int) -> Bool {
+        count > 0 && folded.contains(column)
+    }
+
     /// Rule 41: the board says so plainly and shows nothing as current.
     static let cannotSee = "Cannot see the agents"
     static let cannotSeeDetail = "The gateway cannot be reached. The board fills in again when it is back."

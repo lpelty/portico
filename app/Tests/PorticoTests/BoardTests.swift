@@ -564,4 +564,48 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(short, long, accuracy: 0.5, "one row of text takes the room of two")
         XCTAssertEqual(long, longer, accuracy: 0.5, "text past two rows is cut, not given a third")
     }
+
+    // MARK: v0.37 (PORT-159): the empty Board
+
+    func testAnEmptyColumnSaysWhatLandsThere() {
+        typealias P = BoardPresentation
+        XCTAssertEqual(
+            P.emptyLine(.needsYou, single: true),
+            "Work that has stopped to ask you something: a question, or an OK before it goes on.")
+        XCTAssertEqual(
+            P.emptyLine(.working, single: true),
+            "Work an agent has handed off, such as a batch of subagents or a long job in the background.")
+        XCTAssertEqual(
+            P.emptyLine(.finished, single: true),
+            "What is done, failed or stopped. It clears when you start a new session in Main.")
+        XCTAssertEqual(
+            P.emptyLine(.finished, single: false), "What is done, failed or stopped. It clears when its session ends.",
+            "with several conversations there is no Main to name")
+        XCTAssertEqual(P.nothingRunning, "Nothing is running")
+        XCTAssertEqual(P.emptyDetail, "Work an agent hands off in a conversation shows up here by itself.")
+        XCTAssertEqual(P.nothingRunningSummary, "Nothing running")
+    }
+
+    func testTheHeadlineShowsOnlyWhileEveryColumnIsEmpty() {
+        typealias P = BoardPresentation
+        XCTAssertTrue(P.showsHeadline([]))
+        XCTAssertFalse(P.showsHeadline([Self.task("a", .working)]))
+        XCTAssertFalse(P.showsHeadline([Self.task("d", .finished, outcome: .done)]), "a finished card is a card")
+    }
+
+    func testAtZeroNothingIsColoured() {
+        typealias P = BoardPresentation
+        XCTAssertFalse(P.nameColoured(.needsYou, count: 0))
+        XCTAssertTrue(P.nameColoured(.needsYou, count: 1))
+        XCTAssertFalse(P.nameColoured(.working, count: 3), "only Needs you is ever named in the waiting colour")
+        XCTAssertFalse(P.dotColoured(count: 0))
+        XCTAssertTrue(P.dotColoured(count: 2))
+    }
+
+    func testNarrowASectionWithNothingInItIsAlwaysOpen() {
+        typealias P = BoardPresentation
+        XCTAssertFalse(P.sectionFolded(.finished, folded: [.finished], count: 0), "Finished starts folded, but empty its line shows")
+        XCTAssertTrue(P.sectionFolded(.finished, folded: [.finished], count: 4))
+        XCTAssertFalse(P.sectionFolded(.working, folded: [.finished], count: 4))
+    }
 }

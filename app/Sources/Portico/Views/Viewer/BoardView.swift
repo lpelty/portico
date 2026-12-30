@@ -66,7 +66,8 @@ struct BoardViewer: View {
         } else if let task = openTask {
             BoardTaskPage(task: task, wide: wide, now: now, selection: focused ? selection : nil)
         } else if model.boardTasks.isEmpty {
-            BoardNotice(title: BoardPresentation.nothingRunning, detail: BoardPresentation.emptyDetail, symbol: BoardPresentation.icon)
+            // v0.37 (PORT-159): the empty Board keeps its columns, each saying what lands there.
+            BoardTasksView(tasks: [], wide: wide, now: now, selection: nil)
         } else if model.boardView == .agents {
             BoardAgentsView(tasks: model.boardTasks, wide: wide, now: now, selection: focused ? selection : nil)
         } else {
@@ -222,8 +223,8 @@ private struct BoardHeader: View {
             if let line = BoardPresentation.agentsLine(tasks) {
                 Text(line).scaledFont(12).foregroundStyle(Theme.text3).lineLimit(1)
             }
-        } else if let line = counts.line {
-            Text(line).scaledFont(12).foregroundStyle(Theme.text3).lineLimit(1)
+        } else {
+            Text(counts.line ?? BoardPresentation.nothingRunningSummary).scaledFont(12).foregroundStyle(Theme.text3).lineLimit(1)
         }
     }
 
@@ -413,39 +414,82 @@ private struct BoardTasksView: View {
 
     var body: some View {
         if wide {
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(BoardPresentation.Column.allCases) { column in
-                    VStack(alignment: .leading, spacing: 8) {
-                        BoardHeading(title: column.title, count: cards(column).count, dot: columnDot(column), coloured: column == .needsYou)
+            VStack(alignment: .leading, spacing: 12) {
+                if BoardPresentation.showsHeadline(tasks) { headline.padding(.horizontal, 8) }
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(BoardPresentation.Column.allCases) { column in
+                        let count = cards(column).count
+                        VStack(alignment: .leading, spacing: 8) {
+                            BoardHeading(
+                                title: column.title, count: count, dot: dot(column, count: count),
+                                coloured: BoardPresentation.nameColoured(column, count: count)
+                            )
                             .padding(.horizontal, 4)
                             .padding(.top, 2)
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 8) { cardList(column) }
+                            if count == 0 { emptyLine(column) }
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 8) { cardList(column) }
+                            }
                         }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .background(Theme.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border, lineWidth: 1))
                     }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .background(Theme.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border, lineWidth: 1))
                 }
             }
             .padding(14)
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if BoardPresentation.showsHeadline(tasks) { headline }
                     ForEach(BoardPresentation.Column.allCases) { column in
+                        let count = cards(column).count
+                        let isFolded = BoardPresentation.sectionFolded(column, folded: folded, count: count)
                         VStack(alignment: .leading, spacing: 8) {
                             BoardSectionHeader(
-                                title: column.title, count: cards(column).count, dot: columnDot(column),
-                                coloured: column == .needsYou, folded: folded.contains(column)
+                                title: column.title, count: count, dot: dot(column, count: count),
+                                coloured: BoardPresentation.nameColoured(column, count: count), folded: isFolded
                             ) { folded.formSymmetricDifference([column]) }
-                            if !folded.contains(column) { cardList(column) }
+                            if count == 0 {
+                                emptyLine(column).padding(.leading, 14)
+                            } else if !isFolded {
+                                cardList(column)
+                            }
                         }
                     }
                 }
                 .padding(16)
             }
         }
+    }
+
+    /// "Nothing is running", and what the Board is for, above the columns while all are empty.
+    private var headline: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(BoardPresentation.nothingRunning).scaledFont(15, weight: .semibold).foregroundStyle(Theme.text)
+            Text(BoardPresentation.emptyDetail)
+                .scaledFont(12.5)
+                .foregroundStyle(Theme.text2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// What lands in a column, while it has no card. Plain words: never a card.
+    private func emptyLine(_ column: BoardPresentation.Column) -> some View {
+        Text(BoardPresentation.emptyLine(column, single: model.isSinglePresentation))
+            .scaledFont(12)
+            .foregroundStyle(Theme.text3)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// At zero nothing is coloured: the dot is grey until the column has a card.
+    private func dot(_ column: BoardPresentation.Column, count: Int) -> Color? {
+        guard let colour = columnDot(column) else { return nil }
+        return BoardPresentation.dotColoured(count: count) ? colour : Theme.text3
     }
 
     private func cards(_ column: BoardPresentation.Column) -> [BoardTaskRow] {
