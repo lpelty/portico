@@ -893,7 +893,8 @@ app/        SwiftPM package Portico; tests decode every protocol example
 bin/        install, doctor, update, portico-gateway
             (install's helpers and the default icon: app/Packaging/)
 examples/   plugin/: an example plug-in (copy it outside the checkout to use it);
-            spend-sample/: a stand-in spend source
+            spend-sample/: a stand-in spend source;
+            board-sample/: a stand-in scheduled job, for the Board
 docs/       done-when.md: the release checklist and what each test covers
 tests/      test_distribution.py: no deployment names in the repo
 ```

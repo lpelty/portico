@@ -2259,6 +2259,12 @@ Board shows them: the schedule as a list of what is waiting, each run as a
 task. Portico starts none of this work and needs none of it: with nothing
 reported, the Board is as it was in v0.36.
 
+`portico-gateway board` is these routes as a command, for a scheduler
+written in shell (`CONFIGURATION.md`, "Work outside a conversation";
+`examples/board-sample/`). It finds the gateway as any producer does:
+`ledger.json` in the state directory for the host and port, `token` for the
+bearer token.
+
 A `board.v1` app is sent no task without a `chat` and none of the frames in
 this section. They go only to an app whose `hello` lists `board.v2`, when
 the gateway's `hello.capabilities` lists it too (it does whenever it lists

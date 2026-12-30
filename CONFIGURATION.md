@@ -643,6 +643,59 @@ The Board view that opens first, `"tasks"` or `"agents"`; the app remembers the 
 - **Applies:** gateway restart
 - **Belongs in:** either: the deployment sets a default, a person often overrides it
 
+### Work outside a conversation
+
+*(v0.38)* The Board also shows work no conversation starts: the deployment's
+scheduled jobs, and each run of one. Portico runs none of it. The
+deployment's own scheduler tells the running gateway, with the
+`portico-gateway board` command (or the HTTP routes it calls, in
+`protocol/PROTOCOL.md` under "Work outside a conversation"). No key turns
+this on: it is there whenever `board.enabled` is true, and with nothing
+reported the Board shows conversation work only.
+
+```sh
+portico-gateway board schedule jobs.json        # what waits to run; - reads standard input
+portico-gateway board run start RUN --name "Inbox triage" --owner "Mail agent" --job inbox
+portico-gateway board run line RUN "Sorting 40 messages"
+portico-gateway board run ask RUN --title "Draft replies?" --option "Yes" --option "No"
+portico-gateway board run end RUN done          # or: failed --reason "the site was down"
+```
+
+- **The schedule** is a JSON file, `{"jobs": [...]}` or the list alone. Each
+  job has an `id`, a `name`, an `owner` (the agent it runs as) and `next_run`
+  (an ISO 8601 UTC time) or `when` (the schedule in words, "Weekdays 7:00
+  AM"), or both. Each call replaces the whole list, so send it again whenever
+  the schedule changes or a job's next time moves. A job is left out of the
+  list while a run of it is under way.
+- **A run** is one process, and it is on the Board for as long as that
+  process lives. `RUN` is an id the deployment makes up, different for each
+  run. `start` names the process: without `--pid` it is the process that
+  called the command, which is right when the job's script calls it directly
+  and lives for the whole run. Inside `$(...)`, or where a wrapper starts the
+  work, give `--pid` (in a shell script, `--pid $$`).
+- **The end** needs no call. When the process is gone the run is finished:
+  `done` or `failed` as `end` said just before, and failed with "ended
+  without reporting" when it said nothing. So say `end` last, and say
+  `end RUN failed` from the script's exit trap.
+- **Stop** on the card sends the process SIGTERM, and SIGKILL ten seconds
+  later if it is still there. When the process leads its own process group,
+  the whole group is signalled, so what the run started ends with it.
+- **`ask`** puts a question on the card and waits. The person answers it in
+  a thread or in Main; the answer is printed on standard output. It exits 3
+  when they pressed Stop instead, 4 when `--timeout` seconds passed, 5 when
+  the question is gone (the run asked something else, or the gateway
+  restarted after the answer and before the run collected it), 6 when no
+  gateway is running.
+- **With Portico closed** nothing is lost but the display: every form except
+  `ask` exits 0 with one line on standard error, so a job does not fail
+  because the app is not open. A report the gateway refuses is exit 1 with
+  its reason.
+- The command finds the gateway through Portico's folder (`--state`, else
+  `$PORTICO_HOME`, else the default), so a job started by a scheduler needs
+  the same folder the app uses.
+
+`examples/board-sample/run.sh` is a whole run to try and to copy from.
+
 ## [files]
 
 ### `files.hide_session_folder`
