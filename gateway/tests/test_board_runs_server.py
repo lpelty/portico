@@ -31,6 +31,7 @@ from portico_gateway.server import GatewayServer
 from portico_gateway.state import StateDir
 from tests.conftest import fake_result, make_config
 from tests.test_agents import notified, started
+from tests.test_runs import terminal_leader, terminal_login_shell
 from tests.test_server import ws_url
 from tests.test_sessions import drain
 from tests.test_turns import EngineFactory, new_chat, recv, recv_until
@@ -323,6 +324,18 @@ async def test_a_first_report_needs_the_process_the_name_and_the_owner(server: G
         status, body = await report(server, "r9", name="X", owner="Main", pid=os.getpid())
         assert status == 400 and "gateway" in body["error"]  # Stop would end the gateway itself
     assert server.board.tasks() == []
+
+
+async def test_a_terminals_own_shell_is_refused_and_nothing_is_recorded(server: GatewayServer) -> None:
+    # Pasted at a prompt, `--pid $$` names the person's shell, and Stop would end their terminal.
+    for shell in (terminal_leader, terminal_login_shell):
+        with shell() as pid:
+            status, body = await report(server, "r9", name="Inbox triage", owner="Main", pid=pid)
+            assert status == 400 and "terminal's own shell" in body["error"] and "script" in body["error"], body
+            assert server.board.tasks() == [] and server.board.run_task("r9") is None
+            os.kill(pid, 0)  # and it was not signalled
+    with process(["sh", "-c", "sleep 30; :"]) as p:  # a script's own process is taken
+        await begin(server, p, "r9")
 
 
 async def test_a_later_report_for_a_run_never_heard_of_is_unknown_not_refused(server: GatewayServer) -> None:

@@ -409,7 +409,7 @@ from .board import (
     Board, BoardFeed, CloseCause, BoardTask, Earlier, RunEnded, RunUnknown, Schedule, ScheduledJob, is_run_id,
     row as board_row, stop_targets,
 )
-from .runs import LookFailed, ProcessRef, alive as process_alive, identify as identify_process, signal_run
+from .runs import LookFailed, ProcessRef, TerminalShell, alive as process_alive, identify_run, signal_run
 from .state import PromptRecord, ProposalRecord, QuestionOutcome, ShareCardRecord, StateDir
 from .threads import (
     CLOSE_LOGGING,
@@ -2343,7 +2343,13 @@ class GatewayServer:
                         http.HTTPStatus.BAD_REQUEST, f"{self.run_limit} runs are open already; no more are taken until one ends"
                     )
                 try:
-                    ref = await asyncio.to_thread(identify_process, report.pid)
+                    ref = await asyncio.to_thread(identify_run, report.pid)
+                except TerminalShell:
+                    # `--pid $$` typed at a prompt: Stop would end the person's terminal.
+                    raise HttpError(
+                        http.HTTPStatus.BAD_REQUEST,
+                        "pid: that process is a terminal's own shell; give the process that does the work, from inside a script",
+                    ) from None
                 except LookFailed:
                     # Nothing is known of the process: the run is not recorded, alive or dead.
                     raise HttpError(

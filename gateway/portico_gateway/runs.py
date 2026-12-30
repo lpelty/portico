@@ -11,6 +11,14 @@ another process now), or the look failed (``LookFailed``: ``ps`` could not be
 run, timed out, or failed for another reason than finding no such process).
 A look that failed says nothing about the process, and is never a death.
 
+A run's first report is refused for one kind of process (``identify_run``,
+``TerminalShell``): a terminal's own shell. ``--pid $$`` typed at a prompt
+names it, and Stop would end the person's terminal. It is known by two
+things read in the same look: it has a controlling terminal, and it either
+leads that terminal's session or is a login shell (its name begins with
+``-``). A shell somebody started by hand inside a terminal is neither, and
+is not recognised.
+
 Nothing here knows the Board. The functions block for as long as ``ps`` takes
 (at most ``PS_TIMEOUT_SECONDS``), so a caller on the event loop runs them in a
 thread.
@@ -19,6 +27,7 @@ thread.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -38,11 +47,36 @@ class LookFailed(Exception):
     """``ps`` could not be asked about a process: nothing is known of it, alive or gone."""
 
 
-def _started(pid: int) -> str | None:
-    """The start time ``ps`` prints for ``pid``; ``None`` when no such process is running. ``LookFailed`` when ``ps`` did not say.
+class TerminalShell(Exception):
+    """The process is a terminal's own shell, which is never a run: Stop would end the person's terminal."""
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """What one ``ps`` said of a running process."""
+
+    state: str  # ``ps -o stat=``: the state's letter, then flags (``s``: it leads its session)
+    terminal: str | None  # its controlling terminal, ``None`` when it has none
+    started: str
+    name: str  # ``ps -o comm=``: a login shell's begins with ``-``
+
+    @property
+    def terminal_shell(self) -> bool:
+        return self.terminal is not None and ("s" in self.state or self.name.startswith("-"))
+
+
+# One line of ``ps -o stat= -o tty= -o lstart= -o comm=``. The start time is five words
+# (kept with the spaces ps put between them); the name comes last because it may hold spaces.
+_PS_LINE = re.compile(r"(\S+)\s+(\S+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)(?:\s+(.*))?")
+_NO_TERMINAL = {"??", "?", "-"}
+
+
+def _look(pid: int) -> _Seen | None:
+    """What ``ps`` says of ``pid``; ``None`` when no such process is running. ``LookFailed`` when ``ps`` did not say.
 
     ``ps -p`` on an id no process has exits 1 and prints nothing: only that
-    is "no such process". Any other failure is a look that failed.
+    is "no such process". Any other failure is a look that failed, and so is
+    a line that cannot be read.
 
     A process that has exited and waits for its parent to collect it (state
     ``Z``) still has its id and its start time, and is not running: it is
@@ -52,7 +86,7 @@ def _started(pid: int) -> str | None:
         return None
     try:
         done = subprocess.run(
-            [shutil.which("ps") or "/bin/ps", "-o", "stat=", "-o", "lstart=", "-p", str(pid)],
+            [shutil.which("ps") or "/bin/ps", "-o", "stat=", "-o", "tty=", "-o", "lstart=", "-o", "comm=", "-p", str(pid)],
             capture_output=True,
             text=True,
             timeout=PS_TIMEOUT_SECONDS,
@@ -65,10 +99,20 @@ def _started(pid: int) -> str | None:
         if done.returncode == 1 and not done.stdout.strip():
             return None
         raise LookFailed(f"ps could not be asked about process {pid}: it exited {done.returncode}")
-    state, _, started = done.stdout.strip().partition(" ")
-    if state.startswith("Z"):
+    line = done.stdout.strip()
+    if line.startswith("Z"):
         return None
-    return started.strip() or None
+    read = _PS_LINE.fullmatch(line)
+    if read is None:
+        raise LookFailed(f"ps could not be asked about process {pid}: its answer could not be read")
+    state, terminal, started, name = read.groups()
+    return _Seen(state, None if terminal in _NO_TERMINAL else terminal, started, name or "")
+
+
+def _started(pid: int) -> str | None:
+    """The start time ``ps`` prints for ``pid``; ``None`` when no such process is running. ``LookFailed`` when ``ps`` did not say."""
+    seen = _look(pid)
+    return seen.started if seen is not None else None
 
 
 def identify(pid: int) -> ProcessRef | None:
@@ -78,6 +122,21 @@ def identify(pid: int) -> ProcessRef | None:
     """
     started = _started(pid)
     return ProcessRef(pid, started) if started is not None else None
+
+
+def identify_run(pid: int) -> ProcessRef | None:
+    """``identify`` for a run's first report: the same one look, and ``TerminalShell`` when the process is a terminal's own shell.
+
+    That is a process with a controlling terminal that leads the terminal's
+    session, or is a login shell. A process with no terminal (a scheduler's
+    job) is never refused, nor is a script started at a prompt.
+    """
+    seen = _look(pid)
+    if seen is None:
+        return None
+    if seen.terminal_shell:
+        raise TerminalShell(f"process {pid} is a terminal's own shell")
+    return ProcessRef(pid, seen.started)
 
 
 def alive(ref: ProcessRef) -> bool:

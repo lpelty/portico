@@ -655,11 +655,25 @@ reported the Board shows conversation work only.
 
 ```sh
 portico-gateway board schedule jobs.json        # what waits to run; - reads standard input
-portico-gateway board run start RUN --pid $$ --name "Inbox triage" --owner "Mail agent" --job inbox
-portico-gateway board run line RUN "Sorting 40 messages"
-portico-gateway board run ask RUN --title "Draft replies?" --option "Yes" --option "No"
-portico-gateway board run end RUN done          # or: failed --reason "the site was down"
 ```
+
+A run is reported by the script that does the work, in a file of its own:
+
+```sh
+#!/bin/sh
+RUN="inbox-$(date +%Y%m%d-%H%M)"
+portico-gateway board run start "$RUN" --pid $$ --name "Inbox triage" --owner "Mail agent" --job inbox
+portico-gateway board run line "$RUN" "Sorting 40 messages"
+# ... the work ...
+portico-gateway board run ask "$RUN" --title "Draft replies?" --option "Yes" --option "No"
+portico-gateway board run end "$RUN" done       # or: failed --reason "the site was down"
+```
+
+In that file `$$` is the script itself. Typed at a prompt it would be the
+terminal's shell: the gateway refuses a terminal's own shell (a login
+shell, or the process that leads a terminal's session), but it cannot
+recognise every shell, so the process given must be the one that does the
+work.
 
 - **The schedule** is a JSON file, `{"jobs": [...]}` or the list alone. Each
   job has an `id`, a `name`, an `owner` (the agent it runs as) and `next_run`
@@ -672,9 +686,9 @@ portico-gateway board run end RUN done          # or: failed --reason "the site 
 - **A run** is one process, and it is on the Board for as long as that
   process lives. `RUN` is an id the deployment makes up, different for each
   run. `start` names the process with `--pid`, which is required: give the
-  process that does the work and lives for the whole run (in a shell script,
-  `--pid $$`). Left out, `start` exits 2 and reports nothing. The process
-  given is the one Stop ends, so never give an interactive shell.
+  process that does the work and lives for the whole run (the script above
+  gives itself). Left out, `start` exits 2 and reports nothing. The process
+  given is the one Stop ends, so never a shell somebody types into.
 - **The end** needs no call. When the process is gone the run is finished:
   `done` or `failed` as `end` said just before, and failed with "ended
   without saying why" when it said nothing. So say `end` last, and say

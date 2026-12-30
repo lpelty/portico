@@ -26,6 +26,7 @@ from portico_gateway.server import GatewayServer
 from portico_gateway.state import StateDir
 from tests.test_board_answer_server import CAPS, eventually, row
 from tests.test_board_runs_server import TS, attach, begin, deaf_process, process, report, start, unused_pid
+from tests.test_runs import terminal_leader
 from tests.test_turns import new_chat, recv_until
 
 SAMPLE = REPO_ROOT / "examples" / "board-sample" / "run.sh"
@@ -121,6 +122,11 @@ async def test_a_report_the_gateway_refuses_is_exit_1_with_its_words(server: Gat
     assert await board("run", "start", "r9", "--name", "Inbox triage", "--owner", "Main", "--pid", str(unused_pid())) == 1
     out, err = capsys.readouterr()
     assert out == "" and "no process with that id" in err and len(err.splitlines()) == 1
+    with terminal_leader() as shell:
+        assert await board("run", "start", "r9", "--name", "Inbox triage", "--owner", "Main", "--pid", str(shell)) == 1
+        out, err = capsys.readouterr()
+        assert out == "" and "terminal's own shell" in err and len(err.splitlines()) == 1
+    assert server.board.tasks() == []
     with process() as p:
         await begin(server, p)
         p.kill()

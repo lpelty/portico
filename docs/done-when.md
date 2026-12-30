@@ -316,9 +316,9 @@ Eight checks for a person at the screen, with the app open on a session
 their default limit of two (`[threads] max`). Nothing here needs a model: the stand-in job is
 `examples/board-sample/run.sh`, and each call it makes is
 `bin/portico-gateway board …` (`examples/board-sample/README.md`). The
-script starts its run with `--pid $$`, itself: `board run start` needs
-`--pid`, and the process given is the one Stop ends, so never an
-interactive shell. None is
+script names itself as its run's process (`$$` inside the script file):
+`board run start` needs `--pid`, the process given is the one Stop ends,
+and the gateway refuses a terminal's own shell. None is
 ticked: the gateway and app tests cover each half
 (`gateway/tests/test_board_runs_server.py`,
 `gateway/tests/test_board_answer_server.py`,

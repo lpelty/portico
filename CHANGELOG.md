@@ -48,9 +48,12 @@ What a deployment does to get it:
 - `portico-gateway board schedule FILE` puts the schedule, whole, each
   time it changes. `portico-gateway board run start|line|ask|end RUN …`
   reports one run: its process is what the gateway watches and what Stop
-  ends, so `start` must name it (`--pid`, in a script `--pid $$`; never an
-  interactive shell), and `ask` waits and prints the person's answer (exit
-  3 stopped, 4 timed out, 5 the question is gone, 6 no gateway). With no
+  ends, so `start` must name it with `--pid`: the script that does the
+  work gives itself (`$$` inside the script file, never at a prompt). The
+  gateway refuses a terminal's own shell (a login shell, or the process
+  that leads a terminal's session). `ask` waits and prints the person's
+  answer (exit 3 stopped, 4 timed out, 5 the question is gone, 6 no
+  gateway). With no
   gateway running every form but `ask` exits 0 with one line, so a job
   does not fail because the app is closed. The same holds when Portico is
   opened during a run: the gateway never heard that run's start, so its
@@ -97,6 +100,9 @@ Known limits:
 - One process for each run. Work that hands off to a detached process
   must name the process that lives for the whole run, or its card finishes
   when the starter returns.
+- A shell started by hand inside a terminal (`zsh` typed at a prompt) is
+  not recognised as a terminal's shell: given as a run's process, it is
+  taken, and Stop ends it.
 
 ## v0.37.0 (2026-12-29)
 

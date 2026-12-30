@@ -52,9 +52,11 @@ the HTTP routes underneath, for a scheduler that would sooner post JSON.
   its own run ids; any text of letters, digits, `.`, `_` and `-` will do.
 - **Names its own process.** A run is on the Board for as long as the
   process it named lives, and Stop signals that process. `--pid` is
-  required: `run.sh` gives `--pid $$`, the script itself. A job that is one
-  long-lived program gives that program's pid. The process given is the one
-  Stop ends, so never give an interactive shell.
+  required: `run.sh` gives itself (`$$`, inside the script file). A job that
+  is one long-lived program gives that program's pid. The process given is
+  the one Stop ends. The gateway refuses a terminal's own shell (a login
+  shell, or the process that leads a terminal's session) but cannot
+  recognise every shell, so never give one somebody types into.
 - **Reports the end from an exit trap.** A run that ends without a word is
   shown as failed, "ended without saying why". The trap in `run.sh` says why
   instead.

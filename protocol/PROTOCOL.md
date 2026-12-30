@@ -2367,7 +2367,7 @@ before the signal's ten seconds are up.
 | Field | | |
 |---|---|---|
 | `run` | required | The run's id. Two reports with one id are about one run. |
-| `pid` | first report | The id of the process that is the run. It must be alive now and for the whole run: when it is gone, the run has ended. It is the process Stop ends, so never an interactive shell. |
+| `pid` | first report | The id of the process that is the run. It must be alive now and for the whole run: when it is gone, the run has ended. It is the process Stop ends, so never a shell somebody types into: a terminal's own shell is refused (below). |
 | `name` | first report | What the card is called. |
 | `owner` | first report | The name of the agent it runs as. |
 | `job` | optional, first report | The id of the scheduled job this is a run of. That job is left out of the schedule until the run has finished. |
@@ -2379,7 +2379,10 @@ before the signal's ten seconds are up.
 The first report of a run must carry `pid`, `name` and `owner` (`400`
 when it carries some of them and not all); `409` with `no process with
 that id` when there is none running, and `400` when the id is the
-gateway's own. A report with none of the three for a run the gateway has
+gateway's own or a terminal's own shell (a process with a controlling
+terminal that leads the terminal's session or is a login shell, its name
+beginning with `-`; a shell started by hand inside a terminal is not
+recognised). A report with none of the three for a run the gateway has
 never heard of is `404` with `"code": "board.unknown_run"` beside the
 `error`: its first report was sent while no gateway ran. That is not a
 refusal of the job's work, and `portico-gateway board` treats it as it
@@ -2393,11 +2396,19 @@ ended is `409` with `that run has ended` and changes nothing, until that
 run has left the Board; after that the id names a new run. At most 200
 runs are open at once (`400` past that).
 
+The first report is sent by the script that does the work, in a file of
+its own. There `$$` is the script itself; typed at a prompt it would be the
+terminal's shell, which the gateway refuses when it can recognise it.
+
 ```sh
+#!/bin/sh
+port=$(sed -n 's/.*"port": *\([0-9]*\).*/\1/p' ~/.portico/ledger.json)
+auth="Authorization: Bearer $(cat ~/.portico/token)"
 curl -s -X POST "http://127.0.0.1:$port/v1/board/run" -H "$auth" \
   -H "Content-Type: application/json" \
   -d "{\"run\": \"inbox-$(date +%Y%m%d-%H%M)\", \"pid\": $$, \"name\": \"Inbox triage\",
        \"owner\": \"Main\", \"job\": \"inbox\", \"line\": \"Reading 40 messages\"}"
+# ... the work ...
 ```
 
 **Stop.** `board.stop` for a run's task (with or without `agent`, its one
