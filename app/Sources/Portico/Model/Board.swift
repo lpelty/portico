@@ -334,11 +334,91 @@ enum BoardPresentation {
         }
     }
 
+    /// The Answer button's hover: where the question will open. With no
+    /// choice, the menu's.
+    static func answerTip(_ choice: AnswerChoice?, single: Bool) -> String {
+        switch choice {
+        case .thread: "The question opens in a new thread"
+        case .main: single ? "The question opens in \(mainName)" : "The question opens in your newest conversation"
+        case nil: "Choose where to answer"
+        }
+    }
+
     /// Under the card's line at the thread limit: why there is no default.
     static func answerAtLimit(limit: Int) -> String {
         let words = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
         let number = (1...words.count).contains(limit) ? words[limit - 1] : "\(limit)"
         return "\(number) \(limit == 1 ? "thread is" : "threads are") open. Answer in \(mainName), or close a thread first."
+    }
+
+    /// One row of the Answer menu. At the thread limit the new thread's
+    /// row is there and cannot be chosen.
+    struct AnswerRow: Equatable, Identifiable {
+        let choice: AnswerChoice
+        let title: String
+        let enabled: Bool
+        var id: String { choice.rawValue }
+    }
+
+    /// What a card, and the opened task, offer for a run's question.
+    enum AnswerOffer: Equatable {
+        /// Nothing to answer from the Board.
+        case none
+        /// The question is in no conversation yet. `title` is the button's
+        /// words; pressing it answers in `choice`, or with none only opens
+        /// the menu. `menu` is empty where there is one place to answer in.
+        /// `note` says why there is no default.
+        case choose(title: String, choice: AnswerChoice?, menu: [AnswerRow], note: String?)
+        /// The question waits in this conversation: the card goes there.
+        case goTo(chat: Int)
+    }
+
+    static func answerOffer(_ task: BoardTaskRow, threadsOpen: Int, limit: Int, threadsOn: Bool, single: Bool) -> AnswerOffer {
+        guard task.isRun, task.state == .needsYou else { return .none }
+        if let chat = task.askedIn { return .goTo(chat: chat) }
+        guard task.canAnswer else { return .none }
+        let choice = answerDefault(threadsOpen: threadsOpen, limit: limit, threadsOn: threadsOn)
+        guard threadsOn else { return .choose(title: answerTitle(choice, single: single), choice: choice, menu: [], note: nil) }
+        let menu = [
+            AnswerRow(choice: .thread, title: answerTitle(.thread, single: single), enabled: choice != nil),
+            AnswerRow(choice: .main, title: answerTitle(.main, single: single), enabled: true),
+        ]
+        return .choose(
+            title: answerTitle(choice, single: single), choice: choice, menu: menu,
+            note: choice == nil ? answerAtLimit(limit: limit) : nil)
+    }
+
+    /// What a key does on a run's opened task: Return answers where the
+    /// default is (or goes to the question); `menu` is the key that asks
+    /// for the menu, which Return also opens when there is no default.
+    enum AnswerKey: Equatable {
+        case answer(AnswerChoice)
+        case openMenu
+        case goTo
+    }
+
+    static func answerKey(_ offer: AnswerOffer, menu wantsMenu: Bool) -> AnswerKey? {
+        switch offer {
+        case .none: return nil
+        case .goTo: return wantsMenu ? nil : .goTo
+        case .choose(_, let choice, let menu, _):
+            if wantsMenu { return menu.isEmpty ? nil : .openMenu }
+            if let choice { return .answer(choice) }
+            return menu.isEmpty ? nil : .openMenu
+        }
+    }
+
+    /// The menu's row the keyboard starts on: the first that can be chosen.
+    static func answerMenuStart(_ rows: [AnswerRow]) -> Int { rows.firstIndex { $0.enabled } ?? 0 }
+
+    /// The next row that can be chosen from `index` by `delta`; where there is none, `index`.
+    static func answerMenuStep(from index: Int, by delta: Int, in rows: [AnswerRow]) -> Int {
+        var next = index + delta
+        while rows.indices.contains(next) {
+            if rows[next].enabled { return next }
+            next += delta
+        }
+        return index
     }
 
     // MARK: - earlier runs (rule 38)
@@ -856,6 +936,15 @@ extension AppModel {
 
     /// The thread limit is reached: Answer has no default, and the card says why.
     var boardAnswerAtLimit: Bool { threadsOn && boardAnswerDefault == nil }
+
+    /// What `task`'s card and page offer for its question, as things stand in this window.
+    func boardAnswerOffer(_ task: BoardTaskRow) -> BoardPresentation.AnswerOffer {
+        let offer = BoardPresentation.answerOffer(
+            task, threadsOpen: threads.open.count, limit: threads.limit, threadsOn: threadsOn, single: isSinglePresentation)
+        // A conversation that is no longer listed cannot be gone to.
+        if case .goTo = offer, boardQuestionChat(of: task) == nil { return .none }
+        return offer
+    }
 
     /// The conversation a run's question was put in, where it can be gone to.
     func boardQuestionChat(of task: BoardTaskRow) -> Int? {

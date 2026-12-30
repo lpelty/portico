@@ -874,6 +874,10 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(P.answerDefault(threadsOpen: 5, limit: 2, threadsOn: false), .main)
         XCTAssertEqual(P.answerTitle(.main, single: true), "Answer in Main")
         XCTAssertEqual(P.answerTitle(.main, single: false), "Answer in a conversation", "with several conversations there is no Main to name")
+        XCTAssertEqual(P.answerTip(.thread, single: true), "The question opens in a new thread")
+        XCTAssertEqual(P.answerTip(.main, single: true), "The question opens in Main")
+        XCTAssertEqual(P.answerTip(.main, single: false), "The question opens in your newest conversation")
+        XCTAssertEqual(P.answerTip(nil, single: true), "Choose where to answer")
         let (model, _) = runsModel(threads: 0, threadsOn: false)
         XCTAssertEqual(model.boardAnswerDefault, .main)
         XCTAssertFalse(model.boardAnswerAtLimit)
@@ -1028,5 +1032,129 @@ final class BoardTests: XCTestCase {
         let question = Question(question: "Needs you to sign in", header: "Weekly metrics", options: [], multiSelect: false, detail: "Open the tool.")
         model.apply(.cardAsk(CardAsk(chat: 4, id: "card-run", kind: .question, title: "Weekly metrics", questions: [question])))
         XCTAssertFalse(model.isUnusedThread(chat: 4), "switching away must not take the run's question with it")
+    }
+
+    // MARK: - v0.38 (PORT-151, PORT-152): what is drawn (DA2a, DA3, DA5)
+
+    func testNarrowSectionsOrderAndWhatIsFolded() {
+        typealias P = BoardPresentation
+        XCTAssertEqual(
+            P.columns(scheduleKnown: true).map(\.title), ["Needs you", "Working", "Scheduled", "Finished"],
+            "the sections of the narrow list, in the columns' order (rule 32)")
+        XCTAssertEqual(P.sectionsStartFolded, [.scheduled, .finished])
+        XCTAssertTrue(P.sectionFolded(.scheduled, folded: P.sectionsStartFolded, count: 3))
+        XCTAssertFalse(P.sectionFolded(.scheduled, folded: P.sectionsStartFolded, count: 0), "empty, its line shows")
+        XCTAssertFalse(P.sectionFolded(.needsYou, folded: P.sectionsStartFolded, count: 2))
+        XCTAssertFalse(P.sectionFolded(.working, folded: P.sectionsStartFolded, count: 2))
+        XCTAssertEqual(P.emptyLine(.scheduled, single: true), "Work that runs on a schedule. Each card says when it runs next.")
+        XCTAssertFalse(P.nameColoured(.scheduled, count: 3), "only Needs you is coloured")
+        // A job is not a task: the arrows and the header's counts pass it by.
+        let (model, _) = runsModel(tasks: [Self.task("a")])
+        model.apply(.boardSchedule(BoardSchedule(jobs: Self.jobs)))
+        XCTAssertEqual(model.boardColumns.flatMap { P.cards($0, in: model.boardTasks).map(\.id) }, ["a"])
+        XCTAssertEqual(P.headerSummary(model.boardTasks, agents: false), "1 working")
+    }
+
+    func testAnswerButtonTitleByChoice() {
+        typealias P = BoardPresentation
+        let asking = Self.run(.needsYou, line: "Needs you to sign in", canAnswer: true)
+        func offer(_ task: BoardTaskRow, open: Int, threadsOn: Bool = true, single: Bool = true) -> P.AnswerOffer {
+            P.answerOffer(task, threadsOpen: open, limit: 2, threadsOn: threadsOn, single: single)
+        }
+        let rows = [
+            P.AnswerRow(choice: .thread, title: "Answer in a new thread", enabled: true),
+            P.AnswerRow(choice: .main, title: "Answer in Main", enabled: true),
+        ]
+        XCTAssertEqual(
+            offer(asking, open: 1), .choose(title: "Answer in a new thread", choice: .thread, menu: rows, note: nil),
+            "a new thread is the default, Main is in the menu (DA2a)")
+        // At the limit there is no default: the button only opens the menu, and the card says why.
+        let limited = [P.AnswerRow(choice: .thread, title: "Answer in a new thread", enabled: false), rows[1]]
+        XCTAssertEqual(
+            offer(asking, open: 2),
+            .choose(title: "Answer", choice: nil, menu: limited, note: "Two threads are open. Answer in Main, or close a thread first."))
+        // No threads in this deployment: Main, and no menu to choose from.
+        XCTAssertEqual(offer(asking, open: 0, threadsOn: false), .choose(title: "Answer in Main", choice: .main, menu: [], note: nil))
+        XCTAssertEqual(
+            offer(asking, open: 0, threadsOn: false, single: false),
+            .choose(title: "Answer in a conversation", choice: .main, menu: [], note: nil))
+        // Once the question is in a conversation the card has no button: it goes there.
+        XCTAssertEqual(offer(Self.run(.needsYou, askedIn: 4), open: 1), .goTo(chat: 4))
+        // Nothing to answer: a working run, and a conversation's own task (answered in its conversation).
+        XCTAssertEqual(offer(Self.run(), open: 1), .none)
+        XCTAssertEqual(offer(Self.task("a", .needsYou), open: 1), .none)
+
+        let (model, _) = runsModel(tasks: [asking, Self.run(.needsYou, id: "run-placed", askedIn: 4), Self.run(.needsYou, id: "run-gone", askedIn: 9)])
+        XCTAssertEqual(model.boardAnswerOffer(model.boardTasks[0]), offer(asking, open: 1))
+        XCTAssertEqual(model.boardAnswerOffer(model.boardTasks[1]), .goTo(chat: 4))
+        XCTAssertEqual(model.boardConversationName(4), "Thread 1")
+        XCTAssertEqual(model.boardConversationName(3), "Main")
+        XCTAssertEqual(model.boardAnswerOffer(model.boardTasks[2]), .none, "a conversation that is not listed cannot be gone to")
+    }
+
+    func testARunsTaskPageOffersNoOpenConversation() {
+        typealias P = BoardPresentation
+        let working = Self.run(when: "Weekdays 7:00 AM")
+        let (model, sent) = runsModel(tasks: [working, Self.run(.needsYou, id: "run-placed", askedIn: 4)])
+        XCTAssertFalse(model.canOpenConversation(of: working), "no conversation owns a run (rule 25)")
+        XCTAssertFalse(model.canOpenConversation(of: model.boardTasks[1]), "even once its question is in one")
+        XCTAssertTrue(P.canStopAll(working), "Stop is offered while the gateway would take it")
+        XCTAssertFalse(P.canStopAll(Self.run(.finished, outcome: .done)))
+        XCTAssertEqual(P.stateLine(working), "Working")
+        XCTAssertEqual(
+            P.metaLine(working, owner: model.boardOwner(working), now: Self.now),
+            "Started by Metrics agent, on a schedule: Weekdays 7:00 AM · running 6 m")
+        // Its question's conversation is gone to with the Board still open.
+        model.openBoard()
+        model.openBoardQuestion(of: model.boardTasks[1])
+        XCTAssertEqual(model.shownChat, 4)
+        XCTAssertTrue(model.boardOpen)
+        // Stop for a run is the same frame as for any task.
+        model.stopBoardAgent(task: "run-r1", agent: "run-r1")
+        XCTAssertEqual(sent.stops.map(\.task), ["run-r1"])
+    }
+
+    func testTheKeyboardAnswersARunsQuestion() {
+        typealias P = BoardPresentation
+        let asking = Self.run(.needsYou, canAnswer: true)
+        func offer(open: Int) -> P.AnswerOffer { P.answerOffer(asking, threadsOpen: open, limit: 2, threadsOn: true, single: true) }
+        XCTAssertEqual(P.answerKey(offer(open: 0), menu: false), .answer(.thread), "Return takes the default")
+        XCTAssertEqual(P.answerKey(offer(open: 0), menu: true), .openMenu)
+        XCTAssertEqual(P.answerKey(offer(open: 2), menu: false), .openMenu, "with no default, Return opens the menu to choose from")
+        XCTAssertEqual(P.answerKey(.goTo(chat: 4), menu: false), .goTo)
+        XCTAssertNil(P.answerKey(.goTo(chat: 4), menu: true))
+        XCTAssertNil(P.answerKey(.none, menu: false))
+        let noThreads = P.answerOffer(asking, threadsOpen: 0, limit: 2, threadsOn: false, single: true)
+        XCTAssertEqual(P.answerKey(noThreads, menu: false), .answer(.main))
+        XCTAssertNil(P.answerKey(noThreads, menu: true), "one place to answer in: no menu")
+        // In the menu the arrows pass a row that cannot be chosen.
+        let rows = [P.AnswerRow(choice: .thread, title: "t", enabled: false), P.AnswerRow(choice: .main, title: "m", enabled: true)]
+        XCTAssertEqual(P.answerMenuStart(rows), 1)
+        XCTAssertEqual(P.answerMenuStep(from: 1, by: -1, in: rows), 1)
+        let both = rows.map { P.AnswerRow(choice: $0.choice, title: $0.title, enabled: true) }
+        XCTAssertEqual(P.answerMenuStart(both), 0)
+        XCTAssertEqual(P.answerMenuStep(from: 0, by: 1, in: both), 1)
+        XCTAssertEqual(P.answerMenuStep(from: 1, by: 1, in: both), 1)
+    }
+
+    func testEarlierLinkOnlyWithV2() {
+        typealias P = BoardPresentation
+        XCTAssertTrue(P.showsEarlierLink(runsOffered: true))
+        XCTAssertFalse(P.showsEarlierLink(runsOffered: false))
+        XCTAssertEqual(P.earlierTitle, "Earlier runs")
+        let (old, sentOld) = model(tasks: [Self.task("d", .finished, outcome: .done)])
+        XCTAssertFalse(old.boardRunsOffered, "a gateway with board.v1 only keeps no earlier runs")
+        old.openBoard()
+        old.showBoardEarlier()
+        XCTAssertFalse(old.boardEarlierOpen)
+        XCTAssertEqual(sentOld.earlier.count, 0)
+        let (new, _) = runsModel()
+        XCTAssertTrue(new.boardRunsOffered)
+        // Opening a task, or the Board again, leaves the earlier page.
+        new.openBoard()
+        new.showBoardEarlier()
+        XCTAssertTrue(new.boardEarlierOpen)
+        new.openBoard()
+        XCTAssertFalse(new.boardEarlierOpen)
     }
 }

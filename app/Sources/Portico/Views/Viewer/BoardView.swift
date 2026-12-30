@@ -1,8 +1,9 @@
 import SwiftUI
 
-// The Board in the viewer column (v0.36; Bill's screens DA2a, DA3, DA4,
-// DA5 and DB1, read without Scheduled, To do and Answer, which come with
-// v0.37 and v0.38). Everything drawn here is `BoardPresentation`'s reading
+// The Board in the viewer column (v0.36; the screens DA2a, DA3, DA4, DA5
+// and DB1). v0.38 draws work no conversation starts: the Scheduled column,
+// a run's card with Answer, and the runs that left the Board earlier. To
+// do comes later. Everything drawn here is `BoardPresentation`'s reading
 // of the gateway's rows; nothing here decides a state. Nothing is dragged:
 // cards move when something happens (rule 13).
 
@@ -16,6 +17,8 @@ struct BoardViewer: View {
     @State private var forwardTask: String?
     /// The card or row the keyboard is on.
     @State private var selection: String?
+    /// The run whose Answer menu is open (v0.38), by its task's id.
+    @State private var answerMenu: String?
     @FocusState private var focused: Bool
 
     private var openTask: BoardTaskRow? {
@@ -25,7 +28,9 @@ struct BoardViewer: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            BoardHeader(chat: chat, task: openTask, width: headerWidth, forwardTask: forwardTask, back: back, forward: forward)
+            BoardHeader(
+                chat: chat, task: openTask, earlier: earlierOpen, width: headerWidth, forwardTask: forwardTask,
+                answerMenu: $answerMenu, back: back, forward: forward)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerWidth = $0 }
             Rectangle().fill(Theme.border).frame(height: 1)
             GeometryReader { geometry in
@@ -41,8 +46,13 @@ struct BoardViewer: View {
         .focusEffectDisabled()
         .onAppear { focused = true }
         .onKeyPress(phases: [.down, .repeat]) { press in handle(press) }
-        .onChange(of: model.boardTaskOpen) { selection = nil }
+        .onChange(of: model.boardTaskOpen) {
+            selection = nil
+            answerMenu = nil
+        }
         .onChange(of: model.boardView) { selection = nil }
+        // The menu's own keys end with it: the arrows are the board's again.
+        .onChange(of: answerMenu) { _, open in if open == nil { focused = true } }
         .confirmationDialog(
             stopAllTask.map(BoardPresentation.stopAllQuestion) ?? "",
             isPresented: Binding(get: { stopAllTask != nil }, set: { if !$0 { model.boardStopAllAsking = nil } }),
@@ -59,23 +69,32 @@ struct BoardViewer: View {
 
     private var stopAllTask: BoardTaskRow? { model.boardStopAllAsking.flatMap { model.board.task($0) } }
 
+    /// The page of earlier runs is showing (v0.38): one level down, as a task is.
+    private var earlierOpen: Bool { model.boardKnown && model.boardRunsOffered && model.boardEarlierOpen }
+
     @ViewBuilder
     private func content(wide: Bool, now: Date) -> some View {
         if !model.boardKnown {
             BoardNotice(title: BoardPresentation.cannotSee, detail: BoardPresentation.cannotSeeDetail, symbol: "bolt.horizontal.circle")
         } else if let task = openTask {
             BoardTaskPage(task: task, wide: wide, now: now, selection: focused ? selection : nil)
+        } else if earlierOpen {
+            BoardEarlierPage(wide: wide, now: now)
         } else if model.boardTasks.isEmpty {
             // v0.37 (PORT-159): the empty Board keeps its columns, each saying what lands there.
-            BoardTasksView(tasks: [], wide: wide, now: now, selection: nil)
+            BoardTasksView(tasks: [], wide: wide, now: now, selection: nil, answerMenu: $answerMenu)
         } else if model.boardView == .agents {
             BoardAgentsView(tasks: model.boardTasks, wide: wide, now: now, selection: focused ? selection : nil)
         } else {
-            BoardTasksView(tasks: model.boardTasks, wide: wide, now: now, selection: focused ? selection : nil)
+            BoardTasksView(tasks: model.boardTasks, wide: wide, now: now, selection: focused ? selection : nil, answerMenu: $answerMenu)
         }
     }
 
     private func back() {
+        if earlierOpen {
+            model.showBoardEarlier(false)
+            return
+        }
         guard let open = model.boardTaskOpen else { return }
         forwardTask = open
         model.showBoardTask(nil)
@@ -91,7 +110,7 @@ struct BoardViewer: View {
 
     /// What the arrows move through, in the order drawn.
     private var order: [String] {
-        guard model.boardKnown else { return [] }
+        guard model.boardKnown, !earlierOpen else { return [] }
         if let task = openTask {
             return BoardPresentation.groups(task).flatMap { $0.agents.map(\.id) }
         }
@@ -100,7 +119,22 @@ struct BoardViewer: View {
                 BoardPresentation.agentGroups(column, in: model.boardTasks).flatMap { group in group.agents.map { "\(group.task.id)|\($0.id)" } }
             }
         }
-        return BoardPresentation.Column.allCases.flatMap { BoardPresentation.cards($0, in: model.boardTasks).map(\.id) }
+        // A scheduled job is not a card to act on: the arrows pass it by.
+        return model.boardColumns.flatMap { BoardPresentation.cards($0, in: model.boardTasks).map(\.id) }
+    }
+
+    /// v0.38: Return on a run's opened task answers its question where
+    /// the default is, and Option-Down opens the menu (a plain Down moves
+    /// along the rows).
+    private func answerByKey(_ task: BoardTaskRow, menu: Bool) -> Bool {
+        guard task.isRun, !model.isAnsweringOnBoard(task.id) else { return false }
+        switch BoardPresentation.answerKey(model.boardAnswerOffer(task), menu: menu) {
+        case .answer(let choice): model.answerOnBoard(task.id, where: choice)
+        case .openMenu: answerMenu = task.id
+        case .goTo: model.openBoardQuestion(of: task)
+        case nil: return false
+        }
+        return true
     }
 
     private func handle(_ press: KeyPress) -> KeyPress.Result {
@@ -108,10 +142,14 @@ struct BoardViewer: View {
         case .upArrow, .leftArrow:
             selection = BoardPresentation.step(from: selection, by: -1, in: order)
             return .handled
+        case .downArrow where press.modifiers.contains(.option):
+            guard let task = openTask, answerByKey(task, menu: true) else { return .ignored }
+            return .handled
         case .downArrow, .rightArrow:
             selection = BoardPresentation.step(from: selection, by: 1, in: order)
             return .handled
         case .return:
+            if let task = openTask, answerByKey(task, menu: false) { return .handled }
             guard let selection else { return .ignored }
             if openTask == nil {
                 // An agent's card names its task before the bar.
@@ -119,7 +157,7 @@ struct BoardViewer: View {
             }
             return .handled
         case .escape:
-            guard openTask != nil else { return .ignored }
+            guard openTask != nil || earlierOpen else { return .ignored }
             back()
             return .handled
         case .delete, .deleteForward:
@@ -144,11 +182,17 @@ struct BoardViewer: View {
 private struct BoardHeader: View {
     let chat: Int?
     let task: BoardTaskRow?
+    /// The page of earlier runs is showing (v0.38).
+    let earlier: Bool
     let width: CGFloat
     let forwardTask: String?
+    @Binding var answerMenu: String?
     let back: () -> Void
     let forward: () -> Void
     @EnvironmentObject private var model: AppModel
+
+    /// One level down from the board: a task, or the earlier runs.
+    private var page: String? { task?.name ?? (earlier ? BoardPresentation.earlierTitle : nil) }
 
     /// Buttons keep their words while there is room; then icons (rule 34).
     private var labelled: Bool { width >= 620 }
@@ -157,17 +201,17 @@ private struct BoardHeader: View {
     var body: some View {
         HStack(spacing: 8) {
             ViewerNavButtons(
-                back: task == nil ? nil : "Back to the board",
+                back: page == nil ? nil : "Back to the board",
                 forward: forwardName.map { "Forward to \($0)" },
                 reload: nil, onBack: back, onForward: forward)
             title
-            if task == nil, model.boardKnown, !model.boardTasks.isEmpty {
+            if page == nil, model.boardKnown, !model.boardTasks.isEmpty {
                 BoardViewSwitch()
             }
             Spacer(minLength: 8)
             if let task {
                 taskButtons(task)
-            } else if model.boardKnown {
+            } else if model.boardKnown, !earlier {
                 summary
             }
             if let chat { ViewerFocusButton(chat: chat) }
@@ -178,7 +222,7 @@ private struct BoardHeader: View {
     }
 
     private var forwardName: String? {
-        guard task == nil, let id = forwardTask else { return nil }
+        guard page == nil, let id = forwardTask else { return nil }
         return model.board.task(id)?.name
     }
 
@@ -188,19 +232,19 @@ private struct BoardHeader: View {
             Image(systemName: BoardPresentation.icon)
                 .font(Theme.iconFont(13))
                 .foregroundStyle(Theme.text2)
-            if let task {
+            if let page {
                 Button(action: back) {
                     Text(BoardPresentation.title).scaledFont(13).foregroundStyle(Theme.text2)
                 }
                 .buttonStyle(.hoverText)
                 .accessibilityLabel("Back to the board")
                 Image(systemName: "chevron.right").font(Theme.iconFont(9, weight: .semibold)).foregroundStyle(Theme.text3)
-                Text(task.name)
+                Text(page)
                     .scaledFont(13, weight: .semibold)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .tip(task.name)
+                    .tip(page)
             } else {
                 Text(BoardPresentation.title)
                     .scaledFont(13, weight: .semibold)
@@ -231,6 +275,20 @@ private struct BoardHeader: View {
                 title: "Open conversation", icon: .symbol("bubble.left"), labelled: labelled,
                 help: task.ownerClosed ? "Show \(model.boardOwner(task)) in History" : "Go to \(model.boardOwner(task))"
             ) { model.openConversation(of: task) }
+        }
+        // v0.38: work with no conversation shows Answer when it needs the person (rule 25).
+        switch model.boardAnswerOffer(task) {
+        case .choose(let title, let choice, let menu, _):
+            BoardAnswerControl(
+                task: task.id, title: title, choice: choice, rows: menu, labelled: labelled,
+                height: ViewerHeader.buttonHeight, keys: true, menuFor: $answerMenu)
+        case .goTo(let chat):
+            ViewerHeaderButton(
+                title: "Answer in \(model.boardConversationName(chat))", icon: .symbol(BoardAnswerControl.symbol),
+                labelled: labelled, help: "The question is waiting in \(model.boardConversationName(chat)) (Return)"
+            ) { model.openBoardQuestion(of: task) }
+        case .none:
+            EmptyView()
         }
         if BoardPresentation.canStopAll(task) {
             BoardStopAllButton(labelled: labelled) { model.stopBoardTask(task.id, confirmed: false) }
@@ -404,18 +462,19 @@ private struct BoardTasksView: View {
     let wide: Bool
     let now: Date
     let selection: String?
+    @Binding var answerMenu: String?
     @EnvironmentObject private var model: AppModel
     @State private var allFinished = false
-    /// Narrow: Finished starts folded (rule 32).
-    @State private var folded: Set<BoardPresentation.Column> = [.finished]
+    /// Narrow: Scheduled and Finished start folded (rule 32).
+    @State private var folded: Set<BoardPresentation.Column> = BoardPresentation.sectionsStartFolded
 
     var body: some View {
         if wide {
             VStack(alignment: .leading, spacing: 12) {
-                if BoardPresentation.showsHeadline(tasks) { headline.padding(.horizontal, 8) }
+                if BoardPresentation.showsHeadline(tasks, jobs: model.boardJobs) { headline.padding(.horizontal, 8) }
                 HStack(alignment: .top, spacing: 12) {
-                    ForEach(BoardPresentation.columns(scheduleKnown: false)) { column in
-                        let count = cards(column).count
+                    ForEach(model.boardColumns) { column in
+                        let count = count(column)
                         VStack(alignment: .leading, spacing: 8) {
                             BoardHeading(
                                 title: column.title, count: count, dot: dot(column, count: count),
@@ -439,9 +498,9 @@ private struct BoardTasksView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if BoardPresentation.showsHeadline(tasks) { headline }
-                    ForEach(BoardPresentation.columns(scheduleKnown: false)) { column in
-                        let count = cards(column).count
+                    if BoardPresentation.showsHeadline(tasks, jobs: model.boardJobs) { headline }
+                    ForEach(model.boardColumns) { column in
+                        let count = count(column)
                         let isFolded = BoardPresentation.sectionFolded(column, folded: folded, count: count)
                         VStack(alignment: .leading, spacing: 8) {
                             BoardSectionHeader(
@@ -450,6 +509,8 @@ private struct BoardTasksView: View {
                             ) { folded.formSymmetricDifference([column]) }
                             if count == 0 {
                                 emptyLine(column).padding(.leading, 14)
+                                // With nothing finished the earlier runs are still a click away.
+                                if column == .finished { earlierLink }
                             } else if !isFolded {
                                 cardList(column)
                             }
@@ -493,17 +554,37 @@ private struct BoardTasksView: View {
         BoardPresentation.cards(column, in: tasks)
     }
 
+    /// How many cards a column holds: Scheduled's are jobs, the others' tasks.
+    private func count(_ column: BoardPresentation.Column) -> Int {
+        column == .scheduled ? model.boardJobs.count : cards(column).count
+    }
+
+    /// v0.38 (rule 38): the runs that left Finished, where the gateway keeps them.
+    @ViewBuilder
+    private var earlierLink: some View {
+        if BoardPresentation.showsEarlierLink(runsOffered: model.boardRunsOffered) {
+            BoardMoreLink(title: BoardPresentation.earlierTitle) { model.showBoardEarlier() }
+        }
+    }
+
     @ViewBuilder
     private func cardList(_ column: BoardPresentation.Column) -> some View {
         let all = cards(column)
         let fold = column == .finished
             ? BoardPresentation.fold(all, limit: BoardPresentation.finishedShown, open: allFinished) : (shown: all, more: 0)
+        if column == .scheduled {
+            // In the gateway's order: soonest first.
+            ForEach(model.boardJobs) { job in
+                BoardJobCard(job: job, wide: wide, now: now)
+            }
+        }
         ForEach(fold.shown) { task in
-            BoardTaskCard(task: task, wide: wide, now: now, selected: selection == task.id)
+            BoardTaskCard(task: task, wide: wide, now: now, selected: selection == task.id, answerMenu: $answerMenu)
         }
         if fold.more > 0 {
             BoardMoreLink(title: "\(fold.more) earlier") { allFinished = true }
         }
+        if column == .finished { earlierLink }
         if column == .finished, !all.isEmpty, wide {
             Text(BoardPresentation.clearsNote(single: model.isSinglePresentation))
                 .scaledFont(11.5)
@@ -542,13 +623,23 @@ private struct BoardSectionHeader: View {
 
 /// One task's card (rule 7). Clicking it opens the task; a Needs you
 /// card's own button goes to the conversation where the question waits
-/// (rule 14a).
+/// (rule 14a). A run has no conversation: its card offers Answer, with a
+/// menu for where, and once the question is in a conversation a click on
+/// the card goes there.
 private struct BoardTaskCard: View {
     let task: BoardTaskRow
     let wide: Bool
     let now: Date
     let selected: Bool
+    @Binding var answerMenu: String?
     @EnvironmentObject private var model: AppModel
+
+    private var offer: BoardPresentation.AnswerOffer { model.boardAnswerOffer(task) }
+    /// The conversation a run's question waits in, by name; `nil` otherwise.
+    private var questionIn: String? {
+        if case .goTo(let chat) = offer { return model.boardConversationName(chat) }
+        return nil
+    }
 
     private var needsYou: Bool { task.state == .needsYou }
     private var mark: BoardPresentation.Mark { BoardPresentation.mark(task) }
@@ -557,7 +648,9 @@ private struct BoardTaskCard: View {
         // Two buttons side by side in one card, never one inside the other:
         // the card opens the task, and its own button goes to the conversation.
         VStack(alignment: .leading, spacing: 8) {
-            Button { model.showBoardTask(task.id) } label: {
+            Button {
+                if questionIn != nil { model.openBoardQuestion(of: task) } else { model.showBoardTask(task.id) }
+            } label: {
                 Group {
                     if wide { tall } else { flat }
                 }
@@ -567,8 +660,9 @@ private struct BoardTaskCard: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(task.name). \(BoardPresentation.line(task, brand: model.brand.name)). \(model.boardOwner(task))")
-            .accessibilityHint("Opens the task")
+            .accessibilityHint(questionIn.map { "Goes to the question in \($0)" } ?? "Opens the task")
             goToConversation
+            answer
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -640,6 +734,28 @@ private struct BoardTaskCard: View {
         }
     }
 
+    /// v0.38 (rule 14a, DA2a): Answer for a run's question that is in no
+    /// conversation yet, with why there is no default at the thread limit
+    /// and why the gateway refused, when it did.
+    @ViewBuilder
+    private var answer: some View {
+        if case .choose(let title, let choice, let menu, let note) = offer {
+            if let note {
+                Text(note)
+                    .scaledFont(11.5)
+                    .foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let problem = model.boardAnswerProblem(task.id) {
+                Text(problem)
+                    .scaledFont(11.5)
+                    .foregroundStyle(Theme.deny)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            BoardAnswerControl(task: task.id, title: title, choice: choice, rows: menu, labelled: true, height: 24, menuFor: $answerMenu)
+        }
+    }
+
     /// The card in a column.
     private var tall: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -675,6 +791,305 @@ private struct BoardTaskCard: View {
     }
 }
 
+// MARK: - scheduled work and Answer (v0.38, DA2a)
+
+/// One scheduled job's card (rule 10): its name, when it next runs, and
+/// who runs it. It has no button and opens nothing: there is nothing to
+/// do to a job from the Board.
+private struct BoardJobCard: View {
+    let job: BoardJobRow
+    let wide: Bool
+    let now: Date
+
+    private var whenLine: String { BoardPresentation.whenLine(job, now: now) }
+
+    var body: some View {
+        Group {
+            if wide {
+                VStack(alignment: .leading, spacing: 6) {
+                    name
+                    when
+                    owner
+                }
+            } else {
+                // The card as a row of the narrow list (DA5).
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        name
+                        when
+                    }
+                    Spacer(minLength: 8)
+                    owner
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(job.name). \(whenLine). \(job.owner)")
+    }
+
+    private var name: some View {
+        Text(job.name)
+            .scaledFont(13, weight: .semibold)
+            .foregroundStyle(Theme.text)
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+    }
+
+    private var when: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: BoardPresentation.whenSymbol(job))
+                .font(Theme.iconFont(11, weight: .medium))
+                .foregroundStyle(Theme.text2)
+                .frame(width: 14, height: 14)
+                .accessibilityHidden(true)
+            Text(whenLine)
+                .scaledFont(12)
+                .foregroundStyle(Theme.text2)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+        }
+    }
+
+    private var owner: some View {
+        HStack(spacing: 5) {
+            Image(systemName: BoardPresentation.ownerIcon(named: job.owner)).font(Theme.iconFont(10)).foregroundStyle(Theme.text3)
+            Text(job.owner).scaledFont(11.5).foregroundStyle(Theme.text3).lineLimit(1)
+        }
+    }
+}
+
+/// Answer for a run's question (rule 14a, DA2a): the filled button takes
+/// the default, and the chevron beside it opens the menu of where. With no
+/// default (the thread limit) the button only opens the menu. Drawn on the
+/// card and, the same, in the opened task's header.
+private struct BoardAnswerControl: View {
+    static let symbol = "arrow.turn.down.right"
+
+    let task: String
+    let title: String
+    let choice: BoardPresentation.AnswerChoice?
+    let rows: [BoardPresentation.AnswerRow]
+    /// The header drops the words for the icon when it is short of room (rule 34).
+    let labelled: Bool
+    let height: CGFloat
+    /// On the opened task the keys work, and the tips name them.
+    var keys = false
+    @Binding var menuFor: String?
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.textScale) private var textScale
+
+    private var accent: Color { model.brand.accent ?? Theme.accent }
+    private var menuShown: Binding<Bool> {
+        Binding(get: { menuFor == task }, set: { shown in if !shown, menuFor == task { menuFor = nil } })
+    }
+
+    var body: some View {
+        if model.isAnsweringOnBoard(task) {
+            ProgressView().controlSize(.small).frame(height: height).accessibilityLabel("Putting the question in a conversation")
+        } else {
+            HStack(spacing: 4) {
+                Button {
+                    if let choice { model.answerOnBoard(task, where: choice) } else { menuFor = task }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: Self.symbol).font(Theme.iconFont(10, weight: .semibold))
+                        if labelled { Text(title).scaledFont(12, weight: .medium).lineLimit(1) }
+                    }
+                    .foregroundStyle(Theme.onAccent)
+                    .padding(.horizontal, 9)
+                    .frame(height: height)
+                    .background(accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .tip(BoardPresentation.answerTip(choice, single: model.isSinglePresentation) + (keys ? " (Return)" : ""))
+                .accessibilityLabel(title)
+                if !rows.isEmpty {
+                    Button { menuFor = task } label: {
+                        Image(systemName: "chevron.down")
+                            .font(Theme.iconFont(9, weight: .semibold))
+                            .foregroundStyle(Theme.text2)
+                            .frame(width: height, height: height)
+                            .background(Theme.control, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.border, lineWidth: 1))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .tip(BoardPresentation.answerTip(nil, single: model.isSinglePresentation) + (keys ? " (⌥↓)" : ""))
+                    .accessibilityLabel(BoardPresentation.answerTip(nil, single: model.isSinglePresentation))
+                }
+            }
+            .fixedSize()
+            .popover(isPresented: menuShown, arrowEdge: .bottom) {
+                BoardAnswerMenu(rows: rows) { choice in
+                    menuFor = nil
+                    model.answerOnBoard(task, where: choice)
+                } close: {
+                    menuFor = nil
+                }
+                .environment(\.textScale, textScale)
+                .popoverSurface()
+            }
+        }
+    }
+}
+
+/// The Answer menu: a new thread, or Main. The arrows move, Return
+/// chooses, Escape closes; a row that cannot be chosen is passed by.
+private struct BoardAnswerMenu: View {
+    let rows: [BoardPresentation.AnswerRow]
+    let pick: (BoardPresentation.AnswerChoice) -> Void
+    let close: () -> Void
+    @State private var highlighted = 0
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                Button { pick(row.choice) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: row.choice == .thread ? "arrow.triangle.branch" : BoardPresentation.mainIcon)
+                            .font(Theme.iconFont(13))
+                            .foregroundStyle(Theme.text2)
+                            .frame(width: 16)
+                        Text(row.title)
+                            .scaledFont(13, weight: .medium)
+                            .foregroundStyle(row.enabled ? Theme.text : Theme.text2)
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        row.enabled && highlighted == index ? Theme.selected : .clear,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!row.enabled)
+                .onHover { inside in if inside, row.enabled { highlighted = index } }
+                .accessibilityLabel(row.title)
+            }
+        }
+        .padding(6)
+        .frame(width: 240)
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onAppear {
+            highlighted = BoardPresentation.answerMenuStart(rows)
+            focused = true
+        }
+        .onKeyPress(phases: [.down, .repeat]) { press in
+            switch press.key {
+            case .upArrow:
+                highlighted = BoardPresentation.answerMenuStep(from: highlighted, by: -1, in: rows)
+                return .handled
+            case .downArrow:
+                highlighted = BoardPresentation.answerMenuStep(from: highlighted, by: 1, in: rows)
+                return .handled
+            case .return:
+                if rows.indices.contains(highlighted), rows[highlighted].enabled { pick(rows[highlighted].choice) }
+                return .handled
+            case .escape:
+                close()
+                return .handled
+            default:
+                return .ignored
+            }
+        }
+    }
+}
+
+// MARK: - earlier runs (v0.38, rule 38)
+
+/// The runs that left the Board, newest first, a page at a time. One
+/// level down from the board, as an opened task is; Back returns.
+private struct BoardEarlierPage: View {
+    let wide: Bool
+    let now: Date
+    @EnvironmentObject private var model: AppModel
+
+    private var asking: Bool { model.boardEarlierAsked != nil }
+
+    var body: some View {
+        let runs = model.board.earlier
+        if runs.isEmpty, model.board.earlierLoaded {
+            BoardNotice(title: BoardPresentation.earlierEmpty, detail: BoardPresentation.earlierEmptyDetail, symbol: "clock.arrow.circlepath")
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(BoardPresentation.earlierTitle).scaledFont(20, weight: .semibold).foregroundStyle(Theme.text)
+                    if !runs.isEmpty { list(runs) }
+                    if asking {
+                        ProgressView().controlSize(.small).accessibilityLabel("Loading earlier runs")
+                    } else if model.board.earlierMore || !model.board.earlierLoaded {
+                        // Also when the first page never came: the link asks again.
+                        BoardMoreLink(title: BoardPresentation.earlierMore) { model.loadEarlier() }
+                    }
+                }
+                .padding(wide ? 24 : 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func list(_ runs: [BoardEarlierRow]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(runs.enumerated()), id: \.element.key) { index, run in
+                if index > 0 { Rectangle().fill(Theme.borderSubtle).frame(height: 1) }
+                row(run)
+            }
+        }
+        .background(Theme.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border, lineWidth: 1))
+    }
+
+    private func row(_ run: BoardEarlierRow) -> some View {
+        let mark = BoardPresentation.mark(run.outcome)
+        let line = BoardPresentation.earlierLine(run, now: now)
+        let name = Text(run.name).scaledFont(13).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.tail)
+        let ended = Text(line)
+            .scaledFont(12)
+            .foregroundStyle(mark == .failed ? Theme.deny : Theme.text2)
+            .lineLimit(wide ? 1 : 2)
+        let owner = HStack(spacing: 5) {
+            Image(systemName: BoardPresentation.ownerIcon(named: run.owner)).font(Theme.iconFont(10)).foregroundStyle(Theme.text3)
+            Text(run.owner).scaledFont(11.5).foregroundStyle(Theme.text3).lineLimit(1)
+        }
+        return Group {
+            if wide {
+                HStack(spacing: 10) {
+                    BoardMark(mark: mark, size: 12)
+                    name.layoutPriority(1)
+                    Spacer(minLength: 8)
+                    ended
+                    owner.frame(width: 140, alignment: .leading)
+                }
+            } else {
+                // Narrow: a table row becomes stacked lines (done-when 19).
+                HStack(alignment: .top, spacing: 10) {
+                    BoardMark(mark: mark, size: 12).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        name
+                        ended
+                        owner
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(run.name). \(line). \(run.owner)")
+    }
+}
+
 // MARK: - a task opened (DA3)
 
 private struct BoardTaskPage: View {
@@ -696,6 +1111,13 @@ private struct BoardTaskPage: View {
                 top
                 tiles
                 if let problem = model.boardStopProblem {
+                    Text(problem).scaledFont(12).foregroundStyle(Theme.deny)
+                }
+                // v0.38: why Answer has no default here, and why the gateway refused one.
+                if case .choose(_, _, _, let note?) = model.boardAnswerOffer(task) {
+                    Text(note).scaledFont(12).foregroundStyle(Theme.text2)
+                }
+                if let problem = model.boardAnswerProblem(task.id) {
                     Text(problem).scaledFont(12).foregroundStyle(Theme.deny)
                 }
                 groups
@@ -834,7 +1256,7 @@ private struct BoardAgentLine: View {
     }
 
     private var spoken: String {
-        var parts = [agent.description, BoardPresentation.kind(agent)]
+        var parts = [agent.description, BoardPresentation.kind(agent, in: task)]
         if let detail = BoardPresentation.detail(agent, brand: model.brand.name) { parts.append(detail) }
         if let time = BoardPresentation.time(agent, now: now) { parts.append(time) }
         return parts.joined(separator: ", ")
@@ -896,7 +1318,7 @@ private struct BoardAgentLine: View {
             what.layoutPriority(1)
             Spacer(minLength: 8)
             detail
-            cell(BoardPresentation.kind(agent), width: 96)
+            cell(BoardPresentation.kind(agent, in: task), width: 96)
             if showsModel { cell(agent.model.map(BoardPresentation.modelName), width: 84) }
             cell(BoardPresentation.time(agent, now: now), width: 34)
             stop
@@ -920,7 +1342,7 @@ private struct BoardAgentLine: View {
     }
 
     private var note: String {
-        var parts = [BoardPresentation.kind(agent)]
+        var parts = [BoardPresentation.kind(agent, in: task)]
         if let model = agent.model { parts.append(BoardPresentation.modelName(model)) }
         if let time = BoardPresentation.time(agent, now: now) { parts.append(time) }
         return parts.joined(separator: " · ")
@@ -1061,7 +1483,7 @@ private struct BoardAgentCard: View {
                     .boardCardRows()
                     .multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
-                    Text(BoardPresentation.agentCardNote(agent))
+                    Text(BoardPresentation.agentCardNote(agent, in: task))
                         .scaledFont(11.5)
                         .foregroundStyle(needsYou ? Theme.wait : Theme.text3)
                         .lineLimit(1)
@@ -1081,7 +1503,7 @@ private struct BoardAgentCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(agent.description), \(BoardPresentation.agentCardNote(agent)), on \(task.name)")
+        .accessibilityLabel("\(agent.description), \(BoardPresentation.agentCardNote(agent, in: task)), on \(task.name)")
         .accessibilityHint("Opens its task")
     }
 }
