@@ -57,7 +57,7 @@ from portico_gateway.plugins import Plugins
 from portico_gateway.server import RENEW_NOT_LOGGED, GatewayServer, MainChatCallbacks, for_app, with_attachments
 from portico_gateway.state import ProposalRecord, StateDir
 from portico_gateway.status import describe
-from portico_gateway.threads import MAIN_PROMPT, limit_message, peer_label, peers_prompt, proposed_text, thread_prompt
+from portico_gateway.threads import MAIN_PROMPT, limit_message, peer_label, peer_name, peers_prompt, proposed_text, thread_prompt
 from tests.conftest import Block, Pause, fake_result, make_config
 from tests.test_server import attach, ws_url
 from tests.test_sessions import start_server
@@ -628,6 +628,28 @@ def test_each_conversation_is_told_every_slot_of_the_limit() -> None:
     assert "Your peer name is acme-ab12-thread-3." in in_three
     assert "Thread 1 is acme-ab12-thread-1, Thread 2 is acme-ab12-thread-2" in in_three and "Thread 3 is" not in in_three
     assert peer_label("acme-ab12-thread-3", "acme") == "Thread 3"
+
+
+def test_a_thread_open_above_a_lowered_limit_is_still_named_to_the_others() -> None:
+    # Thread 3 was opened under a limit of three and is still open under a limit of two.
+    told = peers_prompt("acme", "ab12", None, 2, held=[1, 3])
+    assert "Thread 1 is acme-ab12-thread-1, Thread 2 is acme-ab12-thread-2, Thread 3 is acme-ab12-thread-3" in told
+    in_three = peers_prompt("acme", "ab12", 3, 2, held=[1, 3])
+    assert "Your peer name is acme-ab12-thread-3." in in_three and "Thread 3 is" not in in_three
+    assert "Thread 1 is acme-ab12-thread-1, Thread 2 is acme-ab12-thread-2" in in_three
+    # With nothing above the limit the words are the ones the limit alone gives.
+    assert peers_prompt("acme", "ab12", None, 2, held=[1, 2]) == peers_prompt("acme", "ab12", None, 2)
+
+
+async def test_under_a_lowered_limit_main_is_told_the_thread_that_is_still_open_above_it(
+    state_dir: StateDir, factory: EngineFactory, folder: Path, servers: list[GatewayServer]
+) -> None:
+    seed(state_dir, folder, threads=3).record_default_folder(str(folder.resolve()))
+    srv = await threads_server(state_dir, factory, servers, default_folder=str(folder), threads={"max": 2})
+    main = srv.registry.get(3)
+    await srv._ensure_engine(main)
+    told = factory.last.system_prompt["append"]
+    assert f"Thread 3 is {peer_name(folder.name, srv.peer_token, 3)}" in told
 
 
 async def test_three_threads_open_before_a_restart_stay_open(

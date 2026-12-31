@@ -10,6 +10,7 @@ here, fixed by the spec and the plan's rulings.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 
 # Appended to Main's system prompt when threads are on.
@@ -160,12 +161,18 @@ def peer_label(name: str, folder_name: str) -> str:
     return name
 
 
-def peers_prompt(folder_name: str, token: str, slot: int | None, limit: int) -> str:
-    """``PEERS_PROMPT`` for Main (``slot`` None) or the thread in ``slot``, with ``limit`` thread slots."""
+def peers_prompt(folder_name: str, token: str, slot: int | None, limit: int, held: Iterable[int] = ()) -> str:
+    """``PEERS_PROMPT`` for Main (``slot`` None) or the thread in ``slot``, with ``limit`` thread slots.
+
+    ``held`` is the slots open threads hold. One above ``limit`` is a thread
+    opened before the limit was lowered: it stays open, so the others are told
+    its name too.
+    """
     others: list[str] = []
     if slot is not None:
         others.append(f"the main conversation is {peer_name(folder_name, token, None)}")
-    others += [f"{thread_label(n)} is {peer_name(folder_name, token, n)}" for n in range(1, limit + 1) if n != slot]
+    slots = sorted(set(range(1, limit + 1)) | set(held))
+    others += [f"{thread_label(n)} is {peer_name(folder_name, token, n)}" for n in slots if n != slot]
     return PEERS_PROMPT.format(own=peer_name(folder_name, token, slot), others=", ".join(others))
 
 

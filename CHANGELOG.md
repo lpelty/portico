@@ -20,6 +20,8 @@
   and the gateway of one release are installed together.
 - Each open thread is its own engine session, started at its first
   message and kept until the thread is closed.
+- A thread still open above a lowered limit is still named to Main and
+  to the other threads, so they can message it.
 
 Known limit: in the smallest window (600 pt high) with text at 150%, Main
 and three threads leave the sidebar's Files list almost no room. Nothing

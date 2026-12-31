@@ -2793,8 +2793,9 @@ class GatewayServer:
             # v0.28 (PORT-38): Main and its threads know each other's peer names and when to message.
             slot = chat.thread.slot if chat.thread is not None else None
             callbacks.peer_name = peer_name(chat.folder.name, self.peer_token, slot)
+            held = [t.thread.slot for t in self.registry.open_threads() if t.thread is not None]
             prompt = append_prompt_line(
-                prompt, peers_prompt(chat.folder.name, self.peer_token, slot, self.config.threads.max)
+                prompt, peers_prompt(chat.folder.name, self.peer_token, slot, self.config.threads.max, held)
             )
         engine.system_prompt = prompt
         # v0.15: every engine starts on the stored model.set choice (``None``: the deployment's default).
