@@ -10,6 +10,7 @@ here, fixed by the spec and the plan's rulings.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 
 # Appended to Main's system prompt when threads are on.
@@ -51,14 +52,18 @@ BRIEF_NOT_SENT = "The brief wasn't sent"
 # Refusals (``error.message``) whose words the plan fixes.
 
 
-def _open_count(limit: int) -> str:
-    """How many threads are open at the limit, in words: "a thread is" or "two threads are"."""
-    return "a thread is" if limit == 1 else "two threads are"
+# A count in words, for the sentences below; a number past these is written in digits.
+_COUNT_WORDS = {2: "two", 3: "three"}
 
 
-def limit_message(limit: int) -> str:
-    """``thread.limit``'s message at ``[threads] max`` = ``limit``."""
-    return f"{_open_count(limit)} open; close {'it' if limit == 1 else 'one'} to start another"
+def _open_count(open: int) -> str:
+    """How many threads are open, in words: "a thread is", "two threads are", "three threads are"."""
+    return "a thread is" if open == 1 else f"{_COUNT_WORDS.get(open, str(open))} threads are"
+
+
+def limit_message(open: int) -> str:
+    """``thread.limit``'s message with ``open`` threads open (the limit, or more where it was lowered)."""
+    return f"{_open_count(open)} open; close {'it' if open == 1 else 'one'} to start another"
 # v0.28: what ``share_with_team`` answers (the tool marks a refusal ``is_error``).
 SHARE_REFUSAL_PREFIX = "Not offered: "
 SHARE_OFFERED = (
@@ -82,7 +87,7 @@ def use_key(brief: object, files: object) -> tuple[str, tuple[str, ...]]:
 
 
 def thread_label(slot: int) -> str:
-    """"Thread 1", "Thread 2"."""
+    """"Thread 1", "Thread 2", "Thread 3"."""
     return f"Thread {slot}"
 
 
@@ -91,10 +96,10 @@ def thread_prompt(slot: int, brief: str = "brief") -> str:
     return (THREAD_PROMPT if brief.strip() else THREAD_PROMPT_PLAIN).format(n=slot)
 
 
-def proposed_text(slot: int | None, limit: int = 2) -> str:
-    """What ``open_thread`` answers: the slot the thread would take, or (``None``) that the limit is reached."""
+def proposed_text(slot: int | None, open: int) -> str:
+    """What ``open_thread`` answers: the slot the thread would take, or (``None``) that the limit is reached with ``open`` open."""
     if slot is None:
-        return f"Proposed; {_open_count(limit)} open, so the person picks one to close before it starts."
+        return f"Proposed; {_open_count(open)} open, so the person picks one to close before it starts."
     return f"Proposed as {thread_label(slot)}; it opens if the person starts it."
 
 
@@ -156,12 +161,18 @@ def peer_label(name: str, folder_name: str) -> str:
     return name
 
 
-def peers_prompt(folder_name: str, token: str, slot: int | None, limit: int) -> str:
-    """``PEERS_PROMPT`` for Main (``slot`` None) or the thread in ``slot``, with ``limit`` thread slots."""
+def peers_prompt(folder_name: str, token: str, slot: int | None, limit: int, held: Iterable[int] = ()) -> str:
+    """``PEERS_PROMPT`` for Main (``slot`` None) or the thread in ``slot``, with ``limit`` thread slots.
+
+    ``held`` is the slots open threads hold. One above ``limit`` is a thread
+    opened before the limit was lowered: it stays open, so the others are told
+    its name too.
+    """
     others: list[str] = []
     if slot is not None:
         others.append(f"the main conversation is {peer_name(folder_name, token, None)}")
-    others += [f"{thread_label(n)} is {peer_name(folder_name, token, n)}" for n in range(1, limit + 1) if n != slot]
+    slots = sorted(set(range(1, limit + 1)) | set(held))
+    others += [f"{thread_label(n)} is {peer_name(folder_name, token, n)}" for n in slots if n != slot]
     return PEERS_PROMPT.format(own=peer_name(folder_name, token, slot), others=", ".join(others))
 
 

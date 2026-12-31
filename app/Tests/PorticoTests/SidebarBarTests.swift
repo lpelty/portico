@@ -205,7 +205,7 @@ final class SidebarBarTests: XCTestCase {
         let full = model(chats: three)
         XCTAssertTrue(full.sidebarBarShowsNewThread)
         XCTAssertFalse(full.sidebarBarNewThreadEnabled)
-        XCTAssertEqual(full.sidebarBarNewThreadHelp, NewThreadRow.limitSentence(limit: 2))
+        XCTAssertEqual(full.sidebarBarNewThreadHelp, NewThreadRow.limitSentence(open: 2))
 
         let offline = model(chats: [Self.main()])
         offline.setConnection(.disconnected)

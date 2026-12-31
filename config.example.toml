@@ -151,7 +151,7 @@
 ## e.g. capture_command = "my-tool capture"  (not set by default)
 
 # [threads]
-## Threads open beside Main, 0 to 2; 0 turns threads off.
+## Threads open beside Main, 0 to 3; 0 turns threads off.
 # max = 2
 ## `"allow"`: a message Main or a thread sends (to another session, or to one of its own subagents)
 ## is sent without a card. `"ask"`: every one waits for the person's yes on a card.

@@ -2434,7 +2434,7 @@ class GatewayServer:
                 raise ProtocolError("threads.off", "this deployment has threads off")
             if self.registry.free_slot(self.config.threads.max) is None:
                 # An app does not offer a thread at the limit; this is the guard. Nothing is opened.
-                raise ProtocolError("thread.limit", limit_message(self.config.threads.max))
+                raise ProtocolError("thread.limit", limit_message(len(self.registry.open_threads())))
         main = self.registry.main()
         if main is None:
             raise ProtocolError("board.no_conversation", "there is no conversation to answer it in yet: start a session first")
@@ -2449,7 +2449,7 @@ class GatewayServer:
                 async with self._thread_lock:
                     slot = self.registry.free_slot(self.config.threads.max)
                     if slot is None:
-                        raise ProtocolError("thread.limit", limit_message(self.config.threads.max))
+                        raise ProtocolError("thread.limit", limit_message(len(self.registry.open_threads())))
                     if main.ended is not None:
                         raise ProtocolError("board.no_conversation", "Main's session ended meanwhile; say again where to answer it")
                     chat = await self._create_thread(main, None, slot, msg.id, conn)
@@ -2793,8 +2793,9 @@ class GatewayServer:
             # v0.28 (PORT-38): Main and its threads know each other's peer names and when to message.
             slot = chat.thread.slot if chat.thread is not None else None
             callbacks.peer_name = peer_name(chat.folder.name, self.peer_token, slot)
+            held = [t.thread.slot for t in self.registry.open_threads() if t.thread is not None]
             prompt = append_prompt_line(
-                prompt, peers_prompt(chat.folder.name, self.peer_token, slot, self.config.threads.max)
+                prompt, peers_prompt(chat.folder.name, self.peer_token, slot, self.config.threads.max, held)
             )
         engine.system_prompt = prompt
         # v0.15: every engine starts on the stored model.set choice (``None``: the deployment's default).
@@ -5007,7 +5008,7 @@ class GatewayServer:
         self.registry.add_proposal(record)
         log.info("chat %d: the agent proposed a thread (%s)", chat.number, record.id)
         await self.broadcast(self._proposal_frame(record))
-        return proposed_text(self.registry.free_slot(self.config.threads.max), self.config.threads.max)
+        return proposed_text(self.registry.free_slot(self.config.threads.max), len(self.registry.open_threads()))
 
     def _pending_proposal(self, chat: Chat, id: str) -> ProposalRecord:
         """The proposal ``id`` made in ``chat``, still pending and not being started; else the refusal."""
@@ -5020,6 +5021,14 @@ class GatewayServer:
         if record.state != "pending" or id in self._starting:
             raise ProtocolError("thread.proposal_resolved", f"thread proposal {id} was already {record.state}")
         return record
+
+    def _closing_one_makes_room(self) -> bool:
+        """Whether closing one open thread leaves fewer open than the limit.
+
+        Not so where the limit was lowered under more threads than it allows by two
+        or more: a close-and-start is then refused before anything is closed.
+        """
+        return len(self.registry.open_threads()) - 1 < self.config.threads.max
 
     def _open_thread(self, number: int) -> Chat:
         """The open thread ``number``; ``thread.not_open`` when it is not one (or is closing)."""
@@ -5049,8 +5058,8 @@ class GatewayServer:
             # v0.28: the person's own thread opens beside Main, whichever chat they are looking at.
             raise ProtocolError("thread.not_main", f"chat {main.number} is not the main conversation")
         if self.registry.free_slot(self.config.threads.max) is None:
-            if msg.close is None:
-                raise ProtocolError("thread.limit", limit_message(self.config.threads.max))
+            if msg.close is None or not self._closing_one_makes_room():
+                raise ProtocolError("thread.limit", limit_message(len(self.registry.open_threads())))
             self._open_thread(msg.close)
         if record is not None:
             self._starting.add(record.id)
@@ -5063,8 +5072,8 @@ class GatewayServer:
             async with self._thread_lock:
                 slot = self.registry.free_slot(self.config.threads.max)
                 if slot is None:
-                    if msg.close is None:
-                        raise ProtocolError("thread.limit", limit_message(self.config.threads.max))
+                    if msg.close is None or not self._closing_one_makes_room():
+                        raise ProtocolError("thread.limit", limit_message(len(self.registry.open_threads())))
                     target = self._open_thread(msg.close)
                     self._closing.add(target.number)
                     try:
@@ -5074,7 +5083,7 @@ class GatewayServer:
                         self._resume_queued_after_close(target)
                     slot = self.registry.free_slot(self.config.threads.max)
                     if slot is None:
-                        raise ProtocolError("thread.limit", limit_message(self.config.threads.max))
+                        raise ProtocolError("thread.limit", limit_message(len(self.registry.open_threads())))
                 # Main's New may have landed meanwhile (the lock, a close's log step): its
                 # pending proposals were dismissed then, and nothing starts from them now.
                 if record is not None and (record.state != "pending" or main.ended is not None):

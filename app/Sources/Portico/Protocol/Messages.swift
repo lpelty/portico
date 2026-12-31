@@ -242,8 +242,8 @@ struct ChatSummary: Codable, Equatable, Sendable {
 }
 
 /// What makes a chat a thread (v0.16): opened from Main (`parent`) for
-/// `brief`. `label` is "Thread 1" or "Thread 2"; `slot` (1 or 2) is its
-/// number and its key (⌃1, ⌃2), used again once it closes; `files` are
+/// `brief`. `label` is "Thread 1" to "Thread 3"; `slot` (1 up to the
+/// gateway's limit) is its number and its key (⌃1 to ⌃3), used again once it closes; `files` are
 /// the paths it started with; `openedAt` when it started.
 struct ThreadInfo: Codable, Equatable, Sendable {
     var label: String
@@ -805,7 +805,8 @@ struct HelloServer: Codable, Equatable, Sendable {
     /// `[viewer]`); absent from an older gateway.
     var viewerDefaults: ViewerDefaults? = nil
     /// How many threads may be open beside Main (v0.16, config `[threads]
-    /// max`), sent with `threads.v1`; absent from an older gateway (2).
+    /// max`, 1 to 3), sent with `threads.v1`; absent from an older gateway
+    /// (`ThreadsPresentation.defaultLimit`).
     var threadsMax: Int? = nil
     /// The person's real name for their comments (v0.23, config `[person]
     /// name` or a plug-in); absent: the computer's full user name.

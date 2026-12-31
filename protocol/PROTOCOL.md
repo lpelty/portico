@@ -642,7 +642,7 @@ v0.17: `viewer_defaults.properties?: "folded" | "open"` (config
 block first opens, until the person folds or unfolds one (the app then
 remembers the person's choice). Absent from an older gateway: `"folded"`.
 
-v0.16: `threads_max?: int` (config `[threads] max`, 1 or 2): how many
+v0.16: `threads_max?: int` (config `[threads] max`, 1 to 3; v0.38.1: 3, from 2): how many
 threads may be open beside Main, sent with `threads.v1` and absent
 otherwise. The app's proposal card asks to close a thread at this limit;
 an app that gets none (an older v0.16 gateway) assumes 2.
@@ -1908,10 +1908,15 @@ live session. An app finds Main the same way.
 When the gateway's `hello` and the app's both list `threads.v1`:
 
 - **The capability.** The gateway lists `threads.v1` in single presentation
-  when `[threads] max` is above 0 (0 to 2, default 2; anything else fails
-  to load naming `threads.max`). With `max = 0` there is no tool and no
+  when `[threads] max` is above 0 (0 to 3, default 2; v0.38.1: 3, from 2;
+  anything else fails to load naming `threads.max` and the range). With `max = 0` there is no tool and no
   thread UI. `hello.threads_max` carries the limit, so the app's card
-  asks to close a thread at the right count.
+  asks to close a thread at the right count. The limit is on how many
+  threads are open, not on their slots: lowering it closes none, and no
+  thread opens until fewer are open than the limit (the app and the
+  gateway both count the open threads). A `thread.start` with `close`
+  that would still leave as many open as the limit is refused
+  (`thread.limit`) and closes nothing.
 - **A thread is a chat** with `ChatSummary.thread` set. It takes the next
   session number as every chat does, has its own transcript and log, and
   survives a gateway restart in `index.json`. A closed thread's slot is
@@ -2002,8 +2007,8 @@ Input `{brief: string, files?: [string]}`; a relative path is Main's
 folder's. It stores the proposal (with the call's `tool_use_id`), sends
 `thread.proposal` (`pending`), and returns at once: "Proposed as Thread 1;
 it opens if the person starts it." (the slot it would take now), or, with
-every slot taken, "Proposed; two threads are open, so the person picks one
-to close before it starts." ("a thread is open" with `max = 1`) Refusals (`is_error`, nothing stored): "Not
+as many threads open as the limit, "Proposed; two threads are open, so the person picks one
+to close before it starts." (the words say how many are open: "a thread is open", "three threads are open") Refusals (`is_error`, nothing stored): "Not
 proposed: give a brief of one or two sentences." and "Not proposed: <path>
 isn't a file." The agent never hears whether the person started it.
 
@@ -2041,8 +2046,8 @@ its own verdict. v0.36.2: for `session.renew` a verdict of not logged keeps
 the session open (`session.not_logged`); it no longer renews unlogged.
 
 ### `ChatSummary.thread`
-`{label, slot, parent, brief, files, opened_at}`: `label` "Thread 1" or
-"Thread 2"; `slot` 1 or 2, the key that switches to it (⌃1, ⌃2); `parent`
+`{label, slot, parent, brief, files, opened_at}`: `label` "Thread 1" to
+"Thread 3"; `slot` 1 to 3, the key that switches to it (⌃1 to ⌃3); `parent`
 the Main session it was opened from; `brief` what it is for; `files` the
 paths it started with; `opened_at` when it started (UTC, ISO 8601).
 Absent on Main and every chat that is not a thread.
@@ -2074,8 +2079,9 @@ ended meanwhile (New during the close), nothing starts and the answer is
 `thread.proposal_unknown` (no such proposal in that chat),
 `thread.proposal_resolved` (already started or dismissed, or a start of it
 is in flight: a second Start makes no second thread), `thread.limit` ("two
-threads are open; close one to start another", or with `max = 1` "a thread
-is open; close it to start another": at the limit with no `close`), `thread.not_open` (`close` names no open thread).
+threads are open; close one to start another", or "three threads are open; …",
+or "a thread is open; close it to start another", by how many are open:
+at the limit with no `close`), `thread.not_open` (`close` names no open thread).
 
 *v0.28 (`threads.new.v1`, listed wherever `threads.v1` is):* without a
 `proposal` the person opens the thread themselves. `chat` is still Main's

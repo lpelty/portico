@@ -99,6 +99,9 @@ QUEUE_CAPABILITY = "queue.v1"
 # presentation with ``[threads] max`` above 0; only an app that lists it too
 # is sent ``thread.proposal``.
 THREADS_CAPABILITY = "threads.v1"
+# The most threads a deployment may allow beside Main (``[threads] max``), and
+# so the highest slot a thread holds. v0.38.1 (PORT-178): 3, from 2.
+THREADS_MAX_CEILING = 3
 
 # v0.28: the person opens a thread themselves (``thread.start`` with no
 # ``proposal``) and an unused one is taken away again (``thread.discard``).
@@ -185,7 +188,7 @@ class Root(Strict):
 class ThreadInfo(Strict):
     """What makes a chat a thread (v0.16): opened from Main (``parent``) for ``brief``.
 
-    ``label`` is "Thread 1" or "Thread 2"; ``slot`` is its number, the key
+    ``label`` is "Thread 1" to "Thread 3"; ``slot`` is its number, the key
     that switches to it (a closed thread's slot is used again); ``files``
     are the paths it started with; ``opened_at`` when it was started.
     ``brief`` is empty for a thread the person opened themselves (v0.28):
@@ -193,7 +196,7 @@ class ThreadInfo(Strict):
     """
 
     label: str
-    slot: int = Field(ge=1, le=2)
+    slot: int = Field(ge=1, le=THREADS_MAX_CEILING)
     parent: int
     brief: str
     files: list[str] = []

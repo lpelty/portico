@@ -174,7 +174,7 @@ extension AppModel {
 
     /// The plus's tooltip: its name, or why it is grey at the limit.
     var sidebarBarNewThreadHelp: String {
-        threads.atLimit ? NewThreadRow.limitSentence(limit: threads.limit) : SidebarBarPresentation.newThreadLabel
+        threads.atLimit ? NewThreadRow.limitSentence(open: threads.open.count) : SidebarBarPresentation.newThreadLabel
     }
 
     /// History is on the bar where the sidebar has its History row.
